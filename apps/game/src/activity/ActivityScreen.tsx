@@ -1,6 +1,7 @@
 import type { ActivityFeed, ActivityItem, NotificationPreferences } from '@fimb/contracts';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { enablePush, forgetPush, supportsPush } from './push';
 import { gold, ink, mint, paper } from '../card-motion';
 
 const labels: Record<ActivityItem['kind'], string> = {
@@ -86,6 +87,13 @@ export function ActivityScreen(props: Props) {
 }
 
 function Panel({ token, request, onOpen }: Props) {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [reload, setReload] = useState(0);
   const [settings, setSettings] = useState(false);
   const [feed, setFeed] = useState<ActivityFeed>();
@@ -120,6 +128,28 @@ function Panel({ token, request, onOpen }: Props) {
     };
   }, [reload, token, request, zone]);
 
+  const offer = feed?.push && supportsPush(feed.push) ? feed.push : undefined;
+  const canEnable =
+    !!draft?.revision &&
+    (draft.reminders || draft.digest) &&
+    !draft.muted &&
+    draft === feed?.preferences;
+  async function register() {
+    if (!draft || !offer || busy || !canEnable) return;
+    setBusy(true);
+    setStatus('Checking device permission…');
+    try {
+      const ok = await enablePush(offer, token, draft.revision, () => mounted.current);
+      if (ok) {
+        setFeed((f) => f && { ...f, push: { ...offer, registered: true } });
+        setStatus('Notifications enabled on this device for 28 days.');
+      } else setStatus('Allow notifications in device settings to enable alerts.');
+    } catch {
+      setStatus('Could not enable notifications. Refresh and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(unsubscribe = false) {
     if (!draft || busy) return;
     setBusy(true);
@@ -129,6 +159,16 @@ function Panel({ token, request, onOpen }: Props) {
         unsubscribe ? 'activity/unsubscribe' : 'activity/preferences',
         token,
         unsubscribe ? {} : draft,
+      );
+      const off = !saved.reminders && !saved.digest;
+      if (off) await forgetPush().catch(() => {});
+      setFeed(
+        (f) =>
+          f && {
+            ...f,
+            preferences: saved,
+            push: off && f.push ? { ...f.push, registered: false } : f.push,
+          },
       );
       setDraft(saved);
       setStatus(unsubscribe ? 'Unsubscribed from all notifications.' : 'Preferences saved.');
@@ -169,8 +209,9 @@ function Panel({ token, request, onOpen }: Props) {
             Notifications
           </Text>
           <Text style={s.body}>
-            Choose what you’d like to hear about. This pilot saves your settings without sending
-            messages.
+            {offer
+              ? 'Save your choices, then enable alerts on one device for 28 days. Expo delivers a generic message without game details.'
+              : 'Choose what you’d like to hear about. Push registration is unavailable here.'}
           </Text>
           {(
             [
@@ -206,6 +247,20 @@ function Panel({ token, request, onOpen }: Props) {
           <Hour label="Until" hour={draft.quietEnd} change={(quietEnd) => edit({ quietEnd })} />
           {draft.quietStart === draft.quietEnd && <Text style={s.body}>Quiet hours are off.</Text>}
           <Button label="Save settings" primary disabled={busy} act={() => save()} />
+          {offer && (
+            <>
+              {!canEnable && (
+                <Text style={s.body}>
+                  Save at least one alert with mute off to enable this device.
+                </Text>
+              )}
+              <Button
+                label={offer.registered ? 'Renew on this device' : 'Enable on this device'}
+                disabled={busy || !canEnable}
+                act={register}
+              />
+            </>
+          )}
           <Button label="Unsubscribe from all" disabled={busy} act={() => save(true)} />
         </View>
       )}
