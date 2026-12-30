@@ -61,7 +61,7 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
           before.sku !== after.sku ||
           before.endsAt !== after.endsAt
         )
-          return 'Prices may have changed. Reopen the shop to check.';
+          return 'Store details changed. Reopen the shop before you buy.';
       }
       if (store === 'stripe' && product) {
         await hosted(product, send, current);

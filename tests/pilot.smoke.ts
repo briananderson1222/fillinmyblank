@@ -222,7 +222,11 @@ test(
     await button(restored, /Save moment/).click();
     await expect(button(restored, /★ Saved/)).toBeVisible();
     await button(restored, 'Preview share card').click();
-    await expect(restored.getByText(/Nothing leaves the app/)).toBeVisible();
+    await expect(
+      restored.getByText(
+        /The image leaves out names and group details. You choose where to share it/,
+      ),
+    ).toBeVisible();
     await expect(restored.locator('img[src^="blob:"]')).toBeVisible();
     await expect(button(restored, 'Include winning line')).toHaveCount(0);
     const [download] = await Promise.all([

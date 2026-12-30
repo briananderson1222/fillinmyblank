@@ -107,7 +107,9 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
   await expect(page.getByText(/Couldn’t confirm all purchases/)).toBeVisible();
   mode = 'live';
   await buy.click();
-  await expect(page.getByText(/Store details updated/)).toBeVisible();
+  await expect(
+    page.getByText('Store details changed. Reopen the shop before you buy.'),
+  ).toBeVisible();
   mode = 'sandbox';
   await button('Restore test purchases').click();
   await expect(page.getByText('Scenic detour', { exact: true })).toBeVisible();
