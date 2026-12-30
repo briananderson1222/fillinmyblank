@@ -40,6 +40,8 @@ export default function Home() {
   const { pending, dismiss, resume } = useInvitation(deleting, top);
   const session = useSession(resume);
   const { guest, error, operation, busy, refresh, soloGame, exitPractice } = session;
+  // Linking rotates the token and briefly unmounts Dashboard. Keep this visit in memory only.
+  const [matchingGuest, setMatchingGuest] = useState<string>();
   const view = guest?.view;
   const box = view && !('games' in view) ? view : undefined;
   const [name, setName] = useState(''),
@@ -68,6 +70,7 @@ export default function Home() {
   const [afterPractice, setAfterPractice] = useState(false);
   const nickname = useRef<ComponentRef<typeof TextInput>>(null);
   useEffect(() => {
+    if (guest?.solo !== false) setMatchingGuest(undefined);
     if (!guest?.solo) setGame(0);
     if (guest?.solo === false) {
       setStep('menu');
@@ -253,6 +256,8 @@ export default function Home() {
     return (
       <Dashboard
         key={view.profile.id}
+        resumeMatching={matchingGuest === view.profile.id}
+        setMatchingGuest={setMatchingGuest}
         session={session}
         feed={view}
         token={guest.token}

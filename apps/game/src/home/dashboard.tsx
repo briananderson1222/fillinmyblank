@@ -1,5 +1,5 @@
 import { actionTarget } from '../action-target';
-import { SaveSeat } from '../identity';
+import { QuickPlayLink, SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
@@ -317,6 +317,8 @@ function JoinGroup({
 }
 
 export function Dashboard({
+  resumeMatching,
+  setMatchingGuest,
   feed,
   token,
   session,
@@ -327,6 +329,8 @@ export function Dashboard({
   rail,
   avatar,
 }: {
+  resumeMatching: boolean;
+  setMatchingGuest: (id?: string) => void;
   feed: HomeFeed;
   token: string;
   session: ReturnType<typeof useSession>;
@@ -348,7 +352,13 @@ export function Dashboard({
   useEffect(() => setPhoto(restorePortrait(owner)), [owner]);
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [historyGroup, setHistoryGroup] = useState<string>();
-  const [place, setPlace] = useState<Place>('home');
+  const [place, setPlace] = useState<Place>(
+    resumeMatching && owner && feed.pilot?.matching && !feed.pilot.bots ? 'matching' : 'home',
+  );
+  const needsLink = place === 'matching' && feed.quickPlayRequiresLink;
+  useEffect(() => {
+    setMatchingGuest(needsLink ? feed.profile.id : undefined);
+  }, [needsLink, feed.profile.id, setMatchingGuest]);
   // Only keep reversible picks for the rounds still present on this page.
   const [drafts] = useState(() => new Map<string, number>());
   useEffect(() => {
@@ -511,7 +521,8 @@ export function Dashboard({
     ) : undefined;
   return frame(
     <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
-      {Screen && (
+      {needsLink && <QuickPlayLink session={session} />}
+      {Screen && !needsLink && (
         <Screen
           initialCircle={historyGroup}
           feed={feed}
