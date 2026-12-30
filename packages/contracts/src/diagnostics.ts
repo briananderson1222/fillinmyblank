@@ -7,3 +7,19 @@ export const diagnostic = z.strictObject({
   build: z.int().min(0).max(99999999),
 });
 export type Diagnostic = z.infer<typeof diagnostic>;
+
+export const rating = z.strictObject({
+  platform: diagnostic.shape.platform,
+  topic: z.enum([
+    'cards',
+    'onboarding',
+    'matching',
+    'daily',
+    'payments',
+    'stability',
+    'accessibility',
+    'other',
+  ]),
+  score: z.int().min(1).max(5),
+});
+export type Rating = z.infer<typeof rating>;

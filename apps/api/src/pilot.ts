@@ -1,3 +1,4 @@
+import { ratings } from './ratings.ts';
 import { identifier } from '@fimb/contracts';
 import type { Pool } from 'pg';
 import { activityBatch, recordActivity, type Observation } from './activity/events.ts';
@@ -94,6 +95,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     httpsOrigin(settings.IDENTITY_WEB_ORIGIN),
     gate?.access === 'bots',
   );
+  ratings(app, pool, clock);
   app.route('/v1/identity', identityRouter(pool, settings, clock));
   // The client signals a genuine foreground visit. Recompute availability
   // from the authorized page. Ignore ambiguous empty pages and all client text.
