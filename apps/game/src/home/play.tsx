@@ -10,12 +10,14 @@ import { Choice, Preview, Reaction, WinningLine, ink, mint, gold, paper } from '
 
 export function Button({
   title,
+  accessibilityLabel,
   act,
   disabled = false,
   color = mint,
   sending = false,
 }: {
   title: string;
+  accessibilityLabel?: string;
   act: () => void;
   disabled?: boolean;
   color?: string;
@@ -24,6 +26,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       disabled={disabled}
       aria-busy={sending}
       onPress={act}

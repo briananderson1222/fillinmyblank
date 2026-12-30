@@ -109,6 +109,14 @@ export default function Home() {
   const intro = welcome && !pending && step === 'menu';
   const setup = welcome && step !== 'recover' && (pending || step === 'friends');
   const split = wide && intro;
+  const brand = (
+    <Text
+      accessibilityRole="header"
+      style={[s.logo, { marginVertical: intro ? 0 : 4, fontSize: split ? 31 : 24 }]}
+    >
+      FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
+    </Text>
+  );
   function changeStep(next: typeof step) {
     Keyboard.dismiss();
     if (next !== 'recover') setCode('');
@@ -145,7 +153,8 @@ export default function Home() {
                 contentContainerStyle={[
                   s.page,
                   split && { flexGrow: 1, justifyContent: 'center', paddingBottom: 24 },
-                  (split || ((expand || box?.practice) && wide)) && { maxWidth: 960 },
+                  split && { maxWidth: 846 },
+                  (expand || box?.practice) && wide && { maxWidth: 960 },
                   { paddingTop: 12, paddingHorizontal: 16, gap: 13 },
                 ]}
                 keyboardShouldPersistTaps="handled"
@@ -165,17 +174,7 @@ export default function Home() {
                   ) : undefined
                 }
               >
-                {!header && !setupBar && !box?.practice && !division.margin && (
-                  <Text
-                    accessibilityRole="header"
-                    style={[
-                      s.logo,
-                      { marginVertical: welcome ? 14 : 4, fontSize: wide && welcome ? 42 : 24 },
-                    ]}
-                  >
-                    FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
-                  </Text>
-                )}
+                {!header && !setupBar && !box?.practice && !division.margin && !split && brand}
                 {!deleting && pending !== undefined && (
                   <View style={[s.seat, { backgroundColor: paper }]}>
                     <Text accessibilityRole="header" style={s.h2}>
@@ -268,111 +267,134 @@ export default function Home() {
   return frame(
     <>
       {!guest && (
-        <View style={{ gap: split ? 40 : 20, flexDirection: split ? 'row' : 'column' }}>
-          {intro && (
+        <>
+          <View
+            style={{
+              gap: split ? 38 : 16,
+              flexDirection: split ? 'row' : 'column',
+              alignItems: split ? 'center' : 'stretch',
+            }}
+          >
+            {intro && (
+              <View style={split && { flex: 1 }}>
+                <Sample reduce={reduce} />
+              </View>
+            )}
             <View style={{ gap: 12, flex: split ? 1 : undefined }}>
-              <Sample reduce={reduce} />
-            </View>
-          )}
-          <View style={{ gap: 12, flex: split ? 1 : undefined, justifyContent: 'center' }}>
-            {intro && (
-              <Text style={[s.light, { textAlign: 'center' }]}>
-                Fill your friends’ blanks. Judge the funniest reply to yours.
-              </Text>
-            )}
-            {(intro || pending || deleting) && (
-              <SignIn session={session} returnOnly={deleting} invite={joining || undefined} />
-            )}
-            {intro && (
-              <>
-                <View style={s.actionRow}>
-                  <Button
-                    title="Play with friends →"
-                    act={() => changeStep('friends')}
-                    disabled={busy}
-                    color={gold}
+              {intro && (
+                <>
+                  <View style={{ gap: 4, marginBottom: 4 }}>
+                    {split && brand}
+                    <Text
+                      style={[s.light, { textAlign: 'center', fontSize: 17, fontWeight: '600' }]}
+                    >
+                      Terrible answers. Excellent judgment.
+                    </Text>
+                  </View>
+                  <View style={s.actionRow}>
+                    <Button
+                      title="Play as guest →"
+                      accessibilityLabel="Play as guest. Play with friends by invite."
+                      act={() => changeStep('friends')}
+                      disabled={busy}
+                      color={gold}
+                    />
+                  </View>
+                  <BotStart
+                    practice
+                    play={soloGame}
+                    busy={busy}
+                    dealing={operation === 'practice'}
                   />
-                </View>
-                <BotStart practice play={soloGame} busy={busy} dealing={operation === 'practice'} />
-              </>
-            )}
-            {setup && (
-              <>
-                <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-                  {pending ? 'Join your friends' : 'Play with friends'}
-                </Text>
-                <Text style={s.light}>
-                  {pending
-                    ? 'Choose a nickname your group will see.'
-                    : 'Start a group for 3–8 friends, or paste an invite code to join one.'}
-                </Text>
-                <AvatarPicker value={choice} choose={choose} reduce={reduce} disabled={busy} />
-                <TextInput
-                  ref={nickname}
-                  style={s.field}
-                  editable={!busy}
-                  placeholder="Your nickname"
-                  autoCorrect={false}
-                  autoCapitalize="words"
-                  returnKeyType="done"
-                  accessibilityLabel="Nickname"
-                  maxLength={20}
-                  value={name}
-                  onChangeText={setName}
-                  placeholderTextColor="#54636c"
-                />
-                {!pending && (
+                </>
+              )}
+              {(intro || pending || deleting) && (
+                <SignIn session={session} returnOnly={deleting} invite={joining || undefined} />
+              )}
+              {setup && (
+                <>
+                  <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+                    {pending ? 'Join your friends' : 'Play with friends'}
+                  </Text>
+                  <Text style={s.light}>
+                    {pending
+                      ? 'Choose a nickname your group will see.'
+                      : 'Pick a nickname to start a group or join by invite. Your guest profile stays on this device until you link it.'}
+                  </Text>
+                  <AvatarPicker value={choice} choose={choose} reduce={reduce} disabled={busy} />
                   <TextInput
+                    ref={nickname}
                     style={s.field}
                     editable={!busy}
-                    placeholder="Invite code (optional)"
+                    placeholder="Your nickname"
                     autoCorrect={false}
-                    accessibilityLabel="Invite code"
-                    autoCapitalize="none"
-                    value={invite}
-                    onChangeText={setInvite}
+                    autoCapitalize="words"
+                    returnKeyType="done"
+                    accessibilityLabel="Nickname"
+                    maxLength={20}
+                    value={name}
+                    onChangeText={setName}
                     placeholderTextColor="#54636c"
                   />
-                )}
-                {!pending && !!invite.trim() && !joining && (
-                  <Text style={s.light}>That doesn’t look like a valid invite link or code.</Text>
-                )}
-                <Button
-                  title={joining ? 'Join friends →' : 'Start a game →'}
-                  act={start}
-                  disabled={busy || !name.trim() || (!!invite.trim() && !joining)}
-                  color={mint}
-                />
-              </>
-            )}
-            {(deleting || step === 'recover') && (
-              <>
-                <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-                  Recover profile
-                </Text>
-                <TextInput
-                  editable={!busy}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  value={code}
-                  onChangeText={setCode}
-                  placeholder="One-time recovery code"
-                  accessibilityLabel="One-time recovery code"
-                  style={s.field}
-                />
-                <Button
-                  color={paper}
-                  disabled={busy || !code.trim()}
-                  title="Recover profile"
-                  act={() => session.recover(code.trim())}
-                />
-              </>
-            )}
-            {intro && <Guide recover={() => changeStep('recover')} busy={busy} />}
-            <PrivacyLink compact />
+                  {!pending && (
+                    <TextInput
+                      style={s.field}
+                      editable={!busy}
+                      placeholder="Invite code (optional)"
+                      autoCorrect={false}
+                      accessibilityLabel="Invite code"
+                      autoCapitalize="none"
+                      value={invite}
+                      onChangeText={setInvite}
+                      placeholderTextColor="#54636c"
+                    />
+                  )}
+                  {!pending && !!invite.trim() && !joining && (
+                    <Text style={s.light}>That doesn’t look like a valid invite link or code.</Text>
+                  )}
+                  <Button
+                    title={joining ? 'Join friends →' : 'Start a game →'}
+                    act={start}
+                    disabled={busy || !name.trim() || (!!invite.trim() && !joining)}
+                    color={mint}
+                  />
+                </>
+              )}
+              {(deleting || step === 'recover') && (
+                <>
+                  <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+                    Recover profile
+                  </Text>
+                  <TextInput
+                    editable={!busy}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    value={code}
+                    onChangeText={setCode}
+                    placeholder="One-time recovery code"
+                    accessibilityLabel="One-time recovery code"
+                    style={s.field}
+                  />
+                  <Button
+                    color={paper}
+                    disabled={busy || !code.trim()}
+                    title="Recover profile"
+                    act={() => session.recover(code.trim())}
+                  />
+                </>
+              )}
+            </View>
           </View>
-        </View>
+          {intro ? (
+            <View style={s.actionRow}>
+              <Guide recover={() => changeStep('recover')} busy={busy} />
+              <PrivacyLink compact />
+            </View>
+          ) : (
+            <PrivacyLink compact />
+          )}
+        </>
       )}
       {guest && view && 'games' in view && deleting && (
         <DeleteAccount session={session} name={view.profile.name} cancel={cancel} />

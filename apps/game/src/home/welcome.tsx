@@ -31,7 +31,9 @@ export function Sample({ reduce }: { reduce: boolean }) {
       <View style={styles.back} />
       <View style={styles.front}>
         <Cast reduce={reduce} />
-        <Text style={s.kicker}>TRY A BLANK · TAP A CARD</Text>
+        <Text style={[s.kicker, { textAlign: 'center', fontSize: 12 }]}>
+          TAP A CARD TO FILL THE BLANK
+        </Text>
         <Bounce key={pick ?? 'empty'} reduce={!pick || reduce}>
           <Text accessibilityLiveRegion="polite" style={styles.sentence}>
             My plus-one is{'\n'}

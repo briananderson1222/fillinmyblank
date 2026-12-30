@@ -276,6 +276,12 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await solo.goto('https://fillinmyblank.com/');
   await button(solo, /How to play/).click();
   await expect(solo.getByText('Everyone gets to judge')).toBeVisible();
+  await button(solo, 'Done').click();
+  await expect(solo.getByText('Everyone gets to judge')).toHaveCount(0);
+  await button(solo, 'Settings').click();
+  await expect(solo.getByRole('switch', { name: 'Card sounds' })).toBeVisible();
+  await solo.keyboard.press('Escape');
+  await expect(solo.getByRole('switch', { name: 'Card sounds' })).toHaveCount(0);
   const remove = button(solo, 'Remove a bot');
   const add = button(solo, 'Add a bot');
   await expect(button(solo, 'Practice with 4 bots')).toBeVisible();

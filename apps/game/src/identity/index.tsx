@@ -103,7 +103,28 @@ function Methods({
         </>
       )}
       <View style={{ alignItems: 'center', gap: 8 }}>
-        {!link && <Text style={[s.light, { fontWeight: '700' }]}>Sign in</Text>}
+        {!link && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              width: '100%',
+              maxWidth: 320,
+              gap: 12,
+            }}
+          >
+            <View style={{ flex: 1, height: 1, backgroundColor: '#385466' }} />
+            <Text
+              style={[
+                s.light,
+                { color: '#c4dadb', fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+              ]}
+            >
+              {returnOnly ? 'Sign in' : 'Sign in or create a profile'}
+            </Text>
+            <View style={{ flex: 1, height: 1, backgroundColor: '#385466' }} />
+          </View>
+        )}
         {email ? (
           <Email
             session={session}
@@ -147,11 +168,6 @@ function Methods({
               </Pressable>
             )}
           </View>
-        )}
-        {!link && !returnOnly && (
-          <Text style={[s.light, { textAlign: 'center', color: '#c4dadb', fontSize: 14 }]}>
-            New here? We’ll create your profile.
-          </Text>
         )}
       </View>
       {!email && <Pending session={session} />}

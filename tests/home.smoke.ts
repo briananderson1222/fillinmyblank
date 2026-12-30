@@ -447,6 +447,7 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   for (const label of ['Card sounds', 'Haptic taps', 'Always reduce motion'])
     await expect(setting(label)).toBeChecked();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  await button(page, 'Done').click();
   await button(page, /Pick a winner/).click();
   await button(page, 'a marching band').click();
   await expect(
@@ -471,12 +472,14 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await button(page, /All games/).click();
   await button(page, /Settings/).click();
   await setting('Always reduce motion').click();
+  await button(page, 'Done').click();
   await button(page, /Cal won/).click();
   await button(page, /Replay reveal/).click();
   await button(page, /All games/).click();
   await button(page, /Settings/).click();
   await setting('Card sounds').click();
   await setting('Haptic taps').click();
+  await button(page, 'Done').click();
   await button(page, /Cal won/).click();
   await button(page, 'A ____').click();
   expect(effects).toHaveLength(6);

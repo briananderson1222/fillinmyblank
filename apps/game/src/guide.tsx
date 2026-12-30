@@ -1,6 +1,16 @@
 import { actionTarget } from './action-target';
 import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Tool, s as shared } from './home/play';
 import { Avatar } from './home/avatar';
 import { SymbolIcon } from './home/system';
@@ -8,7 +18,7 @@ import { feedback, toggle } from './feedback';
 import { usePreferences } from './feedback/preferences';
 import { useDismissOnBack } from './feedback/back';
 import type { Inbox } from '@fimb/contracts';
-import { gold, ink, mint, paper } from './card-motion';
+import { gold, ink, mint, paper, useReducedMotion } from './card-motion';
 
 const controls = [
   ['sound', 'Card sounds'],
@@ -68,66 +78,96 @@ export function FeedbackSettings() {
 
 export function Guide({ recover, busy }: { recover?: () => void; busy?: boolean }) {
   const [panel, show] = useState<'guide' | 'settings'>();
-  useDismissOnBack(!!panel, () => show(undefined));
-  const open = panel === 'guide';
+  const reduce = useReducedMotion();
+  const close = () => show(undefined);
+  const ios = Platform.OS === 'ios';
   const settings = panel === 'settings';
   return (
-    <View>
-      <View style={shared.actionRow}>
-        <Tool
-          label="How to play"
-          symbol="questionmark.circle"
-          fallback="?"
-          expanded={open}
-          color={open ? mint : '#c4dadb'}
-          act={() => show(open ? undefined : 'guide')}
-        />
-        <Tool
-          label="Settings"
-          symbol="gearshape"
-          fallback="⚙︎"
-          expanded={settings}
-          color={settings ? mint : '#c4dadb'}
-          act={() => show(settings ? undefined : 'settings')}
-        />
-      </View>
-      {settings && (
-        <>
-          {recover && (
-            <Tool
-              label="Recover guest profile"
-              symbol="key.horizontal"
-              act={recover}
-              disabled={busy}
-            />
-          )}
-          <FeedbackSettings />
-        </>
-      )}
-      {open && (
-        <View style={s.panel}>
-          <Text style={s.title}>Everyone gets to judge</Text>
-          <Text style={s.copy}>
-            1. Pick a blank to share with 2–7 friends. You can answer theirs while you wait.
-          </Text>
-          <Text style={s.copy}>
-            2. Tap a card to try it in the sentence. Send your favorite or pass.
-          </Text>
-          <Text style={s.copy}>
-            3. Read the replies to your blank without names. Crown the funniest one. The winner gets
-            a star and you get three new blanks to choose from.
-          </Text>
-          <Text style={s.copy}>
-            Tap Next turn or swipe left on the bottom bar to switch games. New friends join on the
-            next blank.
-          </Text>
-          <Text style={s.copy}>
-            Judge as soon as everyone plays or passes, or close early with 3 replies. After 24
-            hours, 2 replies are enough. Fewer than 2? Friends get another day. Judging lasts up to
-            48 hours.
-          </Text>
-        </View>
-      )}
+    <View style={shared.actionRow}>
+      <Tool
+        label="How to play"
+        symbol="questionmark.circle"
+        fallback="?"
+        color="#c4dadb"
+        act={() => show('guide')}
+      />
+      <Tool
+        label="Settings"
+        symbol="gearshape"
+        fallback="⚙︎"
+        color="#c4dadb"
+        act={() => show('settings')}
+      />
+      <Modal
+        visible={!!panel}
+        animationType={reduce ? 'none' : ios ? 'slide' : 'fade'}
+        presentationStyle={ios ? 'pageSheet' : 'overFullScreen'}
+        allowSwipeDismissal={ios}
+        transparent={!ios}
+        onRequestClose={close}
+      >
+        <SafeAreaProvider>
+          <SafeAreaView style={[s.overlay, ios && { backgroundColor: paper }]}>
+            {!ios && (
+              <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close} />
+            )}
+            <View
+              accessibilityViewIsModal
+              onAccessibilityEscape={close}
+              style={[s.sheet, ios && { flex: 1 }]}
+            >
+              <View style={s.bar}>
+                <Text accessibilityRole="header" style={s.title}>
+                  {settings ? 'Settings' : 'How to play'}
+                </Text>
+                <Tool label="Done" color="#11544c" act={close} />
+              </View>
+              <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
+                {settings ? (
+                  <>
+                    <FeedbackSettings />
+                    {recover && (
+                      <Tool
+                        label="Recover guest profile"
+                        symbol="key.horizontal"
+                        color={ink}
+                        act={() => {
+                          close();
+                          recover();
+                        }}
+                        disabled={busy}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <View style={s.panel}>
+                    <Text style={s.title}>Everyone gets to judge</Text>
+                    <Text style={s.copy}>
+                      Pick a blank for your friends. While they think it over, fill in theirs.
+                    </Text>
+                    <Text style={s.title}>Play your worst card</Text>
+                    <Text style={s.copy}>
+                      Tap a card to try it out. Send the one that makes you laugh, or pass. Take
+                      your next turn whenever you like.
+                    </Text>
+                    <Text style={s.title}>Crown a winner</Text>
+                    <Text style={s.copy}>
+                      Only you judge your blank. Names stay hidden until you pick a winner. They get
+                      a star and you get three fresh blanks.
+                    </Text>
+                    <Text style={s.title}>When can I judge?</Text>
+                    <Text style={s.copy}>
+                      Once everyone answers or passes, or early with 3 replies. After 24 hours, 2
+                      replies are enough. With fewer replies, friends get another day. You have 48
+                      hours to judge.
+                    </Text>
+                  </View>
+                )}
+              </ScrollView>
+            </View>
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
     </View>
   );
 }
@@ -221,6 +261,31 @@ export function PracticeGuide({
   );
 }
 const s = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(5, 15, 22, 0.65)',
+    justifyContent: Platform.OS === 'android' ? 'flex-end' : 'center',
+    alignItems: 'center',
+  },
+  sheet: {
+    maxHeight: '100%',
+    width: '100%',
+    maxWidth: 540,
+    flexShrink: 1,
+    backgroundColor: paper,
+    borderRadius: 22,
+    paddingHorizontal: 6,
+  },
+  bar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: '#a5b2b4',
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    flexWrap: 'wrap',
+  },
   track: { width: 46, padding: 3, borderRadius: 14, backgroundColor: '#677f8d' },
   thumb: { width: 22, height: 22, borderRadius: 11, backgroundColor: 'white' },
   control: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8 },
