@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAdmin } from '../identity/use-admin';
 import { resumeRedirect } from '../identity/redirect';
 import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
@@ -34,6 +35,7 @@ type Guest = { token: string; solo: boolean; view?: Snapshot };
 // Membership changes, reads and practice switches are exclusive. Moves in different
 // groups can overlap. Each response belongs to the guest and circle that sent it.
 export function useSession(onInvite: (code: string) => void) {
+  const { challenge, resume: resumeAdmin, send: sendAdmin } = useAdmin();
   const [cache] = useState(() => createInboxCache<Snapshot>());
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
@@ -177,7 +179,7 @@ export function useSession(onInvite: (code: string) => void) {
     void run(async () => {
       if (Platform.OS === 'web') {
         try {
-          const proof = await resumeRedirect(onInvite);
+          const proof = await resumeRedirect(onInvite, resumeAdmin);
           if (proof) {
             setOperation('identity-finish');
             return await finish(proof, (await readGuest()) ?? undefined);
@@ -194,7 +196,7 @@ export function useSession(onInvite: (code: string) => void) {
       if (state === 'active') refresh();
     });
     return () => subscription.remove();
-  }, [refresh, run, restore, finish, onInvite]);
+  }, [refresh, run, restore, finish, onInvite, resumeAdmin]);
   useEffect(() => () => cache.clear(), [cache]);
 
   const start = (name: string, invite?: string, joined?: () => void) =>
@@ -247,7 +249,11 @@ export function useSession(onInvite: (code: string) => void) {
       const proof = await authorize(
         () => request<Challenge>('identity/start', guest?.token, start),
         controller.signal,
-        { intent, ...signup },
+        {
+          intent,
+          ...signup,
+          admin: intent === 'signIn' || intent === 'link' ? challenge : undefined,
+        },
       ).finally(() => {
         clearTimeout(timer);
         authorization.current = undefined;
@@ -304,6 +310,23 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    admin: !!challenge,
+    dismissAdmin: () => resumeAdmin(),
+    continueAdmin: () =>
+      run(async () => {
+        const view = guest?.view;
+        if (
+          !guest ||
+          guest.solo ||
+          guest.token !== current.current?.token ||
+          !guest.token.startsWith('id1.') ||
+          !view ||
+          !('games' in view) ||
+          !view.profile.provider
+        )
+          return;
+        await sendAdmin(guest.token);
+      }, 'admin'),
     offerSave: saveSeat === 'offer',
     dismissSave: () => setSaveSeat('dismissed'),
     error,

@@ -24,6 +24,7 @@ import { FoldPreview, useDivision } from '../src/home/system';
 import { Navigation, useLayout } from '../src/home/navigation';
 import { Dashboard } from '../src/home/dashboard';
 import { pastedInvite, useInvitation } from '../src/social/Invites';
+import { Admin } from '../src/identity/Admin';
 import { SignIn } from '../src/identity';
 import { useSession } from '../src/home/use-session';
 
@@ -108,7 +109,7 @@ export default function Home() {
       avatar.onCreated(choice);
       dismiss();
     });
-  const welcome = !guest && !deleting;
+  const welcome = !guest && !deleting && !session.admin;
   const intro = welcome && !pending && step === 'menu';
   const setup = welcome && step !== 'recover' && (pending || step === 'friends' || step === 'join');
   const split = wide && intro;
@@ -252,6 +253,7 @@ export default function Home() {
       </SafeAreaView>
     );
   }
+  if (session.admin && !deleting) return frame(<Admin session={session} />);
   if (guest && view && 'games' in view && !deleting) {
     return (
       <Dashboard
