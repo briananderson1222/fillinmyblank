@@ -1,5 +1,6 @@
 import type {
   ProfileRewards,
+  RewardDisplay,
   SeasonRankings,
   ShopView,
   ShopCommand,
@@ -9,7 +10,7 @@ import type {
   HighlightResponse,
 } from '@fimb/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { AppState, Text, View } from 'react-native';
 import { request } from '../client';
 import { paper, gold } from '../card-motion';
 import { ShopScreen, ProfileBadge } from '../shop';
@@ -76,82 +77,232 @@ export function History({ feed, token, initialCircle }: Props) {
   );
 }
 
-export function Awards({ token, feed }: Props) {
-  const [selection, select] = useState({ scope: '' });
-  const { scope } = selection;
-  const [result, setResult] = useState<{
-    profile: ProfileRewards;
-    shop: ShopView;
-    board: SeasonRankings;
-  }>();
-  const [failed, setFailed] = useState(false);
+export function Awards(props: Props) {
+  const [dailyPlayer, setDailyPlayer] = useState<string>();
+  if (dailyPlayer === props.feed.profile.id)
+    return (
+      <>
+        <Daily {...props} />
+        <Button title="Back to rewards" act={() => setDailyPlayer(undefined)} />
+      </>
+    );
+  return (
+    <AwardsPage
+      key={props.feed.profile.id}
+      {...props}
+      daily={() => setDailyPlayer(props.feed.profile.id)}
+    />
+  );
+}
+
+function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: () => void }) {
+  const [revision, refreshed] = useState(0);
+  const [profile, setProfile] = useState<ProfileRewards>();
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const generation = useRef(0);
+  const run = useCallback(
+    async (change?: RewardDisplay) => {
+      if (busy.current) return;
+      const version = ++generation.current;
+      busy.current = true;
+      setPending(true);
+      setError('');
+      try {
+        if (change) {
+          await request('rewards/display', token, change);
+          if (version === generation.current)
+            setProfile(
+              (prev) =>
+                prev &&
+                (change.kind === 'dismiss'
+                  ? { ...prev, recap: undefined }
+                  : { ...prev, featured: change.id }),
+            );
+        } else {
+          const next = await request<ProfileRewards>('rewards', token);
+          if (version === generation.current) {
+            setProfile(next);
+            refreshed((v) => v + 1);
+          }
+        }
+      } catch {
+        if (version === generation.current) {
+          if (!change) setProfile(undefined);
+          setError(
+            change
+              ? 'Couldn’t confirm your change. Refresh rewards to check.'
+              : 'Could not load rewards. Refresh to try again.',
+          );
+        }
+      } finally {
+        if (version === generation.current) {
+          busy.current = false;
+          setPending(false);
+        }
+      }
+    },
+    [token],
+  );
   useEffect(() => {
-    let active = true;
-    setResult(undefined);
-    setFailed(false);
-    async function load() {
-      const profile = await request<ProfileRewards>('rewards', token);
-      if (!active) return;
-      const [shop, board] = await Promise.all([
-        request<ShopView>('shop', token),
-        request<SeasonRankings>(
-          selection.scope ? `rewards/rankings/${selection.scope}` : 'rewards/rankings',
-          token,
-        ),
-      ]);
-      if (active) setResult({ profile, shop, board });
-    }
-    load().catch(() => {
-      if (active) setFailed(true);
+    setProfile(undefined);
+    void run();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void run();
     });
     return () => {
-      active = false;
+      subscription.remove();
+      generation.current++;
+      busy.current = false;
     };
-  }, [token, selection]);
-  const badge = result?.shop.badges.find((b) => b.id === result.shop.equipped);
+  }, [run]);
+
+  const games = feed.games.filter((g) => g.mode === 'friends');
+  const next = games.flatMap((g) => g.inbox.seats.map((seat) => ({ g, seat })));
+  const turn =
+    next.find(({ seat }) => seat.turn.kind === 'judge') ??
+    next.find(({ seat }) => seat.turn.kind === 'answer');
+  const play = turn
+    ? {
+        label: turn.seat.turn.kind === 'judge' ? 'Pick a winner →' : 'Answer a blank →',
+        act: () => openGame(turn.g.circleId, turn.seat.id),
+      }
+    : { label: 'Open Daily Blank →', act: daily };
   return (
     <>
       <Text style={[s.h2, { color: paper }]}>{feed.profile.name} · Rewards</Text>
-      {failed ? (
+      {profile ? (
+        <ProfileAwards
+          rewards={profile}
+          reduce={reduce}
+          save={run}
+          error={error}
+          pending={pending}
+          wallet={<Wallet key={revision} token={token} />}
+          play={play}
+        >
+          <Standings token={token} games={games} revision={revision} />
+        </ProfileAwards>
+      ) : error ? (
         <Text accessibilityRole="alert" style={s.light}>
-          Could not load rewards. Try refreshing or choose a different group.
+          {error}
         </Text>
-      ) : !result ? (
-        <Text style={s.light}>Checking earned rewards…</Text>
       ) : (
-        <>
-          <View style={[s.seat, { backgroundColor: paper }]}>
-            {badge && <ProfileBadge badge={badge} />}
-            <Text style={s.label}>{result.shop.balance} Laugh Coins</Text>
-          </View>
-          <ProfileAwards rewards={result.profile} />
-        </>
+        <Text style={s.light}>Checking earned rewards…</Text>
       )}
-      <Button title="Refresh rewards" disabled={!result && !failed} act={() => select({ scope })} />
-      <Text style={[s.kicker, { color: gold }]}>MONTHLY STANDINGS</Text>
-      <Button
-        color={!scope ? gold : paper}
-        title="Anonymous top 20"
-        act={() => select({ scope: '' })}
-      />
-      {feed.games.map((g) => (
+      <Button title="Refresh rewards" disabled={pending} act={() => run()} />
+    </>
+  );
+}
+
+// The profile read settles challenge payouts first. A wallet outage shouldn't hide ribbons.
+function Wallet({ token }: { token: string }) {
+  const [shop, setShop] = useState<ShopView | null>();
+  useEffect(() => {
+    let active = true;
+    request<ShopView>('shop', token)
+      .then((result) => {
+        if (active) setShop(result);
+      })
+      .catch(() => {
+        if (active) setShop(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
+  const badge = shop?.badges.find((b) => b.id === shop.equipped);
+  return shop ? (
+    <>
+      {badge && <ProfileBadge badge={badge} />}
+      <Text style={s.label}>{shop.balance} Laugh Coins</Text>
+    </>
+  ) : (
+    <Text style={s.body}>
+      {shop === null ? 'Balance unavailable. Refresh to try again.' : 'Checking balance…'}
+    </Text>
+  );
+}
+
+function Standings({
+  token,
+  games,
+  revision,
+}: {
+  token: string;
+  games: Props['feed']['games'];
+  revision: number;
+}) {
+  const [scope, select] = useState('friends');
+  const scopes = [
+    { id: 'friends', title: 'Friends' },
+    { id: '', title: 'Anonymous top 20' },
+    ...games.map((g) => ({ id: g.circleId, title: g.title })),
+  ];
+  const current = scopes.some((entry) => entry.id === scope) ? scope : 'friends';
+  return (
+    <>
+      <Text accessibilityRole="header" style={s.kicker}>
+        MONTHLY STANDINGS
+      </Text>
+      {scopes.map(({ id, title }) => (
         <Button
-          key={g.circleId}
-          color={scope === g.circleId ? gold : paper}
-          title={g.title}
-          act={() => select({ scope: g.circleId })}
+          key={id}
+          title={title}
+          color={current === id ? gold : paper}
+          act={() => select(id)}
         />
       ))}
-      {result && (
-        <View style={[s.seat, { backgroundColor: paper }]}>
-          <Text style={s.label}>{result.board.season}</Text>
-          {!result.board.entries.length && <Text style={s.body}>No scores this month yet.</Text>}
-          {result.board.entries.map((e, i) => (
-            <Text key={[i, e.rank, e.score].join('/')} style={s.body}>
+      <RankingRows key={`${revision}/${current}`} token={token} current={current} />
+    </>
+  );
+}
+
+function RankingRows({ token, current }: { token: string; current: string }) {
+  const [board, setBoard] = useState<SeasonRankings | null>();
+  useEffect(() => {
+    let active = true;
+    setBoard(undefined);
+    request<SeasonRankings>(current ? `rewards/rankings/${current}` : 'rewards/rankings', token)
+      .then((result) => {
+        if (active) setBoard(result);
+      })
+      .catch(() => {
+        if (active) setBoard(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, current]);
+  return (
+    <>
+      {board === null ? (
+        <Text accessibilityRole="alert" style={s.body}>
+          Couldn’t load standings. Refresh rewards or choose another board.
+        </Text>
+      ) : !board ? (
+        <Text style={s.body}>Checking scores…</Text>
+      ) : (
+        <>
+          <Text style={s.label}>
+            {board.season} ·{' '}
+            {current === 'friends' ? 'Friends top 20' : current ? 'Group' : 'Season'}
+          </Text>
+          {!board.entries.length && <Text style={s.body}>No scores this month yet.</Text>}
+          {board.entries.map((e, i) => (
+            <Text
+              key={[i, e.rank, e.score].join('/')}
+              style={[s.body, e.mine && { fontWeight: '900' }]}
+            >
               #{e.rank} · {e.mine ? 'You' : (e.name ?? 'Player')} · {e.score} points
             </Text>
           ))}
-        </View>
+          <Text style={s.body}>
+            Win +50, judge +15, receive a reaction +5 per round. Answers stay private. Scores reset
+            on the first of the month at midnight UTC.
+          </Text>
+        </>
       )}
     </>
   );

@@ -41,7 +41,13 @@ export interface Session {
 }
 export type { GameMode, HomeFeed, HomeGame } from './home.ts';
 
-export type { ProfileRewards, RewardChallenge, SeasonRankings } from './progression/index.ts';
+export {
+  rewardDisplay,
+  type RewardDisplay,
+  type ProfileRewards,
+  type RewardChallenge,
+  type SeasonRankings,
+} from './progression/index.ts';
 export {
   shopCommand,
   shopCircle,

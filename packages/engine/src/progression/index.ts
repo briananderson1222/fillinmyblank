@@ -86,34 +86,71 @@ export function earnReward(
     days: next,
     run: active && !visited ? extendRun(day, before, after) : undefined,
     // Even a change in score could identify an anonymous submission.
-    score: kind === 'answered' ? 0 : xp,
+    score: kind === 'answered' || kind === 'daily_completed' ? 0 : xp,
     completed,
   };
 }
+
+// These are collectible profile decorations. Only permanent, receipt-backed
+// counts can unlock them, so losing a streak never takes a ribbon away.
+const ribbons = [
+  ['debut', 'Wordsmith', 'Answer a blank', 'answered', 1],
+  ['host', 'The Decider', 'Crown a winner', 'judged', 1],
+  ['edition', 'Hot Off the Press', 'Enter the Daily Blank', 'daily_completed', 1],
+  ['winner', 'Crown Keeper', 'Win a round', 'won', 1],
+  ['favorite', 'Crowd Favorite', 'Get reactions in 3 rounds', 'reaction_received', 3],
+  ['daily', 'Regular', 'Enter 7 Daily Blanks', 'daily_completed', 7],
+  ['judge', 'Chief Justice', 'Crown 10 winners', 'judged', 10],
+  ['unhinged', 'Most Unhinged', 'Play 25 answers', 'answered', 25],
+  ['legend', 'Comedy Legend', 'Win 10 rounds', 'won', 10],
+] as const;
+
+const levelNames = ['Open Mic', 'Warm-up Act', 'Scene Stealer', 'Headliner', 'Hall of Fame'];
+const levelAt = (xp: number) => 1 + Math.floor(xp / rewardRules.levelSize);
 
 export function profileRewards(
   ms: number,
   { xp, counts }: RewardTotals = { xp: 0, counts: {} },
   days: RewardWeek = {},
   latest?: PlayRun,
+  featured: string | null = null,
+  seen: RewardTotals | null = null,
 ): ProfileRewards {
   const { day, week } = rewardPeriod(ms);
-  const level = 1 + Math.floor(xp / rewardRules.levelSize);
+  const level = levelAt(xp);
   const gap = latest ? day - latest.end : Infinity;
-  const achievements = [];
-  if (counts.answered)
-    achievements.push({ id: 'debut', name: 'Answered a blank', title: 'Wordsmith' });
-  if (counts.won) achievements.push({ id: 'winner', name: 'Won a round', title: 'Crown Keeper' });
-  if ((counts.judged ?? 0) >= 10)
-    achievements.push({ id: 'judge', name: 'Judged ten rounds', title: 'Chief Justice' });
-  if ((counts.daily_completed ?? 0) >= 7)
-    achievements.push({ id: 'daily', name: 'Finished seven dailies', title: 'Regular' });
+  const achievements: ProfileRewards['achievements'] = [];
+  const upcoming: ProfileRewards['upcoming'] = [];
+  const titles: string[] = [];
+  for (const [id, title, name, kind, target] of ribbons) {
+    const progress = Math.min(target, counts[kind] ?? 0);
+    const ribbon = { id, title, name, progress, target };
+    if (progress < target) upcoming.push(ribbon);
+    else {
+      achievements.push(ribbon);
+      if ((seen?.counts[kind] ?? 0) < target) titles.push(title);
+    }
+  }
+  const previous = seen?.xp ?? 0;
   return {
     xp,
     level,
+    levelTitle: levelNames[Math.min(level - 1, levelNames.length - 1)],
     nextLevelXp: level * rewardRules.levelSize,
     streak: { days: latest && gap <= 2 ? latest.days : 0, inGrace: gap === 2 },
     challenges: challenges(day, week, days),
+    stats: {
+      answers: counts.answered ?? 0,
+      wins: counts.won ?? 0,
+      verdicts: counts.judged ?? 0,
+      reactions: counts.reaction_received ?? 0,
+      dailies: counts.daily_completed ?? 0,
+    },
     achievements,
+    upcoming,
+    featured: achievements.find((r) => r.id === featured)?.id ?? null,
+    ...(xp > previous && {
+      recap: { xp: xp - previous, levels: level - levelAt(previous), titles },
+    }),
   };
 }
