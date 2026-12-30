@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Fill in my Blank",
+    "slug": "fillinmyblank",
+    "scheme": "fillinmyblank",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": { "bundleIdentifier": "com.fillinmyblank.game" },
+    "android": { "package": "com.fillinmyblank.game" },
+    "plugins": ["expo-router", "expo-secure-store"],
+    "web": { "bundler": "metro", "output": "single" }
+  }
+}

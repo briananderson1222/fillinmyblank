@@ -1,0 +1,33 @@
+import { z } from 'zod';
+
+const name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(20)
+  .regex(/^[\p{L}\p{M}\p{N} .'-]+$/u);
+export const enter = z.strictObject({ name, invite: z.uuid().optional() });
+export const move = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('post'), seat: z.uuid(), index: z.int().min(0).max(2) }),
+  z.strictObject({ kind: z.literal('play'), seat: z.uuid(), index: z.int().min(0).max(3) }),
+  z.strictObject({ kind: z.literal('crown'), seat: z.uuid(), answer: z.uuid() }),
+]);
+export type Move = z.infer<typeof move>;
+export type Result = { winner: string; prompt: string; card: string };
+export type Turn =
+  | { kind: 'choose'; prompts: string[] }
+  | { kind: 'collect'; count: number; total: number }
+  | { kind: 'judge'; answers: { id: string; card: string }[] }
+  | { kind: 'answer'; cards: string[] }
+  | { kind: 'sent'; card: string }
+  | { kind: 'idle' };
+
+export interface Inbox {
+  invite: string;
+  name: string;
+  stars: number;
+  seats: { id: string; owner: string; mine: boolean; prompt?: string; turn: Turn; last?: Result }[];
+}
+export interface Session {
+  token: string;
+}

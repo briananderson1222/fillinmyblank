@@ -1,0 +1,46 @@
+{
+  "name": "fillinmyblank",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "api": "tsx watch apps/api/src/node.ts",
+    "worker": "npm run dev -w @fimb/api",
+    "worker:build": "npm run build -w @fimb/api",
+    "game": "npm start -w @fimb/game",
+    "web": "npm run web -w @fimb/game",
+    "web:build": "npm run build -w @fimb/game",
+    "db:migrate": "tsx apps/api/src/migrate.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/game/tsconfig.json",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "npm run lint && npm run boundaries && npm run licenses && npm run typecheck && npm run worker:build && npm test",
+    "format": "prettier --write apps packages scripts tests",
+    "lint": "biome lint --error-on-warnings . && prettier --check apps packages tests scripts",
+    "licenses": "node scripts/licenses.mjs",
+    "native:build": "npm run native -w @fimb/game",
+    "smoke": "tsx --test tests/web.smoke.ts",
+    "ci": "npm run check && npm run web:build && npm run smoke && npm run native:build && npm run budgets",
+    "budgets": "node scripts/budgets.mjs",
+    "boundaries": "node scripts/boundaries.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.19.5",
+    "miniflare": "^5.20261217.1",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.18",
+    "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.31"
+    }
+  }
+}

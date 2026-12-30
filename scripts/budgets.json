@@ -1,0 +1,10 @@
+{
+  "workerGzip": 240000,
+  "webJsGzip": 360000,
+  "webAssets": 250000,
+  "iosBytecode": 2750000,
+  "androidBytecode": 2750000,
+  "inboxBytes": 6144,
+  "inboxQueries": 1,
+  "moveQueries": 4
+}

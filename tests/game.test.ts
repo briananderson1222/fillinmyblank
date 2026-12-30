@@ -1,0 +1,141 @@
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Pool } from 'pg';
+import { Miniflare } from 'miniflare';
+import type { Inbox, Session } from '@fimb/contracts';
+import { api } from '../apps/api/src/http.ts';
+import { Memory } from '../apps/api/src/store.ts';
+import { postgres } from '../apps/api/src/postgres.ts';
+import { migrate } from '../apps/api/src/migrate.ts';
+import worker from '../apps/api/src/worker.ts';
+
+type Dispatch = (req: Request) => Promise<Response>;
+
+async function round(dispatch: Dispatch) {
+  const request = async (path: string, token?: string, payload?: unknown) => {
+    const headers = new Headers({ 'content-type': 'application/json' });
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    return dispatch(
+      new Request(`http://localhost/v1/${path}`, {
+        method: payload ? 'POST' : 'GET',
+        headers,
+        body: payload ? JSON.stringify(payload) : undefined,
+      }),
+    );
+  };
+  async function create(name: string, invite?: string) {
+    const r = await request('sessions', undefined, { name, invite });
+    assert.equal(r.status, 201);
+    return ((await r.json()) as Session).token;
+  }
+  async function read(token: string) {
+    const r = await request('inbox', token);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.status, 200);
+    return (await r.json()) as Inbox;
+  }
+  assert.equal((await request('inbox')).status, 401);
+  assert.equal((await request('sessions', undefined, { name: ' ' })).status, 400);
+  const owner = await create('Ari');
+  const {
+    invite,
+    seats: [{ id: seat }],
+  } = await read(owner);
+  const post = { kind: 'post', seat, index: 0 };
+  assert.equal((await request('moves', owner, post)).status, 409);
+  const [b, c] = await Promise.all([create('Bea', invite), create('Cal', invite)]);
+  const other = (await read(b)).seats.find((x) => x.mine);
+  assert.ok(other);
+  assert.equal((await request('moves', b, post)).status, 409);
+  assert.equal((await request('moves', owner, post)).status, 200);
+  assert.equal((await request('moves', b, { ...post, seat: other.id })).status, 200);
+  const play = { kind: 'play', seat, index: 1 };
+  assert.equal((await request('moves', owner, play)).status, 409);
+  assert.equal((await request('moves', b, { ...play, index: 4 })).status, 400);
+  const attempts = await Promise.all([request('moves', b, play), request('moves', b, play)]);
+  assert.deepEqual(attempts.map((x) => x.status).sort(), [200, 409]);
+  const waiting = await read(owner);
+  assert.deepEqual(waiting.seats.find((x) => x.mine)?.turn, {
+    kind: 'collect',
+    count: 1,
+    total: 2,
+  });
+  assert.equal(waiting.seats.find((x) => x.id === other.id)?.turn.kind, 'answer');
+  const late = await create('Dee', invite);
+  assert.equal((await request('moves', late, play)).status, 409);
+  assert.equal((await request('moves', c, play)).status, 200);
+  const judge = (await read(owner)).seats.find((x) => x.mine)?.turn;
+  assert.ok(judge?.kind === 'judge');
+  assert.equal(judge.answers.length, 2);
+  for (const answer of judge.answers) assert.deepEqual(Object.keys(answer).sort(), ['card', 'id']);
+  const verdict = { kind: 'crown', seat, answer: judge.answers[0].id };
+  assert.equal((await request('moves', b, verdict)).status, 409);
+  const votes = await Promise.all([
+    request('moves', owner, verdict),
+    request('moves', owner, verdict),
+  ]);
+  assert.deepEqual(votes.map((x) => x.status).sort(), [200, 409]);
+  const next = (await read(owner)).seats.find((x) => x.mine);
+  assert.equal(next?.turn.kind, 'choose');
+  assert.notEqual(next?.id, seat);
+  assert.equal(next?.last?.card, judge.answers[0].card);
+  assert.equal((await read(b)).stars + (await read(c)).stars, 1);
+}
+test('guest round, privacy, parallel games and retries in memory', async () => {
+  const app = api(new Memory());
+  await round(async (req) => app.fetch(req));
+});
+test('an unbound Worker never stores live data in ephemeral memory', async () => {
+  assert.equal((await worker.fetch(new Request('http://localhost/health'), {})).status, 200);
+  assert.equal((await worker.fetch(new Request('http://localhost/v1/inbox'), {})).status, 503);
+});
+const connectionString = process.env.TEST_DATABASE_URL;
+test(
+  'same round through Postgres on Node and bundled workerd',
+  { skip: !connectionString },
+  async (t) => {
+    if (!connectionString) throw new Error('Test DB required');
+    const pool = new Pool({ connectionString });
+    t.after(() => pool.end());
+    await migrate(pool);
+    await migrate(pool);
+    const app = api(postgres(pool));
+    await round(async (req) => app.fetch(req));
+    const mf = new Miniflare({
+      workers: [
+        {
+          config: {
+            name: 'fimb-test',
+            compatibilityDate: '2026-06-01',
+            compatibilityFlags: ['nodejs_compat'],
+            manifest: {
+              mainModule: 'worker.js',
+              modules: {
+                'worker.js': {
+                  type: 'esm',
+                  contents: readFileSync('apps/api/dist/worker.js', 'utf8'),
+                },
+              },
+            },
+            env: {
+              HYPERDRIVE: { type: 'hyperdrive', id: 'HYPERDRIVE', dev: { connectionString } },
+            },
+          },
+        },
+      ],
+    });
+    t.after(() => mf.dispose());
+    await round(async (req) => {
+      const response = await mf.dispatchFetch(req.url, {
+        method: req.method,
+        headers: Object.fromEntries(req.headers),
+        body: req.body ? await req.text() : undefined,
+      });
+      return new Response(await response.text(), {
+        headers: Object.fromEntries(response.headers),
+        status: response.status,
+      });
+    });
+  },
+);

@@ -1,0 +1,75 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    name: Quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_USER: fimb
+          POSTGRES_PASSWORD: local
+          POSTGRES_DB: fimb_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fimb -d fimb_test"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgres://fimb:local@127.0.0.1:5432/fimb_test
+      EXPO_NO_TELEMETRY: 1
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Compare performance limits to the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$BASE_SHA:scripts/budgets.json" > "$RUNNER_TEMP/base.json"
+          node scripts/ratchet.mjs "$RUNNER_TEMP/base.json"
+      - run: npm ci --no-fund
+      - run: npm audit --audit-level=high
+      - name: Check SDK compatibility
+        working-directory: apps/game
+        run: npx expo install --check
+      - name: Verify Node, Postgres, Worker and Expo exports
+        run: npm run ci
+      - name: Assemble tested release
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p release
+          cp -R apps/game/dist release/web
+          cp apps/api/dist/worker.js release/
+          cp -R apps/api/migrations release/
+          cp docs/design/AlfaSlabOne-OFL.txt release/web/
+          echo "$GITHUB_SHA" > release/REVISION
+          cd release
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > ../checksums
+          mv ../checksums SHA256SUMS
+      - name: Save immutable web and API bundle
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fimb-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: fimb
+      POSTGRES_PASSWORD: local
+      POSTGRES_DB: fimb
+    ports:
+      - "127.0.0.1:5439:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fimb -d fimb"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - data:/var/lib/postgresql/data
+volumes:
+  data:
