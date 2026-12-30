@@ -56,9 +56,11 @@ test(
     const button = (name: string | RegExp) =>
       page.getByRole('button', { name, exact: typeof name === 'string' });
     await page.goto(settings.IDENTITY_WEB_ORIGIN);
+    await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('River');
     await button(/Start a game/).click();
     await button(/Profile & invites/).click();
+    await button('Account & privacy').click();
     await button('Connect Apple or Google').click();
     await expect(button('Continue with Apple')).toBeVisible();
     await button('Continue with Google').click();
@@ -68,10 +70,12 @@ test(
     cancel = false;
     await button('Continue with Google').click();
     await button(/Profile & invites/).click();
+    await button('Account & privacy').click();
     await expect(button('Disconnect Google')).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toMatch(/^sealed\./);
     await page.reload();
     await button(/Profile & invites/).click();
+    await button('Account & privacy').click();
     await expect(button('Disconnect Google')).toBeVisible();
     await expect(button('Create recovery code')).toHaveCount(0);
     await button('Sign out').click();

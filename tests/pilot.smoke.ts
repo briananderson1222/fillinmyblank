@@ -54,9 +54,10 @@ test(
     const { context, button } = await pilotBrowser(t, () => app);
     const page = await context.newPage();
     await page.goto('https://fillinmyblank.com/');
+    await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Spruce');
     await button(page, /Start a game/).click();
-    await button(page, 'Quick play & parties').click();
+    await button(page, 'Play with bots').click();
     await button(page, 'Play with 2 bots').click();
     await expect(page.getByText(/Pip · BOT, Dot · BOT · Unranked/)).toBeVisible();
     const cards = page.locator('[aria-pressed]');
@@ -72,7 +73,7 @@ test(
     await button(page, 'Send my card').click();
     await expect(page.getByText(/career wins · 2 rounds/)).toBeVisible();
     await page.reload();
-    await button(page, 'Quick play & parties').click();
+    await button(page, 'Play with bots').click();
     await expect(button(page, 'Create party')).toHaveCount(0);
     await button(page, 'Resume bot table').click();
     await button(page, 'Rematch bots').click();
@@ -100,6 +101,7 @@ test(
     };
     async function start(name: string) {
       const p = await open();
+      await p.getByRole('button', { name: /Play with friends/ }).click();
       await p.getByPlaceholder('Your nickname').fill(name);
       await button(p, /Start a game/).click();
       await expect(button(p, /Profile & invites/)).toBeVisible();
@@ -144,32 +146,42 @@ test(
     await expect(peer.getByText(/No requests/)).toBeVisible();
     await back(guest);
     await button(guest, /Profile & invites/).click();
+    await button(guest, 'Account & privacy').click();
     await guest.getByLabel('Profile name').fill('Cloud');
     await button(guest, 'Save profile name').click();
     await expect(guest.getByText('Cloud', { exact: true })).toBeVisible();
+    await button(guest, /^Manage /)
+      .first()
+      .click();
     await button(guest, 'Revoke invite').click();
     await button(guest, 'Create invite').click();
     await expect(button(guest, 'Replace invite')).toBeVisible();
+    await button(guest, 'New group').click();
     await guest.getByPlaceholder('Group name').fill('Weekend');
     await button(guest, 'Create private group').click();
     await expect(button(guest, /Weekend 1 players?/)).toBeVisible();
     await guest.reload();
     await button(guest, /Profile & invites/).click();
-    await expect(button(guest, 'Open group →')).toHaveCount(2);
+    await expect(button(guest, /^Manage /)).toHaveCount(2);
+    await button(guest, 'Account & privacy').click();
     await button(guest, 'Create recovery code').click();
     const code = await guest.getByText(/^[a-f0-9-]{72}$/).innerText();
     const restored = await open();
+    await button(restored, 'Use a recovery code').click();
     await restored.getByPlaceholder('One-time recovery code').fill(code);
     await button(restored, 'Recover profile').click();
     await expect(button(restored, /Cloud Profile/)).toBeVisible();
     await button(guest, 'Refresh games').click();
-    await expect(guest.getByPlaceholder('Your nickname')).toBeVisible();
+    await expect(guest.getByRole('button', { name: /Play with friends/ })).toBeVisible();
     await button(restored, /Profile & invites/).click();
+    await button(restored, /^Manage /)
+      .first()
+      .click();
     await button(restored, 'Leave group').first().click();
     await button(restored, 'Confirm leave').click();
     await expect(button(restored, /Profile & invites/)).toBeVisible();
     await button(restored, /Profile & invites/).click();
-    await expect(button(restored, 'Open group →')).toHaveCount(1);
+    await expect(button(restored, /^Manage /)).toHaveCount(1);
     await back(restored);
     await expect(button(restored, 'Quick play & parties')).toHaveCount(0);
     const token = await restored.evaluate(() => sessionStorage.getItem('fimb.guest.v1'));
@@ -282,12 +294,15 @@ test(
     const { context, button } = await pilotBrowser(t, () => app);
     const page = await context.newPage();
     await page.goto('https://fillinmyblank.com/');
+    await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Spruce');
     await button(page, /Start a game/).click();
     await button(page, /Profile & invites/).click();
+    await button(page, 'Account & privacy').click();
     await button(page, 'Delete account').click();
     await expect(button(page, 'Permanently delete account')).toBeDisabled();
     await button(page, 'Keep my account').click();
+    await button(page, 'Account & privacy').click();
     await button(page, 'Create recovery code').click();
     const code = await page.getByText(/^[a-f0-9-]{72}$/).innerText();
     const web = await context.newPage();
@@ -318,9 +333,9 @@ test(
     await expect(web.getByText('Account permanently deleted.')).toBeVisible();
     expect(await web.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
     await page.reload();
-    await expect(page.getByPlaceholder('Your nickname')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Play with friends/ })).toBeVisible();
     await web.reload();
-    await expect(web.getByPlaceholder('Your nickname')).toBeVisible();
+    await expect(web.getByRole('button', { name: /Play with friends/ })).toBeVisible();
     await expect(web.getByText(/Spruce/)).toHaveCount(0);
     expect((await pool.query('SELECT FROM players')).rowCount).toBe(0);
   },
@@ -350,6 +365,9 @@ test(
     await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), token);
     await page.goto('https://fillinmyblank.com/');
     await button(page, /Profile & invites/).click();
+    await button(page, /^Manage /)
+      .first()
+      .click();
     await button(page, 'Group safety').click();
     await button(page, 'Friend').click();
     await button(page, 'Report player').click();
@@ -362,6 +380,9 @@ test(
     await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
     await button(page, 'Confirm removal').click();
     await button(page, /Profile & invites/).click();
+    await button(page, /^Manage /)
+      .first()
+      .click();
     await expect(button(page, 'Create invite')).toBeVisible();
     expect((await pool.query('SELECT FROM safety_reports')).rowCount).toBe(1);
     expect((await pool.query('SELECT FROM safety_removals')).rowCount).toBe(1);
@@ -399,6 +420,7 @@ test(
     await expect(button(p, 'Dismiss invite')).toBeVisible();
     await expect(p).toHaveURL(origin);
     await button(p, 'Dismiss invite').click();
+    await p.getByRole('button', { name: /Play with friends/ }).click();
     await p.getByPlaceholder('Your nickname').fill('Buddy');
     await button(p, /Start a game/).click();
     await expect(button(p, /Profile & invites/)).toBeVisible();
@@ -433,6 +455,7 @@ test(
     const page = await context.newPage();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('https://fillinmyblank.com/');
+    await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Sky');
     await button(page, /Start a game/).click();
     await button(page, 'Rewards & standings').click();

@@ -1,6 +1,8 @@
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useState, useRef } from 'react';
 import {
   Platform,
+  Pressable,
+  Keyboard,
   RefreshControl,
   ScrollView,
   StatusBar,
@@ -13,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { DeleteAccount, PrivacyLink } from '../src/social/Privacy';
 import { Guide, PracticeGuide } from '../src/guide';
 import { readGuest } from '../src/client';
+import { useDismissOnBack } from '../src/feedback/back';
 import { Sample } from '../src/home/welcome';
 import { AvatarPicker, parseAvatar, useAvatar, type AvatarId } from '../src/home/avatar';
 import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
@@ -28,6 +31,7 @@ export default function Home() {
       Platform.OS === 'web' && new URLSearchParams(window.location.search).get('delete') === '1',
   );
   const [code, setCode] = useState('');
+  const [step, setStep] = useState<'menu' | 'friends' | 'recover'>('menu');
   const [game, setGame] = useState(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const session = useSession();
@@ -62,6 +66,7 @@ export default function Home() {
   useEffect(() => {
     if (!guest?.solo) setGame(0);
     if (guest?.solo === false) {
+      setStep('menu');
       choose('sprout');
       setFromStart(false);
       setCode('');
@@ -95,7 +100,20 @@ export default function Home() {
       dismiss();
     });
   const welcome = !guest && !deleting;
-  const split = wide && welcome && !pending;
+  const intro = welcome && !pending && step === 'menu';
+  const setup = welcome && step !== 'recover' && (pending || step === 'friends');
+  const split = wide && intro;
+  function changeStep(next: typeof step) {
+    Keyboard.dismiss();
+    if (next !== 'recover') setCode('');
+    setStep(next);
+    top();
+  }
+  useDismissOnBack(!guest && !busy && !deleting && (!!pending || !intro), () => {
+    if (step === 'recover') return changeStep('menu');
+    dismiss();
+    changeStep('menu');
+  });
   function frame(content: ReactNode, dock?: ReactNode, expand = false) {
     return (
       <SafeAreaView style={s.screen}>
@@ -145,7 +163,7 @@ export default function Home() {
                     ? 'Exit practice to join your friends.'
                     : guest
                       ? 'Join only if you know the sender. Group members will see your nickname.'
-                      : 'Enter your nickname below to join or recover your profile first.'}
+                      : 'Join only if you know the sender.'}
               </Text>
               {!!pending && guest && view && 'games' in view && (
                 <Button
@@ -214,31 +232,42 @@ export default function Home() {
     <>
       {!guest && (
         <View style={{ gap: split ? 40 : 20, flexDirection: split ? 'row' : 'column' }}>
-          {welcome && !pending && (
+          {intro && (
             <View style={{ gap: 12, flex: split ? 1 : undefined }}>
               <Sample reduce={reduce} />
-              <Text style={[s.light, { textAlign: 'center' }]}>
-                Play a card. Crown the funniest answer. Take turns whenever you have a minute.
-              </Text>
-              <Button
-                title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
-                act={soloGame}
-                disabled={busy}
-                color={gold}
-              />
-              <Guide />
             </View>
           )}
-          <View style={{ gap: 12, flex: split ? 1 : undefined }}>
-            {welcome && (
+          <View style={{ gap: 12, flex: split ? 1 : undefined, justifyContent: 'center' }}>
+            {intro && (
+              <>
+                <Text style={[s.light, { textAlign: 'center' }]}>
+                  Play a card. Crown a winner. Take turns anytime.
+                </Text>
+                <Button
+                  title="Play with friends →"
+                  act={() => changeStep('friends')}
+                  disabled={busy}
+                  color={gold}
+                />
+                <Button
+                  title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+                  act={soloGame}
+                  disabled={busy}
+                />
+              </>
+            )}
+            {welcome && !intro && (!pending || step === 'recover') && (
+              <Button title="← Back" color={paper} disabled={busy} act={() => changeStep('menu')} />
+            )}
+            {setup && (
               <>
                 <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
                   {pending ? 'Join your friends' : 'Play with friends'}
                 </Text>
                 <Text style={s.light}>
                   {pending
-                    ? 'Group members will see your nickname.'
-                    : 'Start a private group for 3–8 players or join with an invite.'}
+                    ? 'Your group will see your nickname.'
+                    : 'Invite 2–7 friends or enter a code to join them.'}
                 </Text>
                 <AvatarPicker value={choice} choose={choose} reduce={reduce} disabled={busy} />
                 <TextInput
@@ -277,34 +306,46 @@ export default function Home() {
                   disabled={busy || !name.trim() || (!!invite.trim() && !joining)}
                   color={mint}
                 />
-                <Text style={s.light}>
-                  Save a private recovery code from Profile &amp; invites to return on another
-                  device.
-                </Text>
               </>
             )}
-            <Text accessibilityRole="header" style={[s.kicker, { color: gold, marginTop: 8 }]}>
-              RETURNING PLAYER
-            </Text>
             <SignIn session={session} returnOnly={deleting} />
-            <TextInput
-              editable={!busy}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={code}
-              onChangeText={setCode}
-              placeholder="One-time recovery code"
-              accessibilityLabel="One-time recovery code"
-              style={s.field}
-            />
-            <Button
-              color={paper}
-              disabled={busy || !code.trim()}
-              title="Recover profile"
-              act={() => session.recover(code.trim())}
-            />
-            <PrivacyLink />
+            {deleting || step === 'recover' ? (
+              <>
+                <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+                  Recover profile
+                </Text>
+                <TextInput
+                  editable={!busy}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={code}
+                  onChangeText={setCode}
+                  placeholder="One-time recovery code"
+                  accessibilityLabel="One-time recovery code"
+                  style={s.field}
+                />
+                <Button
+                  color={paper}
+                  disabled={busy || !code.trim()}
+                  title="Recover profile"
+                  act={() => session.recover(code.trim())}
+                />
+              </>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => changeStep('recover')}
+                style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
+              >
+                <Text style={[s.light, { color: mint, fontWeight: '700' }]}>
+                  Use a recovery code
+                </Text>
+              </Pressable>
+            )}
+            {intro && <Guide />}
+            <PrivacyLink compact />
           </View>
         </View>
       )}
@@ -368,6 +409,7 @@ export default function Home() {
                 color={gold}
                 disabled={busy}
                 act={() => {
+                  setStep('friends');
                   setAfterPractice(true);
                   void exitPractice();
                 }}

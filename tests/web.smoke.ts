@@ -59,6 +59,7 @@ async function circle(t: TestContext) {
   async function join(name: string, invite?: string) {
     const page = await context.newPage();
     await page.goto('https://fillinmyblank.com/');
+    await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill(name);
     if (invite) await page.getByPlaceholder('Invite code (optional)').fill(invite);
     await page.getByRole('button', { name: invite ? /Join friends/ : /Start a game/ }).click();
@@ -292,7 +293,7 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await button(solo, /Play Dot/).click();
   await expect(choices(solo)).toHaveCount(4);
   await button(solo, 'Exit practice').click();
-  await expect(solo.getByPlaceholder('Your nickname')).toBeVisible();
+  await expect(solo.getByRole('button', { name: /Play with friends/ })).toBeVisible();
   const friend = await join('Friend');
   const before = await friend.getByText(/^Invite code/).innerText();
   await practice(friend);

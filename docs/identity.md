@@ -2,7 +2,7 @@
 
 PostgreSQL backs both API runtimes. Guest creation, recovery codes and practice remain available without provider settings. Sign-in begins only on a player action. A new player chooses **Sign in with Apple or Google → Create a new profile**, supplies a nickname, then chooses a provider. A new linked profile starts without groups. Join a pending invitation or use **Profile & invites** to create a group.
 
-A guest chooses **Profile & invites → Connect Apple or Google** to keep their existing games. This invalidates guest recovery codes. One provider can be connected at a time. Existing links cannot be overwritten, combined or inferred from email. To switch, first disconnect, save a fresh guest recovery code and then connect the new provider.
+A guest chooses **Profile & invites → Account & privacy → Connect Apple or Google** to keep their existing games. This invalidates guest recovery codes. One provider can be connected at a time. Existing links cannot be overwritten, combined or inferred from email. To switch, first disconnect, save a fresh guest recovery code and then connect the new provider.
 
 Returning players choose **Sign in with Apple or Google** and the same provider. Each player has one live bearer. A new login replaces it on all devices and clears the previous push registration. The same applies to linking and disconnecting. Sign-out rotates the digest to an unknown value. Guests must have a recovery code before signing out. Linked sessions expire after 30 days. Keep independently authorized push consent within the existing 28-day limit.
 

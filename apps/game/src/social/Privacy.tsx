@@ -1,26 +1,33 @@
 import { useState } from 'react';
-import { Linking, Platform, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, Platform, Text, TextInput, View } from 'react-native';
 import { linked, Pending } from '../identity';
 import { paper } from '../card-motion';
 import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
 
-export function PrivacyLink() {
+export function PrivacyLink({ compact = false }: { compact?: boolean }) {
   const [failed, setFailed] = useState(false);
   const origin =
     Platform.OS === 'web'
       ? window.location.origin
       : (process.env.EXPO_PUBLIC_API_URL ?? 'https://fillinmyblank.com');
   const policy = `${origin.replace(/\/$/, '')}/privacy.html`;
+  const open = () => {
+    Linking.openURL(policy).catch(() => setFailed(true));
+  };
   return (
     <>
-      <Button
-        title="Privacy policy"
-        color={paper}
-        act={() => {
-          Linking.openURL(policy).catch(() => setFailed(true));
-        }}
-      />
+      {compact ? (
+        <Pressable
+          accessibilityRole="link"
+          onPress={open}
+          style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
+        >
+          <Text style={[s.light, { color: '#c4dadb', fontSize: 14 }]}>Privacy policy</Text>
+        </Pressable>
+      ) : (
+        <Button title="Privacy policy" color={paper} act={open} />
+      )}
       {failed && (
         <Text selectable style={s.light}>
           Open {policy} in your browser.

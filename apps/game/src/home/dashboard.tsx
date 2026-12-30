@@ -14,13 +14,14 @@ import {
 } from 'react-native';
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
-import { DeleteAccount, PrivacyLink } from '../social/Privacy';
+import { DeleteAccount } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
 import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
 import { Cast } from './welcome';
-import { Crown } from '../crown';
+import { CardFace, Crown } from '../crown';
+import { Extras, QuickPlay } from './shortcuts';
 import { Guide } from '../guide';
 import { Button, SeatPanel, s } from './play';
 import { features, type Feature } from './features';
@@ -44,18 +45,51 @@ function Section({ title }: { title: string }) {
   );
 }
 
+// Keep the next turn visible without mounting dozens of offscreen cards.
+function Stack<T>({
+  items,
+  limit,
+  label,
+  children,
+}: {
+  items: readonly T[];
+  limit: number;
+  label: string;
+  children: (item: T) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  if (!items.length) return null;
+  return (
+    <>
+      {(all ? items : items.slice(0, limit)).map(children)}
+      {items.length > limit && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: all }}
+          onPress={() => setAll(!all)}
+          style={({ pressed }) => [styles.expand, pressed && styles.pressed]}
+        >
+          <Text style={styles.link}>
+            {all ? `Show fewer ${label} ↑` : `Show all ${items.length} ${label} ↓`}
+          </Text>
+        </Pressable>
+      )}
+    </>
+  );
+}
+
 function Row({
   title,
   detail,
   act,
   quiet = false,
-  accent,
+  art,
 }: {
   title: string;
   detail: string;
   act: () => void;
   quiet?: boolean;
-  accent?: string;
+  art?: ReactNode;
 }) {
   return (
     <Pressable
@@ -67,7 +101,7 @@ function Row({
         pressed && styles.pressed,
       ]}
     >
-      {accent && <View style={[styles.stripe, { backgroundColor: accent }]} />}
+      {art}
       <View style={styles.copy}>
         <Text style={[styles.title, quiet && { color: paper }]}>{title}</Text>
         <Text style={quiet ? s.light : s.body}>{detail}</Text>
@@ -104,6 +138,7 @@ function summary(seat: Seat, game: HomeGame) {
 
 function Spotlight({ target, act, reduce }: { target: Target; act: () => void; reduce: boolean }) {
   const { game, seat } = target;
+  const answering = seat.turn.kind === 'answer';
   return (
     <Pressable
       accessibilityRole="button"
@@ -111,15 +146,15 @@ function Spotlight({ target, act, reduce }: { target: Target; act: () => void; r
       style={({ pressed }) => [styles.row, styles.spotlight, pressed && styles.pressed]}
     >
       <View style={styles.copy}>
-        <Text style={styles.badge}>YOU’RE THE JUDGE</Text>
-        <Text style={s.h2}>{summary(seat, game)} →</Text>
+        <Text style={styles.badge}>{answering ? 'YOUR TURN' : 'YOU’RE THE JUDGE'}</Text>
+        <Text style={s.h2}>{answering ? 'Play a card' : summary(seat, game)} →</Text>
         <Text style={s.body}>
-          {game.title}
+          {answering ? `${seat.owner} · ${game.title}` : game.title}
           {seat.turn.kind === 'judge' && ` · ${seat.turn.answers.length} answers`}
         </Text>
       </View>
       <Bounce reduce={reduce}>
-        <Crown width={92} />
+        {answering ? <CardFace laughing={false} width={80} /> : <Crown width={92} />}
       </Bounce>
     </Pressable>
   );
@@ -214,6 +249,7 @@ function JoinGroup({
       <TextInput
         style={s.field}
         placeholder="Paste an invite code"
+        editable={!session.busy}
         placeholderTextColor="#54636c"
         accessibilityLabel="Invite code"
         autoCapitalize="none"
@@ -290,6 +326,8 @@ export function Dashboard({
 
   const { judging, hands, results } = turns(feed.games);
   const waiting = waitingOn(feed.games);
+  const ready = [...judging, ...hands];
+  const [first, ...remaining] = ready.filter(({ game }) => !pending.has(game.circleId));
   const short = feed.games.find(
     (g) => g.mode === 'friends' && g.inbox.seats.length < 3 && g.inbox.seats[0]?.mine,
   );
@@ -312,7 +350,7 @@ export function Dashboard({
   useEffect(() => {
     if (round) top();
   }, [round, top]);
-  const next = nextTurn([...judging, ...hands], pending, game && seat ? { game, seat } : undefined);
+  const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
   const dock =
     place === 'home' ? (
@@ -420,9 +458,16 @@ export function Dashboard({
               pending={operation ?? pending.get(game.circleId)}
               play={(move) => play(move, game.circleId)}
             />
-            {game.inbox.seats
-              .filter((s) => s.id !== seat.id)
-              .map((other) => (
+            <Stack
+              items={game.inbox.seats
+                .filter((s) => s.id !== seat.id)
+                .sort(
+                  (a, b) => Number(b.turn.kind === 'answer') - Number(a.turn.kind === 'answer'),
+                )}
+              limit={2}
+              label="turns"
+            >
+              {(other) => (
                 <Row
                   key={other.id}
                   title={other.mine ? 'Your blank' : other.owner}
@@ -430,7 +475,8 @@ export function Dashboard({
                   act={() => openSeat(game, other)}
                   quiet={other.turn.kind !== 'answer' && !other.mine}
                 />
-              ))}
+              )}
+            </Stack>
             {feed.pilot && seat.last && (
               <Button
                 title="See winning moments"
@@ -482,7 +528,7 @@ export function Dashboard({
               ? 'Couldn’t save this avatar. It will last for this visit.'
               : avatar.serverId === avatar.value
                 ? 'Character saved to your profile.'
-                : 'Save to use this character on other devices. Ballots stay anonymous.'}
+                : 'Save to use this avatar on your other devices.'}
           </Text>
           <Button
             title={savingAvatar ? 'Saving character…' : 'Save character'}
@@ -496,61 +542,16 @@ export function Dashboard({
               }
             }}
           />
-          <Section title="CONNECTIONS" />
-          <Button title="Friends & requests" act={() => navigate('social')} />
-          {feed.pilot && <Button title="Rewards & standings" act={() => navigate('rewards')} />}
-          <Section title="CREATE OR JOIN" />
-          <JoinGroup session={session} joined={back} />
           <ProfileEditor
-            key={feed.profile.name}
             session={session}
             token={token}
-            name={feed.profile.name}
+            feed={feed}
             back={back}
+            join={<JoinGroup session={session} joined={back} />}
+            openGame={openGame}
+            safety={(circleId) => navigate({ circleId, safety: true })}
+            remove={() => navigate('delete')}
           />
-          <PrivacyLink />
-          <Button
-            title="Delete account"
-            color={paper}
-            disabled={busy}
-            act={() => navigate('delete')}
-          />
-          {!!feed.games.length && <Section title="GROUPS & INVITATIONS" />}
-          {feed.games.map(({ circleId, title, inbox, mode }) => (
-            <View style={[s.seat, { backgroundColor: paper }]} key={circleId}>
-              <Text style={s.h2}>{title}</Text>
-              <Text style={s.body}>
-                {inbox.name} ★ {inbox.stars} · {inbox.seats.length}{' '}
-                {inbox.seats.length === 1 ? 'player' : 'players'}
-              </Text>
-              {!!inbox.invite && (
-                <Text selectable style={s.body}>
-                  Invite code{'\n'}
-                  {inbox.invite}
-                </Text>
-              )}
-              <Button title="Open group →" act={() => openGame(circleId)} />
-              {mode === 'friends' && (
-                <Button
-                  title="Group safety"
-                  color={paper}
-                  act={() => navigate({ circleId, safety: true })}
-                />
-              )}
-              <GroupEditor
-                session={session}
-                id={circleId}
-                owner={inbox.seats[0]?.mine}
-                invite={inbox.invite}
-                back={back}
-              />
-            </View>
-          ))}
-          {feed.games.some((g) => g.inbox.invite) && (
-            <Text style={s.light}>
-              Share invite codes privately. New friends play the next blank.
-            </Text>
-          )}
         </>
       )}
       {place === 'home' && (
@@ -586,34 +587,34 @@ export function Dashboard({
           )}
           <View style={wide ? styles.columns : styles.stack}>
             <View style={[styles.stack, wide && { flex: 1.2 }]}>
-              {judging.map(({ game, seat }, index) =>
-                index === 0 ? (
-                  <Spotlight
-                    reduce={reduce}
-                    key={game.circleId}
-                    target={{ game, seat }}
-                    act={() => openSeat(game, seat)}
-                  />
-                ) : (
-                  <Row
-                    key={game.circleId}
-                    title={summary(seat, game)}
-                    detail={game.title}
-                    act={() => openSeat(game, seat)}
-                  />
-                ),
-              )}
-              {hands.length > 0 && <Section title={`READY TO PLAY · ${hands.length}`} />}
-              {hands.map(({ game, seat }) => (
-                <Row
-                  key={JSON.stringify([game.circleId, seat.id])}
-                  accent={mint}
-                  title={`${seat.owner} · ${game.title}`}
-                  detail={summary(seat, game)}
-                  act={() => openSeat(game, seat)}
+              {first && (
+                <Spotlight
+                  key={draftKey(first.game, first.seat)}
+                  target={first}
+                  reduce={reduce}
+                  act={() => openSeat(first.game, first.seat)}
                 />
-              ))}
-              {!judging.length && !hands.length && (
+              )}
+              {remaining.length > 0 && <Section title={`UP NEXT · ${remaining.length}`} />}
+              <Stack items={remaining} limit={3} label="turns">
+                {({ game, seat }) => (
+                  <Row
+                    key={draftKey(game, seat)}
+                    art={
+                      seat.mine ? <Crown width={36} /> : <CardFace laughing={false} width={36} />
+                    }
+                    title={seat.mine ? summary(seat, game) : `${seat.owner} · ${game.title}`}
+                    detail={seat.mine ? game.title : summary(seat, game)}
+                    act={() => openSeat(game, seat)}
+                  />
+                )}
+              </Stack>
+              {!first && pending.size > 0 && (
+                <Text accessibilityLiveRegion="polite" style={s.light}>
+                  Sending…
+                </Text>
+              )}
+              {!first && !pending.size && (
                 <View style={[s.seat, { backgroundColor: mint }]}>
                   <Cast reduce={reduce} />
                   <Text style={s.h2}>
@@ -627,12 +628,12 @@ export function Dashboard({
                   </Text>
                   <Text style={s.body}>
                     {!feed.games.length
-                      ? 'Make a private group, or join one with a code from a friend.'
+                      ? 'Start a group or join with a friend’s code.'
                       : short
-                        ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}. Share a private invite to get started.`
+                        ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}.`
                         : setup
-                          ? 'The group owner can invite more friends. You can post a blank once there are three players.'
-                          : 'You’re free to go. Refresh when you come back to check for new turns.'}
+                          ? 'Ask your host to invite friends. Play starts with three.'
+                          : 'Refresh when you’re back for new turns.'}
                   </Text>
                   {!feed.games.length && (
                     <Button
@@ -650,52 +651,61 @@ export function Dashboard({
                   )}
                 </View>
               )}
+              {feed.pilot?.matching && (
+                <QuickPlay bots={!!feed.pilot.bots} open={() => navigate('matching')} />
+              )}
               {results.length > 0 && <Section title="WINNING LINES" />}
-              {results.map(
-                ({ game, seat }) =>
+              <Stack items={results} limit={1} label="wins">
+                {({ game, seat }) =>
                   seat.last && (
                     <Row
                       key={JSON.stringify([game.circleId, seat.id])}
-                      accent={gold}
+                      art={<CardFace laughing width={36} />}
                       title={`★ ${seat.last.winner} won · ${game.title}`}
                       detail={seat.last.prompt.replace('____', seat.last.card)}
                       act={() => openSeat(game, seat)}
                     />
-                  ),
-              )}
+                  )
+                }
+              </Stack>
               {waiting.length > 0 && <Section title="WAITING ON FRIENDS" />}
-              {waiting.map(({ game, seat }) => (
-                <Row
-                  key={draftKey(game, seat)}
-                  quiet
-                  title={`${seat.mine ? 'Your blank' : `${seat.owner}’s blank`} · ${game.title}`}
-                  detail={summary(seat, game)}
-                  act={() => openSeat(game, seat)}
-                />
-              ))}
+              <Stack items={waiting} limit={2} label="updates">
+                {({ game, seat }) => (
+                  <Row
+                    key={draftKey(game, seat)}
+                    quiet
+                    title={`${seat.mine ? 'Your blank' : `${seat.owner}’s blank`} · ${game.title}`}
+                    detail={summary(seat, game)}
+                    act={() => openSeat(game, seat)}
+                  />
+                )}
+              </Stack>
             </View>
             <View style={[styles.stack, wide && { flex: 1 }]}>
+              {feed.pilot && <Extras open={navigate} />}
               {!!feed.games.length && <Section title="YOUR GROUPS" />}
-              {short && !!(judging.length || hands.length) && (
+              {short && !!first && (
                 <Button
                   title="Invite friends →"
                   color={gold}
                   act={() => navigate({ circleId: short.circleId, invites: true })}
                 />
               )}
-              {feed.games.map((game) => (
-                <Row
-                  quiet
-                  key={game.circleId}
-                  title={game.title}
-                  detail={
-                    pending.has(game.circleId)
-                      ? 'Sending…'
-                      : `${game.inbox.seats.length} ${game.inbox.seats.length === 1 ? 'player' : 'players'} · ★ ${game.inbox.stars}`
-                  }
-                  act={() => openGame(game.circleId)}
-                />
-              ))}
+              <Stack items={feed.games} limit={3} label="groups here">
+                {(game) => (
+                  <Row
+                    quiet
+                    key={game.circleId}
+                    title={game.title}
+                    detail={
+                      pending.has(game.circleId)
+                        ? 'Sending…'
+                        : `${game.inbox.seats.length} ${game.inbox.seats.length === 1 ? 'player' : 'players'} · ★ ${game.inbox.stars}`
+                    }
+                    act={() => openGame(game.circleId)}
+                  />
+                )}
+              </Stack>
               {session.previous && (
                 <Button
                   title="Previous groups"
@@ -723,26 +733,16 @@ export function Dashboard({
                   act={() => navigate('profile')}
                 />
               )}
-              <Section title="EXPLORE" />
-              {Object.entries(features)
-                .filter(
-                  ([id]) =>
-                    !shortcuts.some((shortcut) => shortcut === id) &&
-                    feed.pilot &&
-                    (id !== 'matching' || feed.pilot.matching),
-                )
-                .map(
-                  ([id, entry]) =>
-                    entry && (
-                      <Button key={id} title={entry.title} act={() => navigate(id as Feature)} />
-                    ),
-                )}
-              <Button
-                title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
-                act={session.soloGame}
+              <Pressable
+                accessibilityRole="button"
                 disabled={busy}
-                color={gold}
-              />
+                onPress={session.soloGame}
+                style={({ pressed }) => [styles.expand, (pressed || busy) && styles.pressed]}
+              >
+                <Text style={styles.link}>
+                  {operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+                </Text>
+              </Pressable>
               <Guide />
             </View>
           </View>
@@ -764,7 +764,7 @@ export function Dashboard({
 const styles = StyleSheet.create({
   stack: { gap: 12 },
   columns: { flexDirection: 'row', gap: 34 },
-  stripe: { width: 5, borderRadius: 4, alignSelf: 'stretch' },
+  expand: { minHeight: 46, alignItems: 'center', justifyContent: 'center' },
   badge: {
     ...s.kicker,
     fontSize: 11,

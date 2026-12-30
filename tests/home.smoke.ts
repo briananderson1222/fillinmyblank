@@ -131,6 +131,8 @@ test('independent circles accept a verdict and a delayed play in reverse order',
   await expect(button(page, /Pick a winner/)).toContainText('Weekend');
   await expect(page.getByText(/private-/)).toHaveCount(0);
   await button(page, /Profile & invites/).click();
+  await expect(page.getByText(/private-one/)).toHaveCount(0);
+  await button(page, /^Manage Book club/).click();
   await expect(page.getByText(/private-one/)).toBeVisible();
   await button(page, /All games/).click();
   await button(page, /Bea · Book club/).click();
@@ -202,7 +204,7 @@ test('paged groups, conflict recovery and session expiry never replay on legacy 
   await expect(button(page, /Bea · First/)).toBeVisible();
   ended = true;
   await button(page, 'Refresh games').click();
-  await expect(page.getByPlaceholder('Your nickname')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Play with friends/ })).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
   await expect
     .poll(() => paths)
@@ -233,6 +235,7 @@ test('an invitation adds a group to the same profile, without a new session', as
     return reply(route, { circleId: second.circleId }, 201);
   });
   await button(page, /Profile & invites/).click();
+  await button(page, 'Join with code').click();
   await page
     .getByPlaceholder('Paste an invite code')
     .fill(' 9188c2ba-79ae-4cf2-8a45-d0dede59f035 ');
@@ -240,6 +243,7 @@ test('an invitation adds a group to the same profile, without a new session', as
   await expect(button(page, /Bea · Second/)).toBeVisible();
   await expect(button(page, /Bea · First/)).toBeVisible();
   await button(page, /Profile & invites/).click();
+  await button(page, /^Manage First/).click();
   await expect(page.getByText(/^Invite code/)).toHaveCount(1);
   expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBe('local');
 });
@@ -295,6 +299,7 @@ test('a real guest judges, plays available groups and returns from practice', as
     const second = await call<Inbox>('inbox', secondToken);
     await create('Eli', second.invite);
     await button(page, /Profile & invites/).click();
+    await button(page, 'Join with code').click();
     await page.getByPlaceholder('Paste an invite code').fill(second.invite);
     await button(page, /Join another group/).click();
     await expect(button(page, /Second 3 players/)).toBeVisible();
@@ -545,6 +550,10 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   await expect(sample).toContainText('three raccoons');
   await button(page, 'three raccoons').click();
   await expect(sample).toContainText('____');
+  await expect(page.getByPlaceholder('Your nickname')).toHaveCount(0);
+  await expect(page.getByPlaceholder('One-time recovery code')).toHaveCount(0);
+  await expect(button(page, 'Retry sign-in options')).toBeVisible();
+  await button(page, /Play with friends/).click();
   await button(page, 'Miso avatar').click();
   await page.getByPlaceholder('Your nickname').fill('Ari');
   await page.getByPlaceholder('Invite code (optional)').fill('invalid');
@@ -674,4 +683,22 @@ test('a practice verdict offers a deliberate path into profile setup after reloa
   await expect(page.getByPlaceholder('Your nickname')).toBeFocused();
   await expect(page.getByPlaceholder('Your nickname')).toBeInViewport();
   expect(await page.evaluate(() => sessionStorage.getItem('fimb.practice.v1'))).toBeNull();
+});
+
+test('a busy inbox opens more turns without another request', async (t) => {
+  const games = Array.from({ length: 5 }, (_, i) => game(String(i), 'Club ' + i, false));
+  let calls = 0;
+  const page = await browserFixture(t, async (route, url) => {
+    expect(url.pathname).toBe('/v1/home');
+    calls++;
+    return reply(route, { profile, games });
+  });
+  await expect(button(page, /Show all 4 turns/)).toBeVisible();
+  await expect(button(page, /Bea · Club 4/)).toHaveCount(0);
+  await button(page, /Show all 4 turns/).click();
+  await expect(button(page, /Bea · Club 4/)).toBeVisible();
+  await button(page, /Show fewer turns/).click();
+  await expect(button(page, /Bea · Club 4/)).toHaveCount(0);
+  expect(calls).toBe(1);
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
 });
