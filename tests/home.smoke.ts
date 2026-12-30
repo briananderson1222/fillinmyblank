@@ -1,0 +1,313 @@
+import { test, type TestContext } from 'node:test';
+import { resolve, sep } from 'node:path';
+import { chromium, expect, type Page, type Route } from '@playwright/test';
+import { api } from '../apps/api/src/http.ts';
+import { Memory } from '../apps/api/src/store.ts';
+import type { HomeFeed, HomeGame, Inbox, Move, Session } from '@fimb/contracts';
+
+const button = (page: Page, name: RegExp | string) => page.getByRole('button', { name });
+const prompt = 'Our group chat has a new rule about ____.';
+const card = 'an unread terms of service agreement';
+const profile = { id: 'player', name: 'Ari' };
+function game(id: string, title: string, judge: boolean): HomeGame {
+  return {
+    circleId: id,
+    title,
+    mode: 'friends',
+    inbox: {
+      invite: `private-${id}`,
+      name: 'Ari',
+      stars: 0,
+      seats: [
+        {
+          id: 'mine',
+          owner: 'Ari',
+          mine: true,
+          prompt,
+          turn: judge
+            ? {
+                kind: 'judge',
+                answers: [
+                  { id: 'choice', card: 'a marching band' },
+                  { id: 'other', card: 'unlimited soup' },
+                ],
+              }
+            : { kind: 'collect', count: 1, total: 2 },
+        },
+        {
+          id: 'shared',
+          owner: 'Bea',
+          mine: false,
+          prompt,
+          turn: { kind: 'answer', cards: [card, 'rain', 'confetti', 'puppies'] },
+        },
+        { id: 'third', owner: 'Cal', mine: false, turn: { kind: 'idle' } },
+      ],
+    },
+  };
+}
+
+async function browserFixture(
+  t: TestContext,
+  handle: (route: Route, url: URL) => Promise<void>,
+  guestToken = 'local',
+) {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 740 },
+    reducedMotion: 'reduce',
+  });
+  page.setDefaultTimeout(5000);
+  const root = resolve('apps/game/dist');
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  t.after(() => expect(errors).toEqual([]));
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://api.fillinmyblank.com') {
+      if (route.request().method() === 'OPTIONS')
+        return route.fulfill({
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'authorization, content-type',
+            'Access-Control-Allow-Methods': 'GET, POST',
+          },
+        });
+      return handle(route, url);
+    }
+    const path = resolve(root, url.pathname.slice(1) || 'index.html');
+    if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(root + sep))
+      return route.abort();
+    return route.fulfill({ path });
+  });
+  await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), guestToken);
+  await page.goto('https://fillinmyblank.com/');
+  return page;
+}
+
+const reply = (route: Route, json: unknown, status = 200) =>
+  route.fulfill({
+    json,
+    status,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+  });
+
+test('independent circles accept a verdict and a delayed play in reverse order', async (t) => {
+  const a = game('one', 'Book club', false);
+  const b = game('two', 'Weekend', true);
+  const feed: HomeFeed = { profile, games: [a, b] };
+  let reads = 0;
+  const moves: [string, Move][] = [];
+  let finish!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const page = await browserFixture(t, async (route, url) => {
+    expect(route.request().headers().authorization).toBe('Bearer local');
+    if (url.pathname === '/v1/home') {
+      reads++;
+      return reply(route, feed);
+    }
+    const move = route.request().postDataJSON() as Move;
+    moves.push([url.pathname, move]);
+    if (url.pathname === '/v1/games/one/moves') {
+      await delayed;
+      a.inbox.seats[1].turn = { kind: 'sent', card };
+      return reply(route, a.inbox);
+    }
+    b.inbox.seats[0] = {
+      id: 'new',
+      owner: 'Ari',
+      mine: true,
+      turn: { kind: 'choose', prompts: ['A ____', 'B ____', 'C ____'] },
+      last: { prompt, winner: 'Cal', card: 'a marching band' },
+    };
+    return reply(route, b.inbox);
+  });
+  await expect(button(page, /Pick a winner/)).toContainText('Weekend');
+  await expect(page.getByText(/private-/)).toHaveCount(0);
+  await button(page, /Profile & invites/).click();
+  await expect(page.getByText(/private-one/)).toBeVisible();
+  await button(page, /All games/).click();
+  await button(page, /Bea · Book club/).click();
+  await button(page, card).click();
+  const line = page.getByText(prompt.replace('____', card), { exact: true });
+  await expect(line).toBeVisible();
+  await expect(line.locator('..')).toHaveCSS('transform', 'none');
+  expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await button(page, /All games/).click();
+  await button(page, /Bea · Weekend/).click();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'false');
+  await button(page, /All games/).click();
+  await button(page, /Bea · Book club/).click();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
+  await button(page, /Send my card/).click();
+  await expect(button(page, /Sending/)).toBeDisabled();
+  await button(page, /All games/).click();
+  await button(page, /Pick a winner/).click();
+  await button(page, 'a marching band').click();
+  await button(page, /Crown a winner/).click();
+  await expect(page.getByText('Cal won!')).toBeVisible();
+  await expect(page.locator('[aria-pressed]')).toHaveCount(3);
+  await button(page, 'A ____').click();
+  finish();
+  await expect(button(page, 'Refresh games')).toBeEnabled();
+  await expect(button(page, 'A ____')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, /All games/).click();
+  await expect(button(page, /Bea · Book club/)).toHaveCount(0);
+  await expect(button(page, /Bea · Weekend/)).toBeVisible();
+  await expect(button(page, /Cal won · Weekend/)).toBeVisible();
+  expect(moves).toEqual([
+    ['/v1/games/one/moves', { kind: 'play', seat: 'shared', index: 0 }],
+    ['/v1/games/two/moves', { kind: 'crown', seat: 'mine', answer: 'choice' }],
+  ]);
+  expect(reads).toBe(1);
+  expect(page.url()).toBe('https://fillinmyblank.com/');
+});
+
+test('paged groups, conflict recovery and session expiry never replay on legacy routes', async (t) => {
+  const first = game('one', 'First', false);
+  const second = game('two', 'Second', false);
+  const paths: string[] = [];
+  let ended = false;
+  const page = await browserFixture(t, async (route, url) => {
+    paths.push(url.pathname);
+    if (url.pathname === '/v1/home') {
+      if (ended) return reply(route, {}, 401);
+      if (url.searchParams.get('cursor') === 'next +/=')
+        return reply(route, { profile, games: [second] });
+      return reply(route, { profile, games: [first], nextCursor: 'next +/=' });
+    }
+    second.inbox.seats[1].id = 'replacement';
+    return reply(route, { error: 'Round ended. Refresh games.' }, 409);
+  });
+  await button(page, /More groups/).click();
+  await expect(button(page, /Bea · First/)).toHaveCount(0);
+  await button(page, /Bea · Second/).click();
+  await button(page, card).click();
+  await button(page, /Send my card/).click();
+  await expect(page.getByRole('alert')).toContainText('Round ended');
+  await button(page, 'Refresh games').click();
+  await expect(page.getByText(/no longer available/)).toBeVisible();
+  await button(page, /All games/).click();
+  await button(page, /Previous groups/).click();
+  await expect(button(page, /Bea · First/)).toBeVisible();
+  ended = true;
+  await button(page, 'Refresh games').click();
+  await expect(page.getByPlaceholder('Your nickname')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
+  expect(paths).toEqual([
+    '/v1/home',
+    '/v1/home',
+    '/v1/games/two/moves',
+    '/v1/home',
+    '/v1/home',
+    '/v1/home',
+  ]);
+});
+
+test('an invitation adds a group to the same profile, without a new session', async (t) => {
+  const first = game('one', 'First', false);
+  const second = game('two', 'Second', false);
+  second.inbox.invite = '';
+  const games = [first];
+  const page = await browserFixture(t, async (route, url) => {
+    expect(route.request().headers().authorization).toBe('Bearer local');
+    if (url.pathname === '/v1/home') return reply(route, { profile, games });
+    expect(url.pathname).toBe('/v1/groups/join');
+    expect(route.request().postDataJSON()).toEqual({ invite: 'friends-only' });
+    games.push(second);
+    return reply(route, { circleId: second.circleId }, 201);
+  });
+  await button(page, /Profile & invites/).click();
+  await page.getByPlaceholder('Paste an invite code').fill(' friends-only ');
+  await button(page, /Join another group/).click();
+  await expect(button(page, /Bea · Second/)).toBeVisible();
+  await expect(button(page, /Bea · First/)).toBeVisible();
+  await button(page, /Profile & invites/).click();
+  await expect(page.getByText(/^Invite code/)).toHaveCount(1);
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBe('local');
+});
+
+// Exercise the actual server mounted in this checkout. The pre-social server
+// supports a single circle. The same test adds the second when /home ships.
+test('a real guest judges, plays available groups and returns from practice', async (t) => {
+  const app = api(new Memory());
+  async function call<T>(path: string, token?: string, body?: unknown) {
+    const response = await app.request(`/v1/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    expect(response.ok).toBe(true);
+    return response.json() as Promise<T>;
+  }
+  async function create(name: string, invite?: string, title?: string) {
+    return (await call<Session>('sessions', undefined, { name, invite, title })).token;
+  }
+  const guestToken = await create('Ari');
+  const first = await call<Inbox>('inbox', guestToken);
+  const others = await Promise.all(['Bea', 'Cal'].map((name) => create(name, first.invite)));
+  const seat = first.seats[0].id;
+  await call('moves', guestToken, { kind: 'post', seat, index: 0 });
+  for (const token of others) await call('moves', token, { kind: 'play', seat, index: 0 });
+  const home = await app.request('/v1/home', {
+    headers: { Authorization: `Bearer ${guestToken}` },
+  });
+  const page = await browserFixture(
+    t,
+    async (route) => {
+      const req = route.request();
+      const response = await app.request(req.url(), {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() ?? undefined,
+      });
+      return route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    },
+    guestToken,
+  );
+
+  if (home.ok) {
+    const secondToken = await create('Dot', undefined, 'Second');
+    const second = await call<Inbox>('inbox', secondToken);
+    await create('Eli', second.invite);
+    await button(page, /Profile & invites/).click();
+    await page.getByPlaceholder('Paste an invite code').fill(second.invite);
+    await button(page, /Join another group/).click();
+    await expect(button(page, /Second 3 players/)).toBeVisible();
+    await call('moves', secondToken, { kind: 'post', seat: second.seats[0].id, index: 0 });
+    await button(page, 'Refresh games').click();
+    await button(page, /Dot · Second/).click();
+    await page.locator('[aria-pressed]').first().click();
+    await button(page, 'Send my card').click();
+    await expect(page.getByText(/Waiting for the verdict/)).toBeVisible();
+    await button(page, /All games/).click();
+    await button(page, /Pick a winner/).click();
+  } else {
+    expect(home.status).toBe(404);
+    await expect(page.getByText(/^Invite code/)).toBeVisible();
+  }
+  await page.locator('[aria-pressed]').first().click();
+  await button(page, 'Crown a winner').click();
+  await expect(page.getByText(/won!/)).toBeVisible();
+  if (home.ok) await button(page, /All games/).click();
+  await button(page, /Practice with/).click();
+  await button(page, /Exit practice/).click();
+  if (home.ok) {
+    await expect(button(page, /won ·/)).toBeVisible();
+    await expect(button(page, /Second 3 players/)).toBeVisible();
+    expect((await call<HomeFeed>('home', guestToken)).games.length).toBe(2);
+  } else {
+    await expect(page.getByText(/won!/)).toBeVisible();
+  }
+});

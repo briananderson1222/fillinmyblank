@@ -1,3 +1,4 @@
+import './home.smoke.ts';
 import { test, type TestContext } from 'node:test';
 import { resolve, sep } from 'node:path';
 import { chromium, expect, type Page } from '@playwright/test';
@@ -26,6 +27,13 @@ async function circle(t: TestContext) {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin === 'https://api.fillinmyblank.com') {
+      // This suite exercises the original single-circle server, including its plain-text 404.
+      if (url.pathname === '/v1/home' && req.method() === 'GET')
+        return route.fulfill({
+          status: 404,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: '404 Not Found',
+        });
       if (url.pathname === '/v1/moves' && pending) {
         await pending;
         pending = undefined;

@@ -1,4 +1,4 @@
-import type { Inbox, Move, Session } from '@fimb/contracts';
+import type { HomeFeed, Inbox, Move, Session } from '@fimb/contracts';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
@@ -22,6 +22,7 @@ export async function saveGuest(token: string | null, practice = false) {
   else await SecureStore.deleteItemAsync(slot);
 }
 export class Expired extends Error {}
+class MissingRoute extends Error {}
 async function request<T>(path: string, token?: string, payload?: unknown): Promise<T> {
   const response = await fetch(`${origin}/v1/${path}`, {
     method: payload ? 'POST' : 'GET',
@@ -32,13 +33,37 @@ async function request<T>(path: string, token?: string, payload?: unknown): Prom
     body: payload ? JSON.stringify(payload) : undefined,
   });
   if (response.status === 401) throw new Expired('This guest session ended.');
-  if (!response.ok)
-    throw new Error((await response.json()).error ?? 'Unable to play. Try refreshing.');
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const message = body?.error ?? 'Unable to play. Try refreshing.';
+    if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
+    throw new Error(message);
+  }
   return response.json();
 }
 export const enter = (name: string, invite?: string) =>
   request<Session>('sessions', undefined, { name, invite });
+export const joinGroup = (token: string, invite: string) =>
+  request<unknown>('groups/join', token, { invite });
 export const practice = () =>
   request<Session>('sessions', undefined, { name: 'Player', practice: true });
 export const load = (token: string) => request<Inbox>('inbox', token);
-export const submit = (token: string, move: Move) => request<Inbox>('moves', token, move);
+export const homePage = (token: string, cursor?: string) =>
+  request<HomeFeed>(cursor ? `home?cursor=${encodeURIComponent(cursor)}` : 'home', token);
+
+export async function loadHome(token: string) {
+  try {
+    return await homePage(token);
+  } catch (error) {
+    // Older servers return plain text for an unknown endpoint. Never retry a move.
+    if (error instanceof MissingRoute) return load(token);
+    throw error;
+  }
+}
+
+export const submit = (token: string, move: Move, circleId?: string) =>
+  request<Inbox>(
+    circleId === undefined ? 'moves' : `games/${encodeURIComponent(circleId)}/moves`,
+    token,
+    move,
+  );

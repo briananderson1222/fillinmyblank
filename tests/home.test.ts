@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { HomeFeed, HomeGame, Turn } from '@fimb/contracts';
+import { createInboxCache } from '../apps/game/src/inbox-cache.ts';
+import { turns, updateGame } from '../apps/game/src/home/feed.ts';
+
+function group(circleId: string, mine: Turn, other: Turn = { kind: 'idle' }): HomeGame {
+  return {
+    circleId,
+    title: circleId,
+    mode: 'friends',
+    inbox: {
+      name: 'Guest',
+      stars: 0,
+      invite: 'private',
+      seats: [
+        { id: 'same', owner: 'Guest', mine: true, turn: mine },
+        { id: 'friend', owner: 'A', mine: false, turn: other },
+        { id: 'late', owner: 'B', mine: false, turn: { kind: 'idle' } },
+      ],
+    },
+  };
+}
+const profile = { id: 'local', name: 'Guest' };
+
+test('ballots come first and hands and last results remain independent of the owner’s turn', () => {
+  const first = group('one', { kind: 'choose', prompts: [] }, { kind: 'answer', cards: [] });
+  const second = group('two', { kind: 'judge', answers: [] }, { kind: 'answer', cards: [] });
+  const waiting = group('three', { kind: 'collect', count: 1, total: 2 });
+  waiting.inbox.seats[1].last = { winner: 'Guest', prompt: '____!', card: 'yes' };
+  const short = group('four', { kind: 'choose', prompts: [] });
+  short.inbox.seats.pop();
+  const { judging, hands, results } = turns([first, second, waiting, short]);
+  assert.deepEqual(
+    judging.map((t) => t.game.circleId),
+    ['two', 'one'],
+  );
+  assert.deepEqual(
+    hands.map((t) => t.game.circleId),
+    ['one', 'two'],
+  );
+  assert.deepEqual(
+    results.map((t) => t.game.circleId),
+    ['three'],
+  );
+  assert.deepEqual(turns([]), { judging: [], hands: [], results: [] });
+});
+
+test('a late read cannot roll back a move or put one player’s groups into another session', async (t) => {
+  const cache = createInboxCache<HomeFeed>();
+  t.after(() => cache.clear());
+  const a = group('a', { kind: 'choose', prompts: [] });
+  const b = group('b', { kind: 'expired' });
+  const feed = { profile, games: [a, b], nextCursor: 'next' };
+  const read = async () => feed;
+  await cache.read('guest', read);
+  let finish!: (feed: HomeFeed) => void;
+  const delayed = new Promise<HomeFeed>((resolve) => {
+    finish = resolve;
+  });
+  const stale = assert.rejects(cache.read('guest', () => delayed, true));
+  const next = updateGame(feed, 'b', { ...b.inbox, stars: 1 });
+  await cache.accept('guest', next, true);
+  finish(feed);
+  await stale;
+  const fresh = await cache.read('guest', read);
+  assert.equal(fresh.games[1].inbox.stars, 1);
+  assert.equal(fresh.games[0], a);
+  assert.equal(fresh.nextCursor, 'next');
+  const empty = { profile: { id: 'second', name: 'Second' }, games: [] };
+  await cache.read('second', async () => empty);
+  await cache.accept('guest', next, true);
+  assert.deepEqual(await cache.read('second', read), empty);
+});

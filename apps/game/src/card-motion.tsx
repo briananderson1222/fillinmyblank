@@ -37,7 +37,7 @@ export function useReducedMotion() {
 }
 
 // A new pick or replay mounts at zero. Disabling motion settles it immediately.
-function useEntrance(enabled: boolean, duration: number) {
+export function useEntrance(enabled: boolean, duration: number) {
   const [progress] = useState(() => new Animated.Value(enabled ? 0 : 1));
   useEffect(() => {
     if (!enabled) {
