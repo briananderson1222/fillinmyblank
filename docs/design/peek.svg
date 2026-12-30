@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 116" fill="#fff9eb" stroke="#142736" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+  <!-- A shy answer card, peeking over the edge of the question. -->
+  <g transform="rotate(9 84 67)">
+    <rect x="44" y="21" width="85" height="79" rx="15" fill="#10957e"/>
+    <rect x="38" y="16" width="85" height="79" rx="15" fill="#63ebc1"/>
+    <path d="M47 37V32q0-7 8-7h15" fill="none" stroke="#d3fff0" stroke-width="5"/>
+    <path d="M106 24l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" stroke-width="2.5" fill="#ffce46"/>
+    <path d="M56 48q4-5 9-4M85 43q6-2 10 4" fill="none" stroke-width="3.5"/>
+    <g fill="#142736" stroke="none">
+      <ellipse cx="60" cy="60" rx="5.2" ry="8"/>
+      <ellipse cx="87" cy="60" rx="5.2" ry="8"/>
+      <ellipse cx="49" cy="70" rx="7" ry="4" fill="#ff936d"/>
+      <ellipse cx="100" cy="70" rx="7" ry="4" fill="#ff936d"/>
+    </g>
+    <path d="M65 72q8 10 17-1" fill="none" stroke-width="4"/>
+  </g>
+  <path d="M27 86h109" stroke-width="6"/>
+  <path d="M24 90q-5-13 8-15 5-8 14-3 13-2 15 11 2 12-7 12-6 8-15 2-11 4-15-7ZM104 90q-1-13 11-14 7-7 15 0 11 0 11 12 0 10-9 10-6 6-13 1-14 3-15-9Z"/>
+  <path d="M39 97q-4-4-3-10m16 8q-4-4-3-9m70 13q-4-5-2-10m15 9q-3-3-2-9" fill="none" stroke-width="3.5"/>
+  <path d="M20 35l5 8M9 52l10 2M144 51l9-4" stroke="#ffce46" stroke-width="6"/>
+</svg>
