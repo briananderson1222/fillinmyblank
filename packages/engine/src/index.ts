@@ -1,43 +1,5 @@
 import type { Inbox, Move, Result, Turn } from '@fimb/contracts';
-
-const prompts = [
-  'Give me liberty or give me ____.',
-  'We spent the entire wedding budget on ____.',
-  'The museum just paid millions for ____.',
-  'My five-year plan revolves around ____.',
-  'The group chat went silent after someone suggested ____.',
-  'My landlord now charges extra for ____.',
-];
-const cards = [
-  'a perfectly timed sneeze',
-  'my emergency lasagna',
-  'a lukewarm apology',
-  'a rich uncle',
-  'a suspiciously long receipt',
-  'a haunted air fryer',
-  'a tiny parade',
-  'a matching tattoo',
-  'a second breakfast',
-  'a very persuasive pigeon',
-  'a half-priced kayak',
-  'a secret handshake',
-  'barbecue wings',
-  'my emotional support gravy',
-  'a voice note from Mom',
-  'a shared enemy',
-  'one perfect curly fry',
-  'a suspiciously cheap boat',
-  'a retired racehorse',
-  'free refills',
-  'a second, smaller couch',
-  'a legally binding pinky swear',
-  'competitive ghosting',
-  'a passport for the dog',
-  'an unread terms of service agreement',
-  'a jar of airport air',
-  'an airtight alibi',
-  'a well-timed power outage',
-];
+import { answers, prompts } from './evergreen.ts';
 
 // Snapshots keep already-dealt hands stable across releases.
 type Entry = { player: string; cards: string[]; answer?: { id: string; card: string } };
@@ -59,7 +21,7 @@ export class RuleError extends Error {}
 export function empty(): Circle {
   return { version: 1, players: [], seats: [] };
 }
-function shuffled<T>(source: T[], random: Random) {
+function shuffled<T>(source: readonly T[], random: Random) {
   const list = [...source];
   for (let i = list.length - 1; i > 0; i--) {
     const j = random.index(i + 1);
@@ -104,7 +66,7 @@ export function advance(state: Circle, actor: string, move: Move, random: Random
       throw new RuleError('Cannot post this blank');
     seat.prompt = seat.prompts[move.index];
     const others = state.players.filter((p) => p.id !== actor);
-    const deck = shuffled(cards, random);
+    const deck = shuffled(answers, random);
     seat.entries = shuffled(others, random).map((p) => ({
       player: p.id,
       cards: deck.splice(0, 4),
