@@ -8,15 +8,17 @@
     "build": "wrangler deploy --dry-run --outdir dist"
   },
   "dependencies": {
-    "@fimb/engine": "*",
     "@fimb/contracts": "*",
-    "hono": "^5.0.6",
+    "@fimb/engine": "*",
     "@hono/node-server": "^2.2.0",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.6",
+    "jose": "^6.3.1",
     "pg": "^8.23.1",
-    "drizzle-orm": "^0.45.4"
+    "stripe": "^23.4.0"
   },
   "devDependencies": {
-    "wrangler": "^4.177.0",
-    "@types/pg": "^8.15.6"
+    "@types/pg": "^8.15.6",
+    "wrangler": "^4.177.0"
   }
 }

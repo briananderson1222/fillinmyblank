@@ -1,0 +1,52 @@
+import { identifier } from '@fimb/contracts';
+import { appleStore, playStore } from './native.ts';
+import { check, type Store } from './store.ts';
+import { stripeStore } from './stripe.ts';
+
+export function sandbox(env: NodeJS.ProcessEnv) {
+  if (env.BILLING_MODE !== 'sandbox') return;
+  function setting(name: string) {
+    const value = env[`BILLING_${name}`];
+    check(value && value.trim() === value);
+    return value;
+  }
+  function id(name: string) {
+    const value = setting(name);
+    check(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,199}$/.test(value));
+    return value;
+  }
+  const encoded = setting('KEY');
+  const key = Buffer.from(encoded, 'base64');
+  check(key.length === 32 && key.toString('base64') === encoded);
+  const players = setting('PLAYERS')
+    .split(',')
+    .map((v) => v.trim().toLowerCase());
+  check(players.length <= 32 && players.every((player) => identifier.safeParse(player).success));
+  const stores: Store[] = [];
+  if (env.BILLING_STRIPE === 'sandbox')
+    stores.push(
+      stripeStore({
+        secret: setting('STRIPE_SECRET'),
+        webhookSecret: setting('STRIPE_WEBHOOK_SECRET'),
+        appId: id('STRIPE_APP'),
+        accountId: setting('STRIPE_ACCOUNT'),
+        price: setting('STRIPE_PRICE'),
+        origin: setting('STRIPE_ORIGIN'),
+      }),
+    );
+  function native(prefix: string) {
+    return {
+      appId: id(`${prefix}_APP`),
+      pack: id(`${prefix}_PACK`),
+      club: env[`BILLING_${prefix}_CLUB`] ? id(`${prefix}_CLUB`) : undefined,
+      accountId: setting(`${prefix}_ACCOUNT`),
+      privateKey: Buffer.from(setting(`${prefix}_KEY`), 'base64').toString(),
+    };
+  }
+  if (env.BILLING_APPLE === 'sandbox')
+    stores.push(
+      appleStore({ ...native('APPLE'), keyId: id('APPLE_KEY_ID'), root: setting('APPLE_ROOT') }),
+    );
+  if (env.BILLING_PLAY === 'sandbox') stores.push(playStore(native('PLAY')));
+  return { stores, key, players };
+}
