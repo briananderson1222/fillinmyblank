@@ -38,6 +38,13 @@ import {
 
 export type RecordEvents = (tx: PoolClient, facts: GameEvent[]) => Promise<void>;
 const fields = 'c.id,c.title,c.mode,c.state AS circle,c.invite,c.expires::float8 AS expires';
+const signIns = `s.provider, CASE WHEN s.provider IS NOT NULL THEN
+  ARRAY(SELECT provider FROM identities WHERE player=s.player ORDER BY provider) END AS providers`;
+type SignIns = { provider: Provider | null; providers: Provider[] | null };
+type PrivateProfile = Pick<Actor, 'id' | 'name' | 'practice' | 'avatar' | 'requests'> & SignIns;
+function methods(row: SignIns) {
+  return row.provider && row.providers ? { provider: row.provider, providers: row.providers } : {};
+}
 const actorSql =
   'SELECT p.id,p.name,p.requests,p.practice,p.avatar FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1';
 
@@ -304,19 +311,21 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       });
     },
     async home(digest, page, clock) {
+      // Keep the method lookup on the session side of the paginated membership join.
       const rows = await query<
         Group &
           Pick<Actor, 'name' | 'practice' | 'avatar'> &
-          Pick<HomeFeed['profile'], 'companion' | 'frame'> & {
+          Pick<HomeFeed['profile'], 'companion' | 'frame'> &
+          SignIns & {
             player: string;
-            provider: Provider | null;
+            link_until: number | null;
           }
       >(
         pool,
         `
-        SELECT p.id AS player,p.name,p.practice,p.avatar,i.provider,w.avatar AS companion,w.card_back AS frame,${fields}
+        SELECT p.id AS player,p.name,p.practice,p.avatar,links.*,s.verified_until::float8 AS link_until,w.avatar AS companion,w.card_back AS frame,${fields}
         FROM sessions s JOIN players p ON p.id=s.player
-        LEFT JOIN identities i ON i.player=p.id
+        CROSS JOIN LATERAL (SELECT ${signIns} OFFSET 0) links
         LEFT JOIN shop_wallet w ON w.player_id=p.id
         LEFT JOIN LATERAL (
           SELECT circle FROM memberships WHERE player=s.player AND circle > $2
@@ -333,7 +342,8 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           avatar: player.avatar,
           companion: player.companion,
           frame: player.frame,
-          ...(player.provider ? { provider: player.provider } : {}),
+          ...methods(player),
+          linkUntil: player.link_until ?? undefined,
         },
         rows.filter((r) => r.id),
         page.limit,
@@ -379,7 +389,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
     },
     async profile(digest, patch) {
       if (patch) {
-        const [updated] = await query<Actor>(
+        const [updated] = await query<PrivateProfile>(
           pool,
           `
           UPDATE players p SET name=coalesce($2,p.name),requests=coalesce($3,p.requests),
@@ -387,16 +397,22 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           friend_hash=CASE WHEN $3=false THEN NULL ELSE p.friend_hash END,
           friend_until=CASE WHEN $3=false THEN NULL ELSE p.friend_until END
           FROM sessions s WHERE s.digest=$1 AND s.player=p.id AND NOT p.practice
-          RETURNING p.id,p.name,p.requests,p.avatar`,
+          RETURNING p.id,p.name,p.requests,p.avatar,p.practice,${signIns}`,
           [digest, patch.name, patch.requests, patch.avatar],
         );
         if (updated) {
           const { id, name, requests, avatar } = updated;
-          return { id, name, requests, ...(avatar && { avatar }) };
+          return { id, name, requests, ...(avatar && { avatar }), ...methods(updated) };
         }
       }
-      const { id, name, requests, avatar } = await actor(pool, digest);
-      return { id, name, requests, ...(avatar && { avatar }) };
+      const [row] = await query<PrivateProfile>(
+        pool,
+        `SELECT p.id,p.name,p.requests,p.practice,p.avatar,${signIns}
+        FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1`,
+        [digest],
+      );
+      const { id, name, requests, avatar } = human(row);
+      return { id, name, requests, ...(avatar && { avatar }), ...methods(row) };
     },
     async friendCode(digest, code) {
       const [row] = await query(

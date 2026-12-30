@@ -50,7 +50,7 @@ export async function request<T>(
   try {
     const response = await fetch(`${origin}/v1/${path}`, {
       method,
-      ...(path.startsWith('identity')
+      ...(path.startsWith('identity') || path.startsWith('game-services')
         ? {
             credentials: 'omit' as const,
             referrerPolicy: 'no-referrer' as const,

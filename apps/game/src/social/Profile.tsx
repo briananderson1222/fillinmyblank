@@ -1,5 +1,6 @@
 import { actionTarget } from '../action-target';
 import type { HomeFeed } from '@fimb/contracts';
+import { GameConnections } from '../game-services/GameConnections';
 import { Connections, linked } from '../identity';
 import { useDismissOnBack } from '../feedback/back';
 import { ShareInvite } from './Invites';
@@ -231,7 +232,8 @@ function Account({
           />
         )}
       </View>
-      <Connections key={linked(session) ?? 'guest'} session={session} />
+      <Connections key={token} session={session} />
+      {linked(session) && <GameConnections token={token} busy={session.busy} />}
       {!linked(session) && <Recovery session={session} token={token} />}
       <View style={styles.section}>
         <PrivacyLink compact />

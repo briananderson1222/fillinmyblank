@@ -107,8 +107,8 @@ export function routes(
       token &&
       (
         await pool.query<{ id: string; provider: Provider | null }>(
-          `SELECT p.id,i.provider FROM sessions s JOIN players p ON p.id=s.player
-           LEFT JOIN identities i ON i.player=p.id WHERE s.digest=$1 AND NOT p.practice`,
+          `SELECT p.id,s.provider FROM sessions s JOIN players p ON p.id=s.player
+           WHERE s.digest=$1 AND NOT p.practice`,
           [await hash(token)],
         )
       ).rows[0];

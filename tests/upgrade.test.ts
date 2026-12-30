@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import type { HomeFeed, Inbox } from '@fimb/contracts';
@@ -64,8 +64,24 @@ test(
     }
     const friends = await seed(false);
     const practice = await seed(true);
+    const migrations = new URL('../apps/api/migrations/', import.meta.url);
+    for (const file of (await readdir(migrations)).sort()) {
+      if (!file.endsWith('.sql') || file <= name || file >= '210') continue;
+      const source = await readFile(new URL(file, migrations), 'utf8');
+      await pool.query(source);
+      await pool.query('INSERT INTO schema_migrations VALUES ($1,$2)', [file, digest(source)]);
+    }
+    await pool.query("INSERT INTO identities VALUES ($1,'email','synthetic')", [friends.guest.id]);
     await migrate(pool);
     await migrate(pool);
+    assert.deepEqual(
+      (
+        await pool.query('SELECT provider, verified_until FROM sessions WHERE player=$1', [
+          practice.guest.id,
+        ])
+      ).rows,
+      [{ provider: null, verified_until: null }],
+    );
     const app = api(postgres(pool), false, () => now);
     async function get<T>(path: string, token: string) {
       const r = await app.request(`/v1/${path}`, { headers: { authorization: `Bearer ${token}` } });
@@ -85,6 +101,9 @@ test(
     assert.equal(solo.practice?.scores.length, 3);
     const home = await get<HomeFeed>('home', friends.token);
     assert.equal(home.profile.id, friends.guest.id);
+    assert.equal(home.profile.provider, 'email');
+    assert.deepEqual(home.profile.providers, ['email']);
+    assert.equal(home.profile.linkUntil, undefined);
     assert.equal(home.games.length, 1);
     assert.deepEqual(home.games[0].inbox, old);
     assert.notEqual(home.games[0].circleId, old.invite);

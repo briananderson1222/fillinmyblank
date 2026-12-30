@@ -1,3 +1,4 @@
+const configureGames = require('./src/game-services/config');
 const configureAds = require('./src/ads/config');
 const { readFileSync } = require('node:fs');
 const { isAbsolute } = require('node:path');
@@ -44,13 +45,16 @@ module.exports = ({ config }) => {
       ? [plugin[0], { ...plugin[1], mode: 'production' }]
       : plugin,
   );
-  return configureAds(
-    {
-      ...config,
-      plugins,
-      ios: { ...config.ios, buildNumber: build },
-      android,
-    },
+  return configureGames(
+    configureAds(
+      {
+        ...config,
+        plugins,
+        ios: { ...config.ios, buildNumber: build },
+        android,
+      },
+      process.env,
+    ),
     process.env,
   );
 };

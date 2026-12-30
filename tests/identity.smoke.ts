@@ -25,22 +25,19 @@ for (const blocked of [true, false])
         await context.route('**/*', async (route) => {
           const r = route.request();
           const url = new URL(r.url());
-          if (
-            url.origin ===
-            (provider === 'Apple' ? 'https://appleid.apple.com' : 'https://accounts.google.com')
-          ) {
+          const apple = url.origin === 'https://appleid.apple.com';
+          if (apple || url.origin === 'https://accounts.google.com') {
             fixture.nonce = url.searchParams.get('nonce') ?? '';
             const params = new URLSearchParams({ state: url.searchParams.get('state') ?? '' });
             if (cancel) params.set('error', 'access_denied');
             else params.set('code', 'synthetic code');
-            const callback =
-              provider === 'Apple'
-                ? await app.request('/v1/identity/callback/apple', {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-                    body: params.toString(),
-                  })
-                : await app.request(`/v1/identity/callback/google?${params}`);
+            const callback = apple
+              ? await app.request('/v1/identity/callback/apple', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/x-www-form-urlencoded' },
+                  body: params.toString(),
+                })
+              : await app.request(`/v1/identity/callback/google?${params}`);
             const destination = callback.headers.get('location');
             expect(callback.status).toBe(303);
             return route.fulfill({
@@ -155,6 +152,34 @@ for (const blocked of [true, false])
         expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toMatch(
           /^sealed\./,
         );
+        if (provider === 'Google') {
+          await button('Add sign-in').click();
+          await expect(button('Sign in with Google')).toHaveCount(0);
+          await button('Sign in with Apple').click();
+          await expect(button('Account & privacy')).toHaveAttribute('aria-expanded', 'false');
+          await button('Account & privacy').click();
+          await expect(
+            page.getByText('Signed in with Google. Also connected to Apple.'),
+          ).toBeVisible();
+          await expect(button('Add sign-in')).toHaveCount(0);
+          await button('Disconnect Google').click();
+          await button('Verify Apple').click();
+          await expect(button('Account & privacy')).toHaveAttribute('aria-expanded', 'false');
+          await button('Account & privacy').click();
+          await expect(
+            page.getByText('Signed in with Apple. Also connected to Google.'),
+          ).toBeVisible();
+          await button('Disconnect Google').click();
+          await button('Verify and disconnect').click();
+          await expect(button('Account & privacy')).toHaveAttribute('aria-expanded', 'false');
+          await button('Account & privacy').click();
+          await expect(button('Disconnect Google')).toHaveCount(0);
+          await expect(button('Disconnect Apple')).toBeVisible();
+          expect(fixture.revoked).toEqual(['https://oauth2.googleapis.com/revoke']);
+          await button('Add sign-in').click();
+          await button('Sign in with Google').click();
+          await expect(button('Account & privacy')).toHaveAttribute('aria-expanded', 'false');
+        }
         const other = await context.newPage();
         await other.goto(settings.IDENTITY_WEB_ORIGIN);
         await expect(other.getByRole('button', { name: 'River Profile & invites' })).toBeVisible();
@@ -180,11 +205,14 @@ for (const blocked of [true, false])
         fixture.subject = 'other account';
         await erase.click();
         await expect(page.getByRole('alert')).toContainText('already linked');
-        expect(fixture.revoked).toEqual([]);
+        expect(fixture.revoked).toEqual(
+          provider === 'Google' ? ['https://oauth2.googleapis.com/revoke'] : [],
+        );
         if (blocked) await page.getByLabel('Type DELETE to confirm').fill('DELETE');
         fixture.subject = 'synthetic subject';
         await erase.click();
         await expect(page.getByText('Account permanently deleted.')).toBeVisible();
+        expect(fixture.revoked.at(-1)).toBe('https://appleid.apple.com/auth/revoke');
         expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toBeNull();
         expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
         expect(

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { generateKeyPair, exportJWK, exportPKCS8, SignJWT, jwtVerify, type JWTPayload } from 'jose';
@@ -23,6 +24,7 @@ export async function signedProviders() {
   };
   const fixture = {
     now: Date.now(),
+    code: '',
     claims: {} as JWTPayload,
     nonce: '',
     subject: 'synthetic subject',
@@ -92,11 +94,29 @@ export async function signedProviders() {
   return { fixture, settings, transport };
 }
 
-export async function identityFixture(t: TestContext) {
+export async function identityFixture(t: TestContext, email = false) {
   const pool = await pilotDatabase(t);
   const { fixture, settings, transport } = await signedProviders();
   const clock = () => fixture.now;
   const app = api(postgres(pool), false, clock, []);
-  app.route('/v1/identity', identityRouter(pool, settings, clock, transport));
+  if (email)
+    Object.assign(settings, {
+      IDENTITY_EMAIL_KEY: randomBytes(32).toString('base64url'),
+      IDENTITY_EMAIL_FROM: 'codes@example.invalid',
+      RESEND_API_KEY: 're_synthetic_delivery_fixture',
+    });
+  app.route(
+    '/v1/identity',
+    identityRouter(pool, settings, clock, async (url, init) => {
+      if (email && url === 'https://api.resend.com/emails') {
+        const message = JSON.parse(String(init.body));
+        assert.deepEqual(message.to, ['player@example.invalid']);
+        fixture.code = message.text.match(/\b[0-9]{8}\b/)?.[0];
+        assert.ok(fixture.code);
+        return Response.json({});
+      }
+      return transport(url, init);
+    }),
+  );
   return { pool, app, fixture, settings };
 }

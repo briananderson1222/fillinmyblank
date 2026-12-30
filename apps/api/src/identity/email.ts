@@ -42,6 +42,7 @@ async function deliver(
     signIn: 'sign in',
     create: 'create a profile',
     link: 'connect this email to your profile',
+    verify: 'verify your existing sign-in before changing your connected accounts',
     disconnect: 'disconnect your email',
     erase: 'delete your account',
   }[intent];

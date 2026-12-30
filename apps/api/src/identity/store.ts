@@ -1,8 +1,9 @@
 import type { IdentityFinish, IdentityStart, Provider } from '@fimb/contracts';
 import { randomInt } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
+import { account, checkOwner } from './links.ts';
 import { deleteProfile } from '../social/delete.ts';
-import { authenticated, human, SocialError } from '../social/model.ts';
+import { authenticated, SocialError } from '../social/model.ts';
 import { hash, secret } from '../social/router.ts';
 
 export type Attempt = IdentityStart & {
@@ -12,38 +13,23 @@ export type Attempt = IdentityStart & {
   nonce: string;
   expires: string;
 };
-type Actor = { id: string; practice: boolean; provider: Provider | null; subject: string | null };
-
-export async function account(db: Pool | PoolClient, digest: string) {
-  const { rows } = await db.query<Actor>(
-    `SELECT p.id,p.practice,i.provider,i.subject FROM sessions s
-      JOIN players p ON p.id=s.player LEFT JOIN identities i ON i.player=p.id
-      WHERE s.digest=$1`,
-    [digest],
-  );
-  return human(rows[0]);
-}
-
-export function checkOwner(actor: Actor, action: IdentityStart, subject?: string) {
-  if (
-    action.intent === 'link'
-      ? actor.provider
-      : action.provider !== actor.provider || (subject && actor.subject !== subject)
-  )
-    throw new SocialError(403, 'Verify with the account already linked to this profile.');
-}
-
-export async function signOut(db: Pool, digest: string) {
+export async function signOut(db: Pool, digest: string, enabled: Provider[]) {
   // Retain guest recovery but leave no usable bearer. Digest rotation also
   // revokes the push registration, including outstanding receipts.
   const result = await db.query(
-    `UPDATE sessions s SET digest=$2 FROM players p
+    `UPDATE sessions s SET digest=$2,provider=NULL,verified_until=NULL FROM players p
      WHERE s.digest=$1 AND p.id=s.player AND NOT p.practice
-       AND (s.recovery IS NOT NULL OR EXISTS(SELECT FROM identities WHERE player=p.id)) RETURNING s.player`,
-    [digest, await hash(secret())],
+       AND ((s.provider IS NULL AND s.recovery IS NOT NULL)
+         OR EXISTS(SELECT FROM identities WHERE player=p.id AND provider=ANY($3::text[])))
+     RETURNING s.player`,
+    [digest, await hash(secret()), enabled],
   );
   if (!result.rowCount) {
-    await account(db, digest);
+    if ((await account(db, digest)).provider)
+      throw new SocialError(
+        403,
+        'No connected sign-in is available right now. Try again before signing out.',
+      );
     throw new SocialError(
       403,
       'Before signing out, save a recovery code or connect a sign-in method so you don’t lose your games.',
@@ -71,9 +57,10 @@ export async function finish(
   { name, createIfMissing }: Pick<IdentityFinish, 'name' | 'createIfMissing'>,
 ) {
   const { intent, provider, bearer, player } = attempt;
-  const unlinked = intent === 'disconnect';
-  const token = unlinked ? secret() : `id1.${clock() + 30 * 86400000}.${secret()}`;
-  const digest = await hash(token);
+  const now = clock();
+  const verifiedUntil = now + 300000;
+  let token = `id1.${now + 30 * 86400000}.${secret()}`;
+  let digest = await hash(token);
   const tx = await pool.connect();
   try {
     await tx.query('BEGIN');
@@ -95,9 +82,9 @@ export async function finish(
         // Recheck the link after any concurrent disconnect or erasure. A failed
         // rotation must never fall through to account creation.
         const rotated = await tx.query(
-          `UPDATE sessions s SET digest=$2,recovery=NULL FROM identities i
+          `UPDATE sessions s SET digest=$2,recovery=NULL,provider=$3,verified_until=$5 FROM identities i
            WHERE s.player=$1 AND i.player=s.player AND i.provider=$3 AND i.subject=$4`,
-          [rows[0].id, digest, provider, subject],
+          [rows[0].id, digest, provider, subject, verifiedUntil],
         );
         if (!rotated.rowCount) throw noProfile();
       }
@@ -109,8 +96,8 @@ export async function finish(
          ), linked AS (
            INSERT INTO identities(player,provider,subject) SELECT id,$2,$3 FROM profile RETURNING player
          )
-         INSERT INTO sessions(player,digest) SELECT player,$4 FROM linked`,
-        [created ? nickname() : name, provider, subject, digest],
+         INSERT INTO sessions(player,digest,provider,verified_until) SELECT player,$4,$2,$5 FROM linked`,
+        [created ? nickname() : name, provider, subject, digest, verifiedUntil],
       );
     } else if (intent !== 'signIn') {
       if (!player || !bearer)
@@ -118,26 +105,48 @@ export async function finish(
       authenticated(
         (await tx.query('SELECT id FROM players WHERE id=$1 FOR NO KEY UPDATE', [player])).rows[0],
       );
-      checkOwner(await account(tx, bearer), attempt, subject);
+      const actor = await account(tx, bearer);
+      checkOwner(actor, attempt, clock(), subject);
+      let current = actor.provider;
+      let until: string | number | null = actor.verified_until;
       if (intent === 'link') {
         await tx.query('INSERT INTO identities(player,provider,subject) VALUES ($1,$2,$3)', [
           player,
           provider,
           subject,
         ]);
-      } else {
-        await tx.query('DELETE FROM identities WHERE player=$1', [player]);
       }
-      if (intent === 'erase') await deleteProfile(tx, bearer, false, clock);
-      else
+      if (intent === 'verify' || (intent === 'link' && !current)) {
+        current = provider;
+        until = verifiedUntil;
+      }
+      if (intent === 'disconnect') {
+        await tx.query('DELETE FROM identities WHERE player=$1 AND provider=$2', [
+          player,
+          provider,
+        ]);
+        if (current === provider) {
+          // Only the last method can return this profile to guest mode.
+          await tx.query('DELETE FROM game_identities WHERE player=$1', [player]);
+          current = null;
+          until = null;
+          token = secret();
+          digest = await hash(token);
+        }
+      }
+      if (intent === 'erase') {
+        await tx.query('DELETE FROM identities WHERE player=$1', [player]);
+        await deleteProfile(tx, bearer, false, clock);
+      } else {
         authenticated(
           (
             await tx.query(
-              'UPDATE sessions SET digest=$2,recovery=NULL WHERE digest=$1 AND player=$3 RETURNING player',
-              [bearer, digest, player],
+              'UPDATE sessions SET digest=$2,recovery=NULL,provider=$4,verified_until=$5 WHERE digest=$1 AND player=$3 RETURNING player',
+              [bearer, digest, player, current, until],
             )
           ).rows[0],
         );
+      }
     }
     if (Number(attempt.expires) <= clock())
       throw new SocialError(403, 'Sign-in expired. Start again.');

@@ -9,6 +9,7 @@ type Intent = Exclude<IdentityStart['intent'], 'create'>;
 const actions = {
   signIn: 'Sign in',
   link: 'Connect email',
+  verify: 'Verify email',
   disconnect: 'Disconnect email',
   erase: 'Delete account',
 };

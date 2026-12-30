@@ -97,7 +97,7 @@ test(
   'email sign-in creates only after proof and keeps raw addresses and codes out of storage',
   db,
   async (t) => {
-    const { call, read, proof, finish, home, pool } = await setup(t);
+    const { call, read, proof, finish, home, pool, fixture } = await setup(t);
     assert.deepEqual(await read('identity'), { providers: ['email'] });
     assert.equal((await call('identity/finish', await proof())).status, 403);
     assert.equal((await pool.query('SELECT FROM players')).rowCount, 0);
@@ -124,7 +124,10 @@ test(
     assert.deepEqual(player.games, []);
     const login = await finish(await proof());
     assert.equal((await call('home', undefined, result.token)).status, 401);
-    assert.deepEqual(await home(login.token), player);
+    assert.deepEqual(await home(login.token), {
+      ...player,
+      profile: { ...player.profile, linkUntil: fixture.now + 300000 },
+    });
     const saved = JSON.stringify(
       (await pool.query('SELECT * FROM identities JOIN players ON players.id=identities.player'))
         .rows,

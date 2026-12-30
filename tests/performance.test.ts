@@ -133,5 +133,24 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   const bytes = Buffer.byteLength(JSON.stringify(page));
   t.diagnostic(`Eight full groups with 56 pending hands: ${bytes} bytes, ${queries} statement`);
   assert.ok(bytes <= budget.homePageBytes, `Dashboard is ${bytes} bytes`);
+  await pool.query(
+    `INSERT INTO identities SELECT $1,method,gen_random_uuid()::text
+       FROM unnest(ARRAY['apple','google','email']) method`,
+    [initial.profile.id],
+  );
+  await pool.query("UPDATE sessions SET provider='google', verified_until=$2 WHERE player=$1", [
+    initial.profile.id,
+    Date.now() + 300000,
+  ]);
+  queries = 0;
+  const linked = await send<HomeFeed>('home?limit=8', token);
+  assert.equal(queries, budget.inboxQueries);
+  assert.deepEqual(linked.games, page.games);
+  assert.equal(linked.nextCursor, undefined);
+  assert.equal(linked.quickPlayRequiresLink, undefined);
+  assert.deepEqual(linked.profile.providers, ['apple', 'email', 'google']);
+  const linkedBytes = Buffer.byteLength(JSON.stringify(linked));
+  assert.ok(linkedBytes <= budget.homePageBytes);
+  t.diagnostic(`Three sign-ins, same groups: ${linkedBytes} bytes, ${queries} statement`);
   assert.equal(pool.waitingCount, 0);
 });

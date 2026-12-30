@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import type { Challenge, IdentityStart, HomeFeed, Session, Provider } from '@fimb/contracts';
-import { finish as finishVerified } from '../apps/api/src/identity/store.ts';
+import { signOut, finish as finishVerified } from '../apps/api/src/identity/store.ts';
 import { enabled, verifyCode } from '../apps/api/src/identity/providers.ts';
 import { handoff } from '../apps/game/src/identity/flow.ts';
 import { hash } from '../apps/api/src/social/router.ts';
@@ -45,8 +45,8 @@ test('pinned issuers, audience, authorized party, signature, age, subject and no
 });
 
 const db = { skip: !process.env.TEST_DATABASE_URL };
-async function setup(t: TestContext) {
-  const { app, pool, fixture, settings } = await identityFixture(t);
+async function setup(t: TestContext, email = false) {
+  const { app, pool, fixture, settings } = await identityFixture(t, email);
   async function call(
     path: string,
     token?: string,
@@ -76,7 +76,13 @@ async function setup(t: TestContext) {
     provider: Provider,
     platform: IdentityStart['platform'],
     token?: string,
-  ) => read<Challenge>('identity/start', token, { intent, provider, platform });
+  ) =>
+    read<Challenge>('identity/start', token, {
+      intent,
+      provider,
+      platform,
+      email: provider === 'email' ? 'player@example.invalid' : undefined,
+    });
   async function callback(state: string, provider: Provider) {
     const params = new URLSearchParams({ state, code: 'synthetic code' });
     return provider === 'apple'
@@ -97,6 +103,10 @@ async function setup(t: TestContext) {
     fixture.nonce = flow.nonce;
     const extra =
       intent === 'create' ? { name: 'Sky' } : intent === 'erase' ? { confirm: 'DELETE' } : {};
+    if (provider === 'email') {
+      fixture.now += 60000;
+      return { state: flow.state, verifier: flow.verifier, code: fixture.code, ...extra };
+    }
     if (platform === 'ios' && provider === 'apple') {
       assert.equal(flow.url, undefined);
       return { state: flow.state, verifier: flow.verifier, code: 'synthetic code', ...extra };
@@ -516,5 +526,149 @@ test(
     await pool.query('DELETE FROM players WHERE id=(SELECT player FROM sessions WHERE digest=$1)', [
       await hash(session.token),
     ]);
+  },
+);
+
+test(
+  'three verified sign-ins restore one wallet and game, and disconnect only the selected method',
+  db,
+  async (t) => {
+    const { guest, home, pool, call, read, proof, finish, fixture } = await setup(t, true);
+    let { token } = await guest();
+    const original = await home(token);
+    const id = original.profile.id;
+    await pool.query('INSERT INTO shop_wallet(player_id,balance) VALUES ($1,73)', [id]);
+    async function change(intent: 'link' | 'verify' | 'disconnect', provider: Provider) {
+      const previous = token;
+      token = (await finish(await proof(intent, provider, 'web', previous), previous)).token;
+      assert.equal((await call('home', previous)).status, 401);
+    }
+    await change('link', 'google');
+    await change('link', 'apple');
+    await change('link', 'email');
+    await assert.rejects(signOut(pool, await hash(token), []), { status: 403 });
+    const methods = ['apple', 'email', 'google'];
+    const profile = (await home(token)).profile;
+    assert.deepEqual(profile, {
+      ...original.profile,
+      provider: 'google',
+      providers: methods,
+      linkUntil: fixture.now + 240000,
+    });
+    assert.deepEqual(await read('profile', token), {
+      ...original.profile,
+      requests: true,
+      provider: 'google',
+      providers: methods,
+    });
+    for (const provider of ['email', 'apple', 'google'] as const) {
+      assert.equal((await call('identity/sign-out', token, {})).status, 204);
+      assert.equal(
+        (await pool.query('SELECT provider FROM sessions WHERE player=$1', [id])).rows[0].provider,
+        null,
+      );
+      token = (await finish(await proof('signIn', provider, 'web'))).token;
+      const returned = await home(token);
+      assert.equal(returned.profile.id, id);
+      assert.equal(returned.profile.provider, provider);
+      assert.deepEqual(returned.profile.providers, methods);
+      assert.deepEqual(returned.games, original.games);
+      assert.equal(JSON.stringify(returned.games).includes('provider'), false);
+    }
+    await pool.query(
+      "INSERT INTO game_identities VALUES ($1,'gameCenter','synthetic'),($1,'playGames','synthetic')",
+      [id],
+    );
+    for (const intent of ['link', 'disconnect', 'erase']) {
+      assert.equal(
+        (await call('identity/start', token, { provider: 'google', platform: 'web', intent }))
+          .status,
+        403,
+      );
+    }
+    assert.deepEqual(fixture.revoked, []);
+    await change('verify', 'apple');
+    await change('disconnect', 'google');
+    assert.match(token, /^id1\./);
+    assert.deepEqual((await home(token)).profile.providers, ['apple', 'email']);
+    assert.equal(
+      (await call('identity/finish', undefined, await proof('signIn', 'google', 'web'))).status,
+      403,
+    );
+    await change('disconnect', 'email');
+    assert.equal((await pool.query('SELECT FROM game_identities')).rowCount, 2);
+    await change('disconnect', 'apple');
+    assert.doesNotMatch(token, /^id1\./);
+    assert.deepEqual(await home(token), original);
+    assert.equal((await pool.query('SELECT FROM game_identities')).rowCount, 0);
+    assert.equal(
+      (await pool.query('SELECT balance FROM shop_wallet WHERE player_id=$1', [id])).rows[0]
+        .balance,
+      73,
+    );
+    assert.equal((await call('identity/sign-out', token, {})).status, 403);
+    for (const provider of ['playGames', 'gameCenter']) {
+      assert.equal(
+        (await call('identity/start', token, { intent: 'link', provider, platform: 'ios' })).status,
+        400,
+      );
+    }
+    const recovery = await read<{ code: string }>('profile/recovery', token, {});
+    assert.equal((await call('identity/sign-out', token, {})).status, 204);
+    const recovered = await read<Session>('sessions/recover', undefined, recovery);
+    assert.deepEqual(await home(recovered.token), original);
+  },
+);
+
+test(
+  'additional links require a recent owner proof and cannot take over another profile',
+  db,
+  async (t) => {
+    const { home, pool, call, proof, finish, fixture } = await setup(t);
+    const google = await finish(await proof('create', 'google', 'web'));
+    const apple = await finish(await proof('create', 'apple', 'ios'));
+    const before = await home(google.token);
+    const conflict = await proof('link', 'apple', 'ios', google.token);
+    assert.equal((await call('identity/finish', google.token, conflict)).status, 403);
+    assert.deepEqual(await home(google.token), before);
+    assert.notEqual((await home(apple.token)).profile.id, before.profile.id);
+    fixture.now += 290000;
+    const stale = await proof('link', 'apple', 'ios', google.token);
+    fixture.subject = 'new apple';
+    fixture.now += 11000;
+    assert.equal((await call('identity/finish', google.token, stale)).status, 403);
+    assert.equal(
+      (
+        await call('identity/start', google.token, {
+          intent: 'link',
+          provider: 'apple',
+          platform: 'ios',
+        })
+      ).status,
+      403,
+    );
+    const verify = () => proof('verify', 'google', 'web', google.token);
+    assert.equal((await call('identity/finish', google.token, await verify())).status, 403);
+    fixture.subject = 'synthetic subject';
+    const verified = await finish(await verify(), google.token);
+    fixture.subject = 'new apple';
+    const pending = await proof('link', 'apple', 'ios', verified.token);
+    const pendingNonce = fixture.nonce;
+    const linked = await finish(
+      await proof('link', 'apple', 'ios', verified.token),
+      verified.token,
+    );
+    fixture.nonce = pendingNonce;
+    assert.equal((await call('identity/finish', verified.token, pending)).status, 401);
+    assert.deepEqual((await home(linked.token)).profile.providers, ['apple', 'google']);
+    fixture.failRevoke = true;
+    const erase = () => proof('erase', 'apple', 'ios', linked.token);
+    assert.equal((await call('identity/finish', linked.token, await erase())).status, 403);
+    assert.deepEqual((await home(linked.token)).profile.providers, ['apple', 'google']);
+    fixture.failRevoke = false;
+    assert.equal((await call('identity/finish', linked.token, await erase())).status, 204);
+    assert.deepEqual(fixture.revoked, ['https://appleid.apple.com/auth/revoke']);
+    assert.equal((await pool.query('SELECT FROM identities')).rowCount, 1);
+    assert.equal((await home(apple.token)).profile.provider, 'apple');
   },
 );
