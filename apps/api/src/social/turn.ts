@@ -5,7 +5,7 @@ import type { GameEvent } from '../events.ts';
 import { type Membership, random } from './model.ts';
 
 // Derive beneficiaries from the locked snapshot. No player or event ID comes from the client.
-export function turn(row: Membership, move: Move, now: number) {
+export function turn(row: Membership, move: Move, now: number, eligible: readonly string[] = []) {
   const { circle, player, mode, id: circleId } = row;
   const seat = circle.seats.find((s) => s.id === move.seat);
   const priorBallot = seat?.ballotAt;
@@ -16,7 +16,7 @@ export function turn(row: Membership, move: Move, now: number) {
     sharingAllowed: mode === 'friends' && circle.players.every((p) => p.shareLines === true),
     identify: (playerId) => ({ playerId, automated: false }),
   });
-  playTurn(circle, player, move, random, now);
+  playTurn(circle, player, move, random, now, eligible);
   const verdict = capture?.(circle, now);
   if (!seat || circle.bots) return { facts, observations, verdict };
   function observe(kind: Observation['kind'], playerId: string, roundId = move.seat) {

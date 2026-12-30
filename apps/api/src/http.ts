@@ -67,8 +67,9 @@ export function api(
     if (!data.success || !id.success) return c.json({ error: 'Invalid move' }, 400);
     const row = await store.get(
       await sessionDigest(c),
-      (row) => turn(row, data.data, clock()),
+      (row, eligible) => turn(row, data.data, clock(), eligible),
       id.data,
+      data.data.kind === 'play' || data.data.kind === 'pass' ? undefined : clock(),
     );
     return c.json(view(row, clock()));
   };

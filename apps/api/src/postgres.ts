@@ -10,6 +10,8 @@ import {
 } from './safety/model.ts';
 import { ban, confirmSeat, fileReport, recheck, shared, splitGroups } from './safety/postgres.ts';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { accessiblePacks } from './shop/catalog.ts';
+import { activeProductsSql, productIds } from './shop/postgres.ts';
 import { deleteProfile } from './social/delete.ts';
 import { activityBatch } from './activity/events.ts';
 import type { GameEvent } from './events.ts';
@@ -68,16 +70,27 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       (await query<Actor>(db, actorSql + (lock ? ' FOR NO KEY UPDATE OF p' : ''), [digest]))[0],
     );
   }
-  async function lookup(db: Pool | PoolClient, digest: string, id?: string, lock = false) {
-    const [row] = await query<Membership>(
+  async function lookup(
+    db: Pool | PoolClient,
+    digest: string,
+    id?: string,
+    lock = false,
+    dealAt?: number,
+  ) {
+    // Include the bounded entitlement projection only for new deals. Reads,
+    // answers and passes do not need to consult the purchase ledger.
+    const deals = dealAt !== undefined;
+    const [row] = await query<Membership & { products?: string[] }>(
       db,
       `
-      SELECT ${fields},s.player FROM sessions s
-      JOIN memberships m ON m.player=s.player AND m.circle=${id ? '$2' : 's.home'}
+      SELECT ${fields},s.player
+      ${deals ? `,CASE WHEN c.mode='friends' AND NOT c.state ? 'bots' THEN ARRAY(${activeProductsSql('circle')}) END AS products` : ''}
+      FROM sessions s
+      JOIN memberships m ON m.player=s.player AND m.circle=${deals ? 'coalesce($2::uuid,s.home)' : id ? '$2' : 's.home'}
       JOIN circles c ON c.id=m.circle
       WHERE s.digest=$1 ${id ? "AND NOT c.state ? 'bots'" : ''}
       ${lock ? 'FOR UPDATE OF c' : ''}`,
-      id ? [digest, id] : [digest],
+      deals ? [digest, id, productIds, dealAt] : id ? [digest, id] : [digest],
     );
     // A waiting SELECT can see the old membership alongside the newly locked state.
     if (!row?.circle.players.some((p) => p.id === row.player)) {
@@ -199,11 +212,22 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           if (conflict) return missing();
         }
         const now = clock();
+        const members = existing?.circle.players.map((p) => p.id) ?? [];
+        if (!guest) members.push(player.id);
+        const grants =
+          members.length && !player.practice && !existing?.circle.bots
+            ? await query<{ product: string }>(tx, activeProductsSql('list'), [
+                members,
+                productIds,
+                now,
+              ])
+            : [];
         const row = admit(
           invite ? existing : newGroup(entry, now),
           { ...entry, invite },
           player,
           now,
+          accessiblePacks(grants.map((g) => g.product)).map((pack) => pack.id),
         );
         if (invite)
           await query(tx, 'UPDATE circles SET state=$2 WHERE id=$1', [row.id, row.circle]);
@@ -259,11 +283,14 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         return info(row, player.id, now);
       });
     },
-    async get(digest, edit, id) {
+    async get(digest, edit, id, dealAt) {
       if (!edit) return lookup(pool, digest, id);
       return transaction(async (tx) => {
-        const row = await lookup(tx, digest, id, true);
-        const { facts, observations, verdict } = edit(row);
+        const { products, ...row } = await lookup(tx, digest, id, true, dealAt);
+        const { facts, observations, verdict } = edit(
+          row,
+          accessiblePacks(products ?? []).map((pack) => pack.id),
+        );
         const batch = record ? observations : [...facts, ...observations];
         if (batch.length || verdict) {
           await query(

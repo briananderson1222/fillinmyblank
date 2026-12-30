@@ -2,6 +2,25 @@ import type { Pool } from 'pg';
 import { products } from './catalog.ts';
 import type { ShopStore, Wallet } from './store.ts';
 
+// One indexed lookup per member and catalog product. Only these two static
+// sources are allowed. No client values become SQL or select their own pack.
+export const productIds = products.map((p) => p.id);
+export function activeProductsSql(source: 'list' | 'circle') {
+  const members =
+    source === 'list'
+      ? 'unnest($1::uuid[])'
+      : "unnest(ARRAY(SELECT (member->>'id')::uuid FROM jsonb_array_elements(c.state->'players') member))";
+  const ids = source === 'list' ? '$2' : '$3';
+  const now = source === 'list' ? '$3' : '$4';
+  return `SELECT DISTINCT product FROM ${members} AS m(player_id)
+         CROSS JOIN unnest(${ids}::text[]) AS p(product)
+         CROSS JOIN LATERAL (
+           SELECT expires_at FROM shop_receipt r WHERE NOT r.refunded
+             AND r.player_id=m.player_id AND r.product=p.product
+           ORDER BY expires_at DESC NULLS FIRST LIMIT 1
+         ) latest WHERE expires_at IS NULL OR expires_at > ${now}`;
+}
+
 export function postgresShop(pool: Pool): ShopStore {
   return {
     async award(playerId, amount, sourceId) {
@@ -68,16 +87,11 @@ export function postgresShop(pool: Pool): ShopStore {
     },
     async activeProducts(players, now) {
       // One index probe per member and product, independent of past renewal count.
-      const result = await pool.query<{ product: string }>(
-        `SELECT DISTINCT product FROM unnest($1::uuid[]) AS m(player_id)
-         CROSS JOIN unnest($2::text[]) AS p(product)
-         CROSS JOIN LATERAL (
-           SELECT expires_at FROM shop_receipt r WHERE NOT r.refunded
-             AND r.player_id=m.player_id AND r.product=p.product
-           ORDER BY expires_at DESC NULLS FIRST LIMIT 1
-         ) latest WHERE expires_at IS NULL OR expires_at > $3`,
-        [players, products.map((p) => p.id), now],
-      );
+      const result = await pool.query<{ product: string }>(activeProductsSql('list'), [
+        players,
+        productIds,
+        now,
+      ]);
       return result.rows.map((r) => r.product);
     },
   };

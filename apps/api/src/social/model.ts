@@ -80,7 +80,13 @@ export function newGroup(entry: Entry, now: number): Group {
     expires: entry.guest?.practice ? null : now + week,
   };
 }
-export function admit(group: Group | undefined, entry: Entry, actor: Actor, now: number) {
+export function admit(
+  group: Group | undefined,
+  entry: Entry,
+  actor: Actor,
+  now: number,
+  eligible: readonly string[] = [],
+) {
   if (
     !group ||
     (entry.invite &&
@@ -94,7 +100,7 @@ export function admit(group: Group | undefined, entry: Entry, actor: Actor, now:
   const name = entry.name ?? actor.name;
   checkLabel(name);
   if (!entry.invite) checkLabel(group.title);
-  join(group.circle, actor.id, name, random);
+  join(group.circle, actor.id, name, random, eligible);
   if (actor.practice) startPractice(group.circle, random);
   return group;
 }

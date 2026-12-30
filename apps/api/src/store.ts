@@ -13,12 +13,12 @@ import type { Clock, Entry, GroupAction, Membership } from './social/model.ts';
 
 // Synchronous game work sees only the locked snapshot. Adapters persist its facts
 // with the mutation, never send notifications or call remote services here.
-export type Edit = (row: Membership) => ReturnType<typeof turn>;
+export type Edit = (row: Membership, eligible?: readonly string[]) => ReturnType<typeof turn>;
 export type FriendCommand =
   Exclude<FriendEdit, { action: 'request' }> | { action: 'request'; codeHash: string };
 export interface Store {
   enter(entry: Entry, clock: Clock): Promise<GroupInfo>;
-  get(digest: string, edit?: Edit, circleId?: string): Promise<Membership>;
+  get(digest: string, edit?: Edit, circleId?: string, dealAt?: number): Promise<Membership>;
   home(digest: string, page: Page, clock: Clock): Promise<HomeFeed>;
   group(digest: string, id: string, action: GroupAction, clock: Clock): Promise<GroupInfo>;
   profile(digest: string, patch?: ProfileEdit): Promise<Profile>;
