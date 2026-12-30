@@ -73,7 +73,8 @@ async function journey(dispatch: Dispatch, persistent = false) {
   assert.ok(sent?.kind === 'sent');
   if (original.pilot) {
     const friend = (await home(first)).profile.id;
-    await call(owner, 'friends', { playerId: friend, action: 'request' }, 204);
+    const { code } = await call<{ code: string }>(first, 'friends/code', {}, 201);
+    await call(owner, 'friends', { code, action: 'request' }, 204);
     await call(first, 'friends', { playerId: original.profile.id, action: 'accept' }, 204);
     const privateReward = await call<ProfileRewards>(first, 'rewards');
     assert.equal(privateReward.xp, 10);
