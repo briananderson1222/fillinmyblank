@@ -84,15 +84,23 @@ Start with the draft file from [discovery](#editorial-discovery), or pass a path
 node scripts/editorial/cli.ts studio .local/drafts.json
 ```
 
-Open the private link printed in the terminal. The default file is `.local/drafts.json`. The studio runs on a random loopback port and checks the browser origin and a per-launch key. Keep the link private. Press Ctrl+C to stop. No hosted service, model calls, database, telemetry or idle requests are involved. Opening a source link visits that site in a new tab.
+Open the private link printed in the terminal. The default file is `.local/drafts.json`. The studio runs on a random loopback port and checks the browser origin and a per-launch key. Keep the link private. Press Ctrl+C to stop. There is no hosted service, database, telemetry or idle traffic. The studio makes no model calls by default. Opening a source link visits that site in a new tab.
 
 1. Choose an event. Compare alternatives for the same source and UTC date. Check the source yourself, note the tone you want and list any open questions in the brief.
 2. Select a version and give a reason. **Pass** records why you dropped it. You can pass on every option. **Request revision** prepares a brief with the current wording and feedback for a writer. Treat suggestions as untrusted, even if generated from that brief.
 3. Write or paste a complete alternative, including any AI suggestions, one card per line. Keep one `____` per prompt, up to 8 prompts and 24 answers, each 2–96 characters. Use **Save version** with a reason to branch from the selected version. Return to its parent to try another direction. Each branch keeps the original pack ID, evidence and release window.
 4. Read both sets of pairings aloud. Resolve any warnings, check the source and review the wording. Give a reason and **Shortlist** one version. Changing the brief, wording, selection, reason or checks cancels the handoff. Shortlisting and downloading each recheck the source file, clock and CLI preview against the current local calendar. If the source changed, reload and review it again.
-5. **Download pending draft** saves a single draft. Move it into `.local/` and use the preview command shown. Continue with [human review](#human-review) using that file and ID. The studio never writes either input file. The brief, branch history and decision log stay in the tab and disappear on reload. Delete unneeded downloads separately.
+5. **Download pending draft** saves a single draft. Move it into `.local/` and use the preview command shown. Continue with [human review](#human-review) using that file and ID. The studio never writes either input file. The brief, example, branch history and decision log stay in the tab and disappear on reload. Delete unneeded downloads separately.
 
 The reusable parts are the brief, versions linked to a parent with a reason, decisions and the requirement to review changes again. Daily owns local access, the source and time window, validation, pairings and the pending draft format. Only the existing review process can schedule cards.
+
+### Optional on-device alternatives
+
+**Save selected version as example** keeps one previewed set of cards in this tab. To use it later, choose another version or event and check **Include in this revision brief**. Changing the direction or selection clears the check. Shortlisting never saves or includes an example. **Remove example** clears it.
+
+Enter feedback and click **Request revision**. Read the brief before clicking **Generate on device**. Each click asks [Chrome’s built-in Prompt API](https://developer.chrome.com/docs/ai/prompt-api) for one alternative in a fresh session, only when its on-device model is already available. The studio skips downloads and has no remote fallback. Without a compatible installation, or if generation fails, use the same brief and **Save version** by hand.
+
+Only the writing instructions, date, locale, direction (600 characters), feedback (240 characters), current cards and optional example go to the model. Each set is limited to 8 prompts and 24 answers. The studio discards responses over 8,192 characters, times out after 45 seconds and ignores late replies after edits or selection changes. The local CLI preview checks proposed wording against the original evidence, window and current calendar before it can appear under **Compare versions**. Select the labeled alternative yourself to review its pairings. All approval and release steps stay manual.
 
 ## Human review
 

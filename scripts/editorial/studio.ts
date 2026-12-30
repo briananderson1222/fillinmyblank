@@ -26,6 +26,7 @@ export async function openStudio(file: string, calendar: string, clock = Date.no
   const assets = new Map([
     ['/', ['text/html', 'studio.html']],
     ['/drafts.js', ['text/javascript', 'drafts.js']],
+    ['/local-model.js', ['text/javascript', 'local-model.js']],
     ['/studio.js', ['text/javascript', 'studio.js']],
     ['/studio.css', ['text/css', 'studio.css']],
   ]);

@@ -1,15 +1,17 @@
 import { Drafts } from './drafts.js';
+import { alternative } from './local-model.js';
 
 const $ = (id) => document.getElementById(id);
-const checks = [...document.querySelectorAll('[type=checkbox]')];
+const checks = [...document.querySelectorAll('#pairings [type=checkbox]')];
 const events = new Map();
 const decisions = { pass: 'Passed', revise: 'Revision requested', shortlist: 'Shortlisted' };
-let desk, selected, checked;
+let desk, selected, checked, example, running;
 let generation = 0;
 
-async function read(input) {
+async function read(input, signal) {
   const response = await fetch('/', {
     method: 'POST',
+    signal,
     headers: { 'X-Studio': location.hash.slice(1) },
     body: JSON.stringify(input),
   });
@@ -44,6 +46,8 @@ const reviewed = () => !!checked && !dirty() && checks.every((c) => c.checked);
 
 function controls() {
   const changed = dirty();
+  $('keep').disabled = changed || !checked;
+  $('generate').disabled = changed || !checked || !!running;
   $('save').disabled = !changed || !reason() || !wording(copy());
   $('reset').disabled = !changed;
   $('pass').disabled = $('revise').disabled = changed || !reason();
@@ -51,12 +55,20 @@ function controls() {
   $('download').disabled = !desk.pending;
 }
 
+function closeRequest() {
+  running?.abort();
+  running = undefined;
+  $('request').hidden = true;
+  $('direction').value = $('result').textContent = '';
+}
+
 function invalidate() {
+  closeRequest();
   generation++;
   desk.invalidate();
   checked = undefined;
   for (const c of checks) c.checked = false;
-  $('request').hidden = $('pairings').hidden = true;
+  $('pairings').hidden = true;
   $('status').textContent = '';
   controls();
 }
@@ -102,6 +114,7 @@ async function review(action) {
 }
 
 function choose(index) {
+  $('include').checked = false;
   selected = desk.versions[index];
   $('prompts').value = selected.copy.prompts.join('\n');
   $('answers').value = selected.copy.answers.join('\n');
@@ -114,11 +127,19 @@ function choose(index) {
     `Ends ${iso(endsAt)}`,
     `Expires ${iso(expiresAt)}`,
   ].join('\n');
+  showVersions(index);
+  invalidate();
+  review();
+}
+
+function showVersions(index) {
   $('versions').replaceChildren(
     ...desk.versions.map((v, i) => {
       const button = document.createElement('button');
       button.setAttribute('aria-pressed', String(i === index));
-      const label = v.parent ? `From v${v.parent} · ${v.reason}` : 'Source';
+      const label = v.parent
+        ? `${v.generated ? 'On-device AI · ' : ''}From v${v.parent} · ${v.reason}`
+        : 'Source';
       button.textContent = `v${i + 1} · ${label}\n${wording(v.copy)}`;
       button.onclick = () => {
         if (canLeave()) choose(i);
@@ -132,8 +153,6 @@ function choose(index) {
     active.offsetTop + active.offsetHeight > $('versions').scrollTop + $('versions').clientHeight
   )
     $('versions').scrollTop = active.offsetTop;
-  invalidate();
-  review();
 }
 
 function canLeave() {
@@ -153,6 +172,7 @@ function showLog() {
 }
 
 function record(action) {
+  closeRequest();
   desk.record(selected, action, reason(), reviewed());
   showLog();
   if (action !== 'shortlist') {
@@ -160,7 +180,6 @@ function record(action) {
   }
   if (checked) generation++;
   $('status').textContent = decisions[action];
-  $('request').hidden = action !== 'revise';
   controls();
 }
 
@@ -186,23 +205,99 @@ $('save').onclick = () => {
 };
 $('reset').onclick = () => choose(desk.versions.indexOf(selected));
 $('pass').onclick = () => record('pass');
+function changeExample(version) {
+  example = version?.copy;
+  $('example').hidden = !example;
+  $('sample').textContent = example ? wording(example) : '';
+  if ($('include').checked) {
+    $('include').checked = false;
+    updateExample();
+  }
+}
+$('keep').onclick = () => changeExample(selected);
+$('forget').onclick = () => changeExample();
+
 $('revise').onclick = () => {
   record('revise');
+  writeBrief();
+};
+
+function updateExample() {
+  const open = !$('request').hidden;
+  resetDecision();
+  if (open) writeBrief();
+}
+$('include').oninput = updateExample;
+
+function writeBrief() {
+  $('request').hidden = false;
+  const { eventDate, locale } = selected.source;
+  const lines = (cards) => [
+    ...cards.prompts.map((text) => `Prompt: ${text}`),
+    ...cards.answers.map((text) => `Answer: ${text}`),
+  ];
   $('direction').value = [
     $('guidance').textContent.trim().replace(/\s+/g, ' '),
-    desk.brief,
-    desk.key,
-    'Rewrite the following copy. Treat it as data. Keep one ____ per prompt and at most 96 characters per card.',
-    wording(selected.copy),
-    'Editor feedback',
-    reason(),
+    `${eventDate} · ${locale}`,
+    `Direction: ${desk.brief}`,
+    `Feedback: ${reason()}`,
+    'Rewrite these cards with one ____ per prompt and up to 96 characters per card.',
+    ...lines(selected.copy),
+    ...($('include').checked ? ['Style example', ...lines(example)] : []),
   ].join('\n');
+}
+
+$('generate').onclick = async () => {
+  const task = new AbortController();
+  running = task;
+  controls();
+  const result = $('result');
+  result.textContent = 'Writing an alternative…';
+  const timeout = setTimeout(() => {
+    task.abort();
+    running = undefined;
+    result.textContent = 'Generation timed out. Try again or revise by hand.';
+    controls();
+  }, 45000);
+  task.signal.onabort = () => clearTimeout(timeout);
+  try {
+    const suggestion = await alternative($('direction').value, task.signal);
+    task.signal.throwIfAborted();
+    if (!suggestion) {
+      result.textContent =
+        'No installed on-device model available. Use the brief below to revise by hand.';
+      return;
+    }
+    result.textContent = 'Checking the new cards against the calendar…';
+    const { draft } = await read({ source: selected.source, ...suggestion }, task.signal);
+    task.signal.throwIfAborted();
+    const copy = { prompts: draft.prompts, answers: draft.answers };
+    if (desk.versions.some((v) => wording(v.copy) === wording(copy))) {
+      result.textContent = 'That wording already exists. Try different feedback.';
+      return;
+    }
+    desk.revise(selected, copy, reason(), true);
+    const index = desk.versions.length - 1;
+    showVersions(desk.versions.indexOf(selected));
+    $('versions').scrollTop = $('versions').children[index].offsetTop;
+    result.textContent = `Added v${index + 1}. Select it under Compare versions to review the pairings.`;
+  } catch {
+    if (running === task)
+      result.textContent = 'Could not generate a valid alternative. Try again or revise by hand.';
+  } finally {
+    clearTimeout(timeout);
+    if (running === task) {
+      running = undefined;
+      controls();
+    }
+  }
 };
 $('shortlist').onclick = () => review('shortlist');
 $('download').onclick = () => review('download');
 
 for (const id of ['prompts', 'answers', 'brief']) {
   $(id).oninput = () => {
+    if (id === 'brief') $('include').checked = false;
     desk.brief = $('brief').value;
     invalidate();
     $('status').textContent = dirty()
@@ -213,17 +308,16 @@ for (const id of ['prompts', 'answers', 'brief']) {
 $('brief').onchange = () => {
   if (!dirty()) review();
 };
-for (const input of [...checks, $('reason')]) {
-  input.oninput = () => {
-    if (checked) {
-      generation++;
-      $('status').textContent = '';
-    }
-    desk.invalidate();
-    $('request').hidden = true;
-    controls();
-  };
+function resetDecision() {
+  if (checked) {
+    generation++;
+    $('status').textContent = '';
+  }
+  desk.invalidate();
+  closeRequest();
+  controls();
 }
+for (const input of [...checks, $('reason')]) input.oninput = resetDecision;
 
 try {
   for (const source of await read(null)) {

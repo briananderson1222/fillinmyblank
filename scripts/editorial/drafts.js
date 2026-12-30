@@ -14,11 +14,11 @@ export class Drafts {
     this.versions.push({ source, copy });
   }
 
-  revise(version, copy, reason) {
+  revise(version, copy, reason, generated = false) {
     if (!reason.trim()) throw new Error('Explain the change');
     const parent = this.versions.indexOf(version) + 1;
     if (!parent) throw new Error('Unknown parent');
-    this.versions.push({ source: version.source, copy, parent, reason });
+    this.versions.push({ source: version.source, copy, parent, reason, generated });
     this.invalidate();
   }
 
