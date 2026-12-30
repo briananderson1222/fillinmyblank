@@ -86,16 +86,24 @@ interface Fact extends Omit<Claim, 'channel'> {
   happened: number;
 }
 
-async function claim(db: Pool, now: number, limit: number, events: true): Promise<Fact[]>;
+async function claim(
+  db: Pool,
+  now: number,
+  limit: number,
+  events: true,
+  player?: string,
+): Promise<Fact[]>;
 async function claim(db: Pool, now: number, limit: number, events: false): Promise<Claim[]>;
-async function claim(db: Pool, now: number, limit: number, events: boolean) {
+async function claim(db: Pool, now: number, limit: number, events: boolean, player?: string) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 32)
     throw new RangeError('Invalid batch size');
   // Committing the claim releases row locks before any callback. A crashed
   // claimant loses its lease and cannot overwrite a newer worker's outcome.
   const { rows } = await db.query<Claim | Fact>(
     `WITH picked AS (
-       SELECT job_key FROM activity_outbox WHERE due <= $1 AND channel ${events ? '=' : '<>'} 'event' ORDER BY due, job_key
+       SELECT job_key FROM activity_outbox WHERE due <= $1 AND channel ${events ? '=' : '<>'} 'event'
+       ${player ? 'AND source IN (SELECT event_key FROM activity_events WHERE player=$4)' : ''}
+       ORDER BY due, job_key
        LIMIT $2 FOR UPDATE SKIP LOCKED
      )
      UPDATE activity_outbox q SET lease=q.lease+1, attempts=q.attempts+1, due=$3
@@ -110,7 +118,7 @@ async function claim(db: Pool, now: number, limit: number, events: boolean) {
            ORDER BY happened DESC, event_key DESC LIMIT 20
          ) d
        ) ELSE '[]'::jsonb END AS items`,
-    [now, limit, now + minute],
+    [now, limit, now + minute, ...(player ? [player] : [])],
   );
   return rows;
 }
@@ -139,9 +147,10 @@ export async function dispatchEvents(
   consume: (event: GameEvent) => Promise<void>,
   clock = Date.now,
   limit = 8,
+  player?: string,
 ) {
   const now = clock();
-  const rows = await claim(db, now, limit, true);
+  const rows = await claim(db, now, limit, true, player);
   if (!rows.length) return 0;
   const outcomes: Outcome[] = [];
   for (const {

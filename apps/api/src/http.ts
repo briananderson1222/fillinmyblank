@@ -8,7 +8,12 @@ import { hash, json, secret, sessionDigest, social } from './social/router.ts';
 import { SocialError, view } from './social/model.ts';
 import { turn } from './social/turn.ts';
 
-export function api(store?: Store, local = false, clock: () => number = Date.now) {
+export function api(
+  store?: Store,
+  local = false,
+  clock: () => number = Date.now,
+  invited?: readonly string[],
+) {
   const app = new Hono();
   app.use(
     '*',
@@ -32,7 +37,7 @@ export function api(store?: Store, local = false, clock: () => number = Date.now
     return c.json({ error: 'Try again later' }, 500);
   });
   if (!store) return app;
-  app.route('/v1', social(store, clock));
+  app.route('/v1', social(store, clock, invited));
   app.post('/v1/sessions', async (c) => {
     const data = enter.safeParse(await json(c));
     if (!data.success) return c.json({ error: 'Check your name and invite code' }, 400);

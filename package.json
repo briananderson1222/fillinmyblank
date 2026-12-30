@@ -16,6 +16,7 @@
     "game": "npm start -w @fimb/game",
     "web": "npm run web -w @fimb/game",
     "web:build": "npm run build -w @fimb/game",
+    "pilot:drain": "tsx apps/api/src/drain.ts",
     "db:migrate": "tsx apps/api/src/migrate.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/game/tsconfig.json",
     "test": "tsx --test tests/*.test.ts",

@@ -9,6 +9,7 @@ export interface HomeGame {
   inbox: Inbox;
 }
 export interface HomeFeed {
+  pilot?: { matching: boolean };
   profile: { id: string; name: string };
   games: HomeGame[];
   nextCursor?: string;
