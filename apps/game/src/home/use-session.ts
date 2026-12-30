@@ -15,6 +15,7 @@ import {
   saveGuest,
   submit,
 } from '../client';
+import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
 import { type Snapshot, updateGame } from './feed';
 
@@ -48,6 +49,7 @@ export function useSession() {
       moves.current = new Map();
       setPending(new Map());
       await saveGuest(null, solo);
+      if (!solo) await forgetPush().catch(() => {});
     },
     [cache, publish],
   );

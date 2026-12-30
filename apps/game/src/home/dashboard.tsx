@@ -4,6 +4,7 @@ import { Animated, BackHandler, Pressable, StyleSheet, Text, TextInput, View } f
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
 import { DeleteAccount, PrivacyLink } from '../social/Privacy';
+import { useActivityPush } from '../activity/push';
 import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { Crown } from '../crown';
@@ -166,6 +167,7 @@ export function Dashboard({
     setPlace(next);
     top();
   }
+  useActivityPush(feed.pilot ? token : undefined, () => navigate('activity'));
   function openGame(circleId: string, seatId?: string) {
     navigate({ circleId, seatId });
   }

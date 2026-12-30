@@ -1,6 +1,7 @@
 import { identifier } from '@fimb/contracts';
 import type { Pool } from 'pg';
 import { activityBatch, recordActivity, type Observation } from './activity/events.ts';
+import type { PushSettings } from './activity/push.ts';
 import { activityRouter } from './activity/router.ts';
 import { socialViewer } from './activity/social.ts';
 import { dispatchEvents } from './activity/worker.ts';
@@ -15,7 +16,7 @@ import { progression, rewardsApi } from './progression/index.ts';
 import { postgresShop, shopRouter, shopService } from './shop/index.ts';
 import { hash, sessionDigest } from './social/router.ts';
 
-export type PilotSettings = {
+export type PilotSettings = PushSettings & {
   MATCHING_PLAYERS?: string;
   MATCHING_QUEUE?: string;
 };
@@ -121,7 +122,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     const actor = result.rows[0];
     return actor && { ...actor, practice: false, automated: false };
   }
-  app.route('/v1/activity', activityRouter(pool, socialViewer(pool, hash), clock));
+  app.route('/v1/activity', activityRouter(pool, socialViewer(pool, hash), clock, settings));
   app.route(
     '/v1/daily',
     dailyRouter({
