@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Platform, Text, TextInput } from 'react-native';
+import { Image, Platform, Pressable, Text, TextInput } from 'react-native';
 import type { IdentityOptions, Provider } from '@fimb/contracts';
 import { gold, paper } from '../card-motion';
-import { request } from '../client';
+import { MissingRoute, request } from '../client';
 import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
 import { Apple } from './Apple';
@@ -39,8 +39,10 @@ function useProviders(load: boolean) {
       (result) => {
         if (current) setOptions(result);
       },
-      () => {
-        if (current) setFailed(true);
+      (error) => {
+        if (!current) return;
+        if (error instanceof MissingRoute) setOptions({ providers: [] });
+        else setFailed(true);
       },
     );
     return () => {
@@ -50,7 +52,13 @@ function useProviders(load: boolean) {
   return {
     providers: options?.providers ?? [],
     retry: failed ? (
-      <Button title="Retry sign-in options" act={() => setFailed(false)} color={paper} />
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setFailed(false)}
+        style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Text style={s.light}>Retry sign-in options</Text>
+      </Pressable>
     ) : null,
   };
 }
@@ -79,7 +87,7 @@ function Methods({
         {link
           ? 'Connect one account to keep your games on a new device. This replaces recovery codes and turns off push on this device.'
           : creating
-            ? 'Choose a nickname for friends to see. Already playing as a guest? Tap your avatar to connect to keep your games.'
+            ? 'Choose a nickname for friends to see. Already playing as a guest? Tap your avatar to link your current games.'
             : 'Use the account you connected. Signing in ends your previous session.'}
       </Text>
       {creating && (
@@ -97,12 +105,33 @@ function Methods({
       )}
       {providers.includes('apple') && <Apple act={() => act('apple')} disabled={disabled} />}
       {providers.includes('google') && (
-        <Button
-          title="Continue with Google"
-          color="#fff"
-          act={() => act('google')}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Continue with Google"
+          onPress={() => act('google')}
           disabled={disabled}
-        />
+          style={({ pressed }) => [
+            {
+              flexDirection: 'row',
+              backgroundColor: '#f2f2f2',
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingHorizontal: 10,
+              minHeight: 52,
+              borderRadius: 12,
+              opacity: pressed || disabled ? 0.65 : 1,
+            },
+          ]}
+        >
+          <Image
+            aria-hidden
+            source={require('../../assets/google-signin.png')}
+            style={{ width: 44, height: 44 }}
+          />
+          <Text style={{ fontWeight: '500', fontSize: 16, color: '#1f1f1f', flexShrink: 1 }}>
+            Continue with Google
+          </Text>
+        </Pressable>
       )}
       <Pending session={session} />
       {!link && !returnOnly && (

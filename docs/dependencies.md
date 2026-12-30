@@ -7,3 +7,5 @@ Run npm run licenses and npm audit. The license check inspects direct and transi
 Reviewed exceptions include the [Alfa Slab One font](design/AlfaSlabOne-OFL.txt) under OFL 1.1, caniuse-lite browser support data under CC BY 4.0, Expo Metro's MPL-2.0 Lightning CSS build tool, and development-only Miniflare/Sharp platform binaries including LGPL libvips. Keep those tools outside app runtime bundles. The prototype embeds its own font notices. This repository grants no new license to the game's original branding or source.
 
 Dependabot proposes updates. Verify SDK compatibility, bundle growth, privacy and both server runtimes. CI blocks high or critical npm audit findings and unreviewed license types. Keep GitHub actions pinned to immutable commits.
+
+The [Google sign-in icon](../apps/game/assets/google-signin.png) is Google's unmodified neutral square icon from the [approved sign-in assets](https://developers.google.com/identity/branding-guidelines#download-brand-icons). Use it only for Google authentication. Apple sign-in uses the system button on iOS. Navigation uses SF Symbols resolved by UIKit on Apple devices. No SF Symbols font or image is redistributed.

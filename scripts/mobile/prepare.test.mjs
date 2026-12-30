@@ -14,6 +14,7 @@ test('build identifiers and platform versions agree', () => {
     }
     process.env.FIMB_BUILD_NUMBER = '1234';
     const { android, ios } = appConfig({ config });
+    assert.equal(config.orientation, 'default');
     assert.equal(ios.bundleIdentifier, 'com.fillinmyblank.game');
     assert.equal(android.package, ios.bundleIdentifier);
     assert.equal(ios.buildNumber, '1234');

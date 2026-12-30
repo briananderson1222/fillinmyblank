@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { FoldPreview } from './system';
 import { Crown } from '../crown';
 import { feedback } from '../feedback';
 import { useDismissOnBack } from '../feedback/back';
@@ -98,6 +99,21 @@ function Hand({
 }) {
   const { turn, id } = seat;
   const [pick, setPick] = useState(draft?.pick);
+  const showLine = useContext(FoldPreview);
+  useEffect(() => {
+    if (!showLine) return;
+    const prompt = turn.kind === 'choose' && pick !== undefined ? turn.prompts[pick] : seat.prompt;
+    const card =
+      pick === undefined
+        ? undefined
+        : turn.kind === 'answer'
+          ? turn.cards[pick]
+          : turn.kind === 'judge'
+            ? turn.answers[pick]?.card
+            : undefined;
+    showLine(prompt ? { prompt, card } : undefined);
+    return () => showLine();
+  }, [showLine, pick, turn, seat.prompt]);
   const [passing, setPassing] = useState(false);
   useDismissOnBack(passing && !busy, () => setPassing(false));
   if (turn.kind !== 'choose' && turn.kind !== 'answer' && turn.kind !== 'judge') return null;
@@ -363,7 +379,7 @@ const table = StyleSheet.create({
   panel: { gap: 12, width: '100%' },
   column: { gap: 10 },
   split: { flexDirection: 'row', alignItems: 'flex-start', gap: 24 },
-  pane: { flex: 1, minWidth: 0 },
+  pane: { flexBasis: 0, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   cards: { gap: 8 },
   readable: { width: '100%', maxWidth: 620, alignSelf: 'center' },
   openSheet: { minHeight: 162, justifyContent: 'center', paddingHorizontal: 22 },

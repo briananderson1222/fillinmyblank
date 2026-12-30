@@ -21,7 +21,7 @@ export async function saveGuest(token: string | null, practice = false) {
   else await SecureStore.deleteItemAsync(slot);
 }
 export class Expired extends Error {}
-class MissingRoute extends Error {}
+export class MissingRoute extends Error {}
 // Feature panels handle their own request feedback. Still invalidate the
 // owning guest when another device recovers it, even if a panel is open.
 const expiredListeners = new Set<(token: string) => void>();

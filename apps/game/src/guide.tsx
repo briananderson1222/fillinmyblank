@@ -121,25 +121,16 @@ export function PracticeGuide({
   if (!box.practice) return null;
   const seat = box.seats[index];
   const other = box.seats.findIndex((s) => !s.mine && !s.last);
-  const title = seat.mine
-    ? seat.turn.kind === 'judge'
-      ? 'Crown a winner'
-      : seat.last
-        ? 'Your next blank is ready'
-        : 'Start with a blank'
-    : 'Make the bot laugh';
   const tip = seat.mine
     ? seat.turn.kind === 'judge'
-      ? 'Both bots answered. Tap each card to preview the joke, then crown your favorite.'
+      ? 'Both bots answered. Crown your favorite.'
       : seat.last
-        ? 'A star for the winner! Choose another blank or switch to a bot’s game above.'
-        : 'Pick a sentence below and post it. Pip and Dot will answer right away.'
-    : seat.last
-      ? 'The bot judged your card against the other bot’s. Try the next hand or switch games.'
-      : 'Pick one of four cards. The bot judges both replies anonymously and deals again.';
+        ? 'Post again or try a bot’s blank.'
+        : 'Post a blank for Pip and Dot to answer.'
+    : 'Play a card. The bot picks a winner.';
   return (
-    <View style={s.panel}>
-      <Text style={s.eyebrow}>SOLO PRACTICE / 2 BOTS</Text>
+    <View style={s.practice}>
+      <Text style={s.eyebrow}>SOLO PRACTICE · 2 BOTS</Text>
       <View style={s.row}>
         {box.practice.scores.map((score, i) => (
           <Pressable
@@ -155,9 +146,11 @@ export function PracticeGuide({
             }}
             style={[s.tab, index === i && s.on]}
           >
-            <Avatar id={i === 0 ? 'sprout' : i === 1 ? 'miso' : 'pipkin'} size={36} />
-            <Text style={s.tabName}>{score.bot ? score.name.split(' ·')[0] : 'You'}</Text>
-            <Text style={s.score}>★ {score.stars}</Text>
+            <Avatar id={i === 0 ? 'sprout' : i === 1 ? 'miso' : 'pipkin'} size={32} />
+            <View style={{ flexShrink: 1 }}>
+              <Text style={s.tabName}>{score.bot ? score.name.split(' ·')[0] : 'You'}</Text>
+              <Text style={s.score}>★ {score.stars}</Text>
+            </View>
           </Pressable>
         ))}
       </View>
@@ -169,7 +162,6 @@ export function PracticeGuide({
           <Text style={[s.title, { flex: 1 }]}>You won a practice star!</Text>
         </View>
       )}
-      <Text style={s.title}>{title}</Text>
       <Text accessibilityLiveRegion="polite" style={s.copy}>
         {tip}
       </Text>
@@ -197,6 +189,7 @@ const s = StyleSheet.create({
   link: { fontWeight: '800', color: mint, fontSize: 16 },
   panel: { backgroundColor: paper, borderRadius: 18, padding: 16, gap: 10 },
   title: { fontFamily: 'Slab', fontSize: 19, color: ink },
+  practice: { gap: 7, backgroundColor: paper, borderRadius: 18, padding: 12 },
   eyebrow: { color: ink, fontSize: 12, letterSpacing: 1.5, fontWeight: '900' },
   copy: { color: ink, fontSize: 15, lineHeight: 21 },
   row: { flexDirection: 'row', gap: 8 },
@@ -208,10 +201,13 @@ const s = StyleSheet.create({
     borderBottomWidth: 4,
     borderRadius: 12,
     alignItems: 'center',
-    paddingVertical: 9,
+    paddingVertical: 5,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 3,
   },
   on: { backgroundColor: gold },
-  score: { fontSize: 14, fontWeight: '700', color: ink },
+  score: { fontSize: 12, fontWeight: '700', color: ink },
   tabName: { color: ink, fontWeight: '900', fontSize: 16 },
   next: {
     minHeight: 48,

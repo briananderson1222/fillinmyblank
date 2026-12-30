@@ -83,7 +83,12 @@ function DailyPage({ client, onBack }: Props) {
     <View style={s.content}>
       <View style={s.nav}>
         {onBack ? (
-          <Pressable accessibilityRole="button" style={s.link} onPress={onBack}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to rewards"
+            style={s.link}
+            onPress={onBack}
+          >
             <Text style={s.linkText}>‹ Back to rewards</Text>
           </Pressable>
         ) : (

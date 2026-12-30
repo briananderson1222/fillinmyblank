@@ -1933,6 +1933,8 @@ PODS:
   - ReactNativeDependencies (0.88.2)
   - SocketRocket (0.7.1):
     - ReactNativeDependencies
+  - TableUI (1.0.0):
+    - ExpoModulesCore
   - Yoga (0.0.0):
     - React-Core-prebuilt
 
@@ -2047,6 +2049,7 @@ DEPENDENCIES:
   - ReactCommon/turbomodule/core (from `../../../node_modules/react-native/ReactCommon`)
   - ReactNativeDependencies (from `../../../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)
   - SocketRocket (from `build/rndeps-facades/SocketRocket`)
+  - TableUI (from `../modules/table-ui/ios`)
   - Yoga (from `build/rncore-facades/Yoga`)
 
 EXTERNAL SOURCES:
@@ -2269,6 +2272,8 @@ EXTERNAL SOURCES:
     :podspec: "../../../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec"
   SocketRocket:
     :path: build/rndeps-facades/SocketRocket
+  TableUI:
+    :path: "../modules/table-ui/ios"
   Yoga:
     :path: build/rncore-facades/Yoga
 
@@ -2382,6 +2387,7 @@ SPEC CHECKSUMS:
   ReactCommon: e82bb452445a5cd69894437db86bfa6730ea1e0a
   ReactNativeDependencies: fdca3950d3fa317e8fc97d7690e9385aacd44720
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
+  TableUI: 76457c79bc58f5ced1f122dd26b375ad7ae0dfc0
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
 PODFILE CHECKSUM: eab92ce5908c460185eb9a157d798c00a66ff0fc

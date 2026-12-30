@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { mint, paper } from '../card-motion';
+import { SymbolIcon } from './system';
 import { Avatar, type AvatarId } from './avatar';
 import { s } from './play';
 
@@ -16,13 +17,19 @@ const ios = Platform.OS === 'ios';
 
 // A folding phone can change windows, side insets and orientation in one session.
 // Keep the same content mounted as the controls move to the trailing edge.
-export function useLayout() {
+export function useLayout(divided: boolean) {
   const bounds = useWindowDimensions();
   const inset = useSafeAreaInsets();
   const width = bounds.width - inset.left - inset.right;
   const height = bounds.height - inset.top - inset.bottom;
-  const rail = ios && width > height && width >= 690 && height >= 340 && bounds.fontScale <= 1.2;
-  return { rail, wide: width - (rail ? 86 : 0) >= 650 && bounds.fontScale <= 1.25 };
+  const rail =
+    !divided &&
+    ios &&
+    (width > height || inset.right >= 60) &&
+    width >= 430 &&
+    height >= 340 &&
+    bounds.fontScale <= 1.2;
+  return { rail, wide: !divided && width - (rail ? 86 : 0) >= 650 && bounds.fontScale <= 1.25 };
 }
 
 type Props = {
@@ -59,10 +66,12 @@ export function Navigation({
         {profile ? (
           <Avatar id={profile.avatar} size={41} />
         ) : (
-          <View aria-hidden style={n.arrow}>
-            <View style={n.chevron} />
-            {!ios && <View style={n.shaft} />}
-          </View>
+          <SymbolIcon name="chevron.backward">
+            <View aria-hidden style={n.arrow}>
+              <View style={n.chevron} />
+              <View style={n.shaft} />
+            </View>
+          </SymbolIcon>
         )}
       </Pressable>
       {title ? (
@@ -96,9 +105,11 @@ export function Navigation({
           {refreshing ? (
             <ActivityIndicator color={mint} />
           ) : (
-            <View aria-hidden style={n.refresh}>
-              <View style={n.head} />
-            </View>
+            <SymbolIcon name="arrow.clockwise">
+              <View aria-hidden style={n.refresh}>
+                <View style={n.head} />
+              </View>
+            </SymbolIcon>
           )}
         </Pressable>
       ) : (

@@ -18,6 +18,7 @@ import { DeleteAccount } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
 import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
+import { SymbolIcon } from './system';
 import { Navigation } from './navigation';
 import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
 import { Cast } from './welcome';
@@ -228,11 +229,47 @@ function TurnBar({ advance }: { advance: () => void }) {
   return (
     <View style={styles.bar} {...swipe?.panHandlers}>
       <View style={styles.dock}>
-        <View style={{ flex: 1 }}>
-          <Button title="Next turn →" act={advance} />
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Next turn"
+          onPress={advance}
+          style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
+        >
+          <Text style={styles.link}>Next turn</Text>
+          <SymbolIcon name="arrow.right.circle.fill">
+            <Text style={styles.link}>→</Text>
+          </SymbolIcon>
+        </Pressable>
       </View>
     </View>
+  );
+}
+
+function Tool({
+  label,
+  symbol,
+  fallback,
+  act,
+}: {
+  label: string;
+  symbol: string;
+  fallback: string;
+  act: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={act}
+      style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
+    >
+      <SymbolIcon name={symbol} size={18}>
+        <Text aria-hidden style={styles.link}>
+          {fallback}
+        </Text>
+      </SymbolIcon>
+      <Text style={styles.link}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -377,7 +414,9 @@ export function Dashboard({
             accessibilityLabel={next ? 'Play next' : 'Groups'}
             onPress={advance ?? (() => navigate('profile'))}
           >
-            <Text style={[styles.glyph, { color: ink }]}>{next ? '→' : '+'}</Text>
+            <SymbolIcon name={next ? 'play.fill' : 'person.2.badge.plus.fill'} color={ink}>
+              <Text style={[styles.glyph, { color: ink }]}>{next ? '→' : '+'}</Text>
+            </SymbolIcon>
             <Text style={styles.tabText}>{next ? 'Play next' : 'Groups'}</Text>
           </Pressable>
           {shortcuts.map((id) => {
@@ -404,9 +443,14 @@ export function Dashboard({
                     </View>
                   </View>
                 ) : (
-                  <Text style={[styles.glyph, { color: id === 'daily' ? mint : gold }]}>
-                    {id === 'daily' ? '☀︎' : '★'}
-                  </Text>
+                  <SymbolIcon
+                    name={id === 'daily' ? 'sun.max.fill' : 'trophy.fill'}
+                    color={id === 'daily' ? mint : gold}
+                  >
+                    <Text style={[styles.glyph, { color: id === 'daily' ? mint : gold }]}>
+                      {id === 'daily' ? '☀︎' : '★'}
+                    </Text>
+                  </SymbolIcon>
                 )}
                 <Text style={[styles.tabText, { color: paper }]}>
                   {id === 'social' ? 'Friends' : id === 'daily' ? 'Daily' : 'Rewards'}
@@ -486,28 +530,35 @@ export function Dashboard({
                 />
               )}
             </Stack>
-            {feed.pilot && seat.last && (
-              <Button
-                title="See winning moments"
-                act={() => {
-                  setHistoryGroup(game.circleId);
-                  navigate('highlights');
-                }}
-              />
-            )}
-            {game.mode === 'friends' && (
-              <Button
-                title="Group safety"
-                color={paper}
-                act={() => navigate({ circleId: game.circleId, safety: true })}
-              />
-            )}
-            {game.mode === 'friends' && game.inbox.seats[0]?.mine && (
-              <Button
-                title="Invite friends →"
-                act={() => navigate({ circleId: game.circleId, invites: true })}
-              />
-            )}
+            <View style={styles.tools}>
+              {feed.pilot && seat.last && (
+                <Tool
+                  label="See winning moments"
+                  symbol="crown.fill"
+                  fallback="★"
+                  act={() => {
+                    setHistoryGroup(game.circleId);
+                    navigate('highlights');
+                  }}
+                />
+              )}
+              {game.mode === 'friends' && (
+                <Tool
+                  label="Group safety"
+                  symbol="shield.lefthalf.filled"
+                  fallback="◇"
+                  act={() => navigate({ circleId: game.circleId, safety: true })}
+                />
+              )}
+              {game.mode === 'friends' && game.inbox.seats[0]?.mine && (
+                <Tool
+                  label="Invite friends"
+                  symbol="person.badge.plus"
+                  fallback="+"
+                  act={() => navigate({ circleId: game.circleId, invites: true })}
+                />
+              )}
+            </View>
           </>
         ) : (
           <Text accessibilityLiveRegion="polite" style={s.light}>
@@ -760,6 +811,22 @@ export function Dashboard({
 
 const styles = StyleSheet.create({
   stack: { gap: 12 },
+  tools: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: 20,
+    justifyContent: 'center',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: '#476070',
+  },
+  tool: {
+    minHeight: 46,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
+    flexGrow: 1,
+  },
   columns: { flexDirection: 'row', gap: 34 },
   expand: { minHeight: 46, alignItems: 'center', justifyContent: 'center' },
   badge: {

@@ -19,6 +19,7 @@ import { Sample } from '../src/home/welcome';
 import { AvatarPicker, parseAvatar, useAvatar, type AvatarId } from '../src/home/avatar';
 import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
 import { Button, SeatPanel, s } from '../src/home/play';
+import { FoldPreview, useDivision } from '../src/home/system';
 import { Navigation, useLayout } from '../src/home/navigation';
 import { Dashboard } from '../src/home/dashboard';
 import { pastedInvite, useInvitation } from '../src/social/Invites';
@@ -41,7 +42,8 @@ export default function Home() {
   const [name, setName] = useState(''),
     [invite, setInvite] = useState('');
   const reduce = useReducedMotion();
-  const { wide, rail } = useLayout();
+  const division = useDivision();
+  const { wide, rail } = useLayout(!!division.margin);
   const profile = view && 'games' in view ? view.profile : undefined;
   const serverId = parseAvatar(profile && 'avatar' in profile ? profile.avatar : undefined);
   const avatar = useAvatar(profile?.id, serverId, session.deleted);
@@ -125,107 +127,111 @@ export default function Home() {
     return (
       <SafeAreaView style={s.screen}>
         <StatusBar barStyle="light-content" />
-        <View style={{ flex: 1, flexDirection: side ? 'row' : 'column' }}>
-          <View style={{ flex: 1 }}>
-            {header ??
-              (setupBar && (
-                <Navigation action={() => changeStep('menu')} backLabel="Back" busy={busy} />
-              ))}
-            <ScrollView
-              ref={scroll}
-              contentContainerStyle={[
-                s.page,
-                (split || ((expand || box?.practice) && wide)) && { maxWidth: 960 },
-                { paddingTop: 12, paddingHorizontal: 16, gap: 13 },
-              ]}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-              automaticallyAdjustKeyboardInsets
-              indicatorStyle="white"
-              refreshControl={
-                Platform.OS !== 'web' && guest && !guest.solo && !deleting ? (
-                  <RefreshControl
-                    refreshing={operation === 'refresh'}
-                    enabled={!busy}
-                    onRefresh={() => refresh(true)}
-                    tintColor={mint}
-                    colors={[mint, gold]}
-                    progressBackgroundColor="#142736"
-                  />
-                ) : undefined
-              }
-            >
-              {!header && !setupBar && (
-                <Text
-                  accessibilityRole="header"
-                  style={[
-                    s.logo,
-                    { marginVertical: welcome ? 14 : 4, fontSize: wide && welcome ? 42 : 24 },
-                  ]}
-                >
-                  FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
-                </Text>
-              )}
-              {!deleting && pending !== undefined && (
-                <View style={[s.seat, { backgroundColor: paper }]}>
-                  <Text accessibilityRole="header" style={s.h2}>
-                    {pending ? 'Private invitation' : 'Invalid invite link'}
-                  </Text>
-                  <Text style={s.body}>
-                    {!pending
-                      ? 'Ask the owner for a fresh link.'
-                      : guest?.solo
-                        ? 'Exit practice to join your friends.'
-                        : guest
-                          ? 'Join only if you know the sender. Group members will see your nickname.'
-                          : 'Join only if you know the sender.'}
-                  </Text>
-                  {!!pending && guest && view && 'games' in view && (
-                    <Button
-                      title={`Join as ${view.profile.name}`}
-                      color={gold}
-                      disabled={busy}
-                      act={() =>
-                        session.join(pending, () => {
-                          dismiss();
-                          top();
-                        })
-                      }
+        <View style={{ flex: 1 }}>
+          {division.observer}
+          {division.companion}
+          <View style={[{ flex: 1, flexDirection: side ? 'row' : 'column' }, division.margin]}>
+            <View style={{ flex: 1 }}>
+              {header ??
+                (setupBar && (
+                  <Navigation action={() => changeStep('menu')} backLabel="Back" busy={busy} />
+                ))}
+              <ScrollView
+                ref={scroll}
+                contentContainerStyle={[
+                  s.page,
+                  (split || ((expand || box?.practice) && wide)) && { maxWidth: 960 },
+                  { paddingTop: 12, paddingHorizontal: 16, gap: 13 },
+                ]}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+                automaticallyAdjustKeyboardInsets
+                indicatorStyle="white"
+                refreshControl={
+                  Platform.OS !== 'web' && guest && !guest.solo && !deleting ? (
+                    <RefreshControl
+                      refreshing={operation === 'refresh'}
+                      enabled={!busy}
+                      onRefresh={() => refresh(true)}
+                      tintColor={mint}
+                      colors={[mint, gold]}
+                      progressBackgroundColor="#142736"
                     />
-                  )}
-                  <Button title="Dismiss invite" act={dismiss} disabled={busy} />
-                </View>
-              )}
-              {session.deleted && (
-                <Text accessibilityRole="alert" style={s.light}>
-                  Account permanently deleted.
-                </Text>
-              )}
-              {deleting && !guest && (
-                <>
-                  <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-                    Delete your account
+                  ) : undefined
+                }
+              >
+                {!header && !setupBar && !box?.practice && !division.margin && (
+                  <Text
+                    accessibilityRole="header"
+                    style={[
+                      s.logo,
+                      { marginVertical: welcome ? 14 : 4, fontSize: wide && welcome ? 42 : 24 },
+                    ]}
+                  >
+                    FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
                   </Text>
-                  <Text style={s.light}>
-                    Sign in or recover your profile first. This signs out your old session. You’ll
-                    review the account before deleting it.
+                )}
+                {!deleting && pending !== undefined && (
+                  <View style={[s.seat, { backgroundColor: paper }]}>
+                    <Text accessibilityRole="header" style={s.h2}>
+                      {pending ? 'Private invitation' : 'Invalid invite link'}
+                    </Text>
+                    <Text style={s.body}>
+                      {!pending
+                        ? 'Ask the owner for a fresh link.'
+                        : guest?.solo
+                          ? 'Exit practice to join your friends.'
+                          : guest
+                            ? 'Join only if you know the sender. Group members will see your nickname.'
+                            : 'Join only if you know the sender.'}
+                    </Text>
+                    {!!pending && guest && view && 'games' in view && (
+                      <Button
+                        title={`Join as ${view.profile.name}`}
+                        color={gold}
+                        disabled={busy}
+                        act={() =>
+                          session.join(pending, () => {
+                            dismiss();
+                            top();
+                          })
+                        }
+                      />
+                    )}
+                    <Button title="Dismiss invite" act={dismiss} disabled={busy} />
+                  </View>
+                )}
+                {session.deleted && (
+                  <Text accessibilityRole="alert" style={s.light}>
+                    Account permanently deleted.
                   </Text>
-                  <Text style={s.light}>
-                    Still signed in elsewhere? Tap your avatar there to delete directly or create a
-                    recovery code. Without either, see the privacy policy for help.
+                )}
+                {deleting && !guest && (
+                  <>
+                    <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+                      Delete your account
+                    </Text>
+                    <Text style={s.light}>
+                      Sign in or recover your profile first. This signs out your old session. You’ll
+                      review the account before deleting it.
+                    </Text>
+                    <Text style={s.light}>
+                      Still signed in elsewhere? Tap your avatar there to delete directly or create
+                      a recovery code. Without either, see the privacy policy for help.
+                    </Text>
+                    <Button title="Back to the game" act={cancel} disabled={busy} />
+                  </>
+                )}
+                {error ? (
+                  <Text accessibilityRole="alert" style={[s.light, { color: '#ffac97' }]}>
+                    {error}
                   </Text>
-                  <Button title="Back to the game" act={cancel} disabled={busy} />
-                </>
-              )}
-              {error ? (
-                <Text accessibilityRole="alert" style={[s.light, { color: '#ffac97' }]}>
-                  {error}
-                </Text>
-              ) : null}
-              {content}
-            </ScrollView>
+                ) : null}
+                <FoldPreview.Provider value={division.showLine}>{content}</FoldPreview.Provider>
+              </ScrollView>
+            </View>
+            {dock}
           </View>
-          {dock}
         </View>
       </SafeAreaView>
     );
