@@ -194,7 +194,7 @@ export function startPractice(state: Circle, random: Random) {
 
 // Pip likes absurd characters. Dot likes food and everyday disasters.
 // Ranking sees only the available text. A ballot never carries author information.
-function favorite(cards: string[], persona: number, random: Random) {
+export function favorite(cards: string[], persona: number, random: Random) {
   const taste =
     persona === 0
       ? /pigeon|goose|dog|horse|dads|raccoon|santa|alien|fairy|mayor|mom|ghost/i
@@ -287,3 +287,4 @@ export {
   type DailyEntry,
   type DailyState,
 } from './daily/competition.ts';
+export * from './matching/index.ts';

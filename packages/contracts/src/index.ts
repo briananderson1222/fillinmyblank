@@ -61,3 +61,9 @@ export {
   type DailyTurn,
   type DailyCard,
 } from './daily/index';
+export {
+  matchingCommand,
+  type MatchingCommand,
+  type MatchingView,
+  type MatchGame,
+} from './matching/index';
