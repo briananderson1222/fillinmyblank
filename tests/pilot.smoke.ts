@@ -46,6 +46,47 @@ async function pilotBrowser(t: TestContext, getApp: () => ReturnType<typeof pilo
 }
 
 test(
+  'guest bot tables support both roles, resume and rematch on a narrow reduced-motion screen',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool, { MATCHING_PLAYERS: 'guests', MATCHING_QUEUE: 'bots' });
+    const { context, button } = await pilotBrowser(t, () => app);
+    const page = await context.newPage();
+    await page.goto('https://fillinmyblank.com/');
+    await page.getByPlaceholder('Your nickname').fill('Spruce');
+    await button(page, /Start a game/).click();
+    await button(page, 'Quick play & parties').click();
+    await button(page, 'Play with 2 bots').click();
+    await expect(page.getByText(/Pip · BOT, Dot · BOT · Unranked/)).toBeVisible();
+    const cards = page.locator('[aria-pressed]');
+    await cards.first().click();
+    await button(page, 'Post my blank').click();
+    await expect(cards).toHaveCount(2);
+    await cards.last().click();
+    await button(page, 'Crown a winner').click();
+    await expect(cards).toHaveCount(3);
+    await page.getByRole('tab', { name: /Pip · BOT/ }).click();
+    await expect(cards).toHaveCount(4);
+    await cards.first().click();
+    await button(page, 'Send my card').click();
+    await expect(page.getByText(/career wins · 2 rounds/)).toBeVisible();
+    await page.reload();
+    await button(page, 'Quick play & parties').click();
+    await expect(button(page, 'Create party')).toHaveCount(0);
+    await button(page, 'Resume bot table').click();
+    await button(page, 'Rematch bots').click();
+    await button(page, 'Deal rematch').click();
+    await expect(button(page, 'End bot table')).toBeVisible();
+    await expect(page.getByText(/career wins · 2 rounds/)).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await button(page, 'End bot table').click();
+    await expect(button(page, 'Play with 2 bots')).toBeVisible();
+    await expect(button(page, 'Join people only')).toHaveCount(0);
+  },
+);
+
+test(
   'Expo private pilot with independent guests, invitations, recovery, rewards and gated games',
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {

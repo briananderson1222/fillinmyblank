@@ -6,7 +6,11 @@ import { Miniflare } from 'miniflare';
 
 export type Dispatch = (req: Request) => Promise<Response>;
 
-export function bundledWorker(t: TestContext, connectionString: string): Dispatch {
+export function bundledWorker(
+  t: TestContext,
+  connectionString: string,
+  matching?: { MATCHING_PLAYERS: string; MATCHING_QUEUE: string },
+): Dispatch {
   const mf = new Miniflare({
     workers: [
       {
@@ -24,6 +28,12 @@ export function bundledWorker(t: TestContext, connectionString: string): Dispatc
             },
           },
           env: {
+            ...(matching
+              ? {
+                  MATCHING_PLAYERS: { type: 'text' as const, value: matching.MATCHING_PLAYERS },
+                  MATCHING_QUEUE: { type: 'text' as const, value: matching.MATCHING_QUEUE },
+                }
+              : {}),
             HYPERDRIVE: { type: 'hyperdrive', id: 'HYPERDRIVE', dev: { connectionString } },
           },
         },

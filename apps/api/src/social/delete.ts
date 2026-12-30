@@ -1,5 +1,6 @@
 import { eraseHighlight, eraseMatching, type MatchingState } from '@fimb/engine';
 import type { PoolClient } from 'pg';
+import { eraseRooms } from '../matching/rooms.ts';
 import type { HighlightRow } from '../highlights/index.ts';
 import {
   authenticated,
@@ -102,6 +103,7 @@ export async function deleteProfile(
         [JSON.stringify(edits)],
       );
     }
+    await eraseRooms(tx, id, now);
     const {
       rows: [matching],
     } = await tx.query<{ state: MatchingState }>(

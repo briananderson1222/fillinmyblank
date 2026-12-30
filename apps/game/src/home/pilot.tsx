@@ -18,7 +18,7 @@ import { ActivityScreen } from '../activity/ActivityScreen';
 import { DailyScreen, dailyClient } from '../daily';
 import { Highlights } from '../highlights';
 import { ProfileAwards } from '../progression/ProfileAwards';
-import { MatchingLobby, MatchSafety } from '../matching';
+import { BotSeats, MatchingLobby, MatchSafety } from '../matching';
 import type { HomeFeatureProps } from './features';
 import { Button, SeatPanel, s } from './play';
 
@@ -313,7 +313,17 @@ function RankingRows({ token, current }: { token: string; current: string }) {
   );
 }
 
-export function Matches({ token, reduce }: Props) {
+export function Matches(props: Props) {
+  return <SessionMatches key={props.feed.profile.id} {...props} />;
+}
+function SessionMatches({ token, reduce, refresh }: Props) {
+  const refreshGroups = useRef(refresh);
+  useEffect(() => {
+    refreshGroups.current = refresh;
+  }, [refresh]);
+  const [botSeat, choose] = useState(0);
+  const [repeat, setRepeat] = useState<string>();
+  const [reset, setReset] = useState(false);
   const [view, setView] = useState<MatchingView>();
   const [selected, setSelected] = useState<string>();
   const [feedback, setFeedback] = useState('');
@@ -323,7 +333,13 @@ export function Matches({ token, reduce }: Props) {
     async (command?: MatchingCommand, cursor?: string) => {
       if (busy.current) return;
       busy.current = true;
-      setPending(command?.kind === 'move' ? command.move.seat : 'request');
+      setPending(
+        command?.kind === 'move'
+          ? command.move.seat
+          : command?.kind === 'rematch'
+            ? command.seat
+            : 'request',
+      );
       setFeedback('');
       try {
         const next = await request<MatchingView>(
@@ -332,7 +348,23 @@ export function Matches({ token, reduce }: Props) {
           command,
         );
         setView(next);
-        setSelected((id) => (next.games.some((g) => g.circleId === id) ? id : undefined));
+        setReset(false);
+        if (
+          command?.kind === 'startBots' ||
+          command?.kind === 'rematchBots' ||
+          (cursor && cursor === next.solo?.circleId)
+        ) {
+          setSelected(next.solo?.circleId);
+          if (command) choose(0);
+        } else setSelected((id) => (next.games.some((g) => g.circleId === id) ? id : undefined));
+        if (command?.kind === 'block') {
+          setFeedback('Player blocked.');
+          if (next.access === 'members')
+            void refreshGroups
+              .current()
+              .catch(() => setFeedback('Player blocked. Refresh your groups.'));
+        }
+        if (command?.kind === 'unblock') setFeedback('Block removed.');
         if (command?.kind === 'report') setFeedback('Report saved.');
       } catch (e) {
         setFeedback(e instanceof Error ? e.message : 'Please refresh.');
@@ -356,20 +388,36 @@ export function Matches({ token, reduce }: Props) {
     );
   if (!game)
     return (
-      <View style={[s.seat, { backgroundColor: paper }]}>
+      <View style={[s.seat, { backgroundColor: paper, padding: 8 }]}>
         <MatchingLobby
           view={view}
           busy={!!pending}
           feedback={feedback}
           refresh={(cursor) => send(undefined, cursor)}
           send={(c) => send(c)}
-          open={(g) => setSelected(g.circleId)}
+          open={(g) => {
+            setSelected(g.circleId);
+            setRepeat(undefined);
+          }}
         />
       </View>
     );
   return (
     <>
-      <Button title="← Lobby" act={() => setSelected(undefined)} />
+      <Button
+        title="← Lobby"
+        disabled={!!pending}
+        act={() => {
+          setSelected(undefined);
+          setReset(false);
+          if (
+            [view.party, view.quick].some(
+              (room) => room && !view.games.some((g) => g.circleId === room.circleId),
+            )
+          )
+            void send();
+        }}
+      />
       <Text style={s.light}>
         {game.title} · {game.people} human player{game.people === 1 ? '' : 's'}
         {game.bots.length ? ` + ${game.bots.join(', ')} · Unranked` : ''}
@@ -379,26 +427,99 @@ export function Matches({ token, reduce }: Props) {
           {feedback}
         </Text>
       )}
+      {game.solo && (
+        <>
+          <Text accessibilityLiveRegion="polite" style={s.light}>
+            Bot level {view.solo?.level} · {view.solo?.wins} career wins · {view.solo?.rounds}{' '}
+            rounds
+          </Text>
+          <BotSeats game={game} selected={botSeat} choose={choose} busy={!!pending} />
+        </>
+      )}
+      {game.rematch && (
+        <Button
+          title={
+            repeat === game.inbox.seats[0].id
+              ? 'Rematch on · Use regular queue'
+              : 'Rematch the same pair'
+          }
+          disabled={!!pending}
+          act={() =>
+            setRepeat(repeat === game.inbox.seats[0].id ? undefined : game.inbox.seats[0].id)
+          }
+        />
+      )}
       {game.waiting ? (
         <Text style={s.light}>Your blank is waiting for a match.</Text>
       ) : (
-        game.inbox.seats.map((seat) => (
-          <SeatPanel
-            key={seat.id}
-            seat={seat}
-            ready={game.mode === 'quick' || game.people >= 3}
-            reduce={reduce}
-            pending={pending}
-            play={(move) => send({ kind: 'move', circleId: game.circleId, move })}
-          />
-        ))
+        game.inbox.seats
+          .filter((_, i) => !game.solo || i === botSeat)
+          .map((seat) =>
+            !game.solo &&
+            view.access === 'members' &&
+            view.queue === 'paused' &&
+            seat.turn.kind === 'choose' ? (
+              <Text style={s.light} key={seat.id}>
+                New blanks are paused.
+              </Text>
+            ) : (
+              <SeatPanel
+                key={seat.id}
+                seat={seat}
+                ready={game.mode === 'quick' || game.people >= 3}
+                reduce={reduce}
+                pending={pending}
+                play={(move) =>
+                  send(
+                    game.rematch && move.kind === 'post' && move.seat === repeat
+                      ? {
+                          kind: 'rematch',
+                          circleId: game.circleId,
+                          seat: move.seat,
+                          index: move.index,
+                        }
+                      : { kind: 'move', circleId: game.circleId, move },
+                  )
+                }
+              />
+            ),
+          )
       )}
       <Button
         title="Refresh match"
         disabled={!!pending}
         act={() => send(undefined, game.circleId)}
       />
-      <MatchSafety game={game} send={(c) => send(c)} busy={!!pending} />
+      {game.solo &&
+        (reset ? (
+          <>
+            <Text style={s.light}>
+              Deal three new blanks and reset table scores? Your career stays.
+            </Text>
+            <Button
+              title="Deal rematch"
+              disabled={!!pending}
+              act={() => send({ kind: 'rematchBots', circleId: game.circleId })}
+            />
+            <Button title="Keep playing" disabled={!!pending} act={() => setReset(false)} />
+          </>
+        ) : (
+          <>
+            <Button title="Rematch bots" disabled={!!pending} act={() => setReset(true)} />
+            <Button
+              title="End bot table"
+              color={paper}
+              disabled={!!pending}
+              act={() => send({ kind: 'leave', circleId: game.circleId })}
+            />
+          </>
+        ))}
+      <MatchSafety
+        shared={view.access === 'members'}
+        game={game}
+        send={(c) => send(c)}
+        busy={!!pending}
+      />
     </>
   );
 }

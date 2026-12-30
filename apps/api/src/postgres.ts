@@ -149,7 +149,9 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       await query(
         tx,
         `INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$3,$4)
-          ON CONFLICT (low_id,high_id) DO UPDATE SET actor=$3,status=$4,to_low=NULL,to_high=NULL`,
+          ON CONFLICT (low_id,high_id) DO UPDATE SET actor=$3,status=$4,to_low=NULL,to_high=NULL,
+          anonymous_block=CASE WHEN $4='mutual' OR friendships.anonymous_block=$3 THEN friendships.anonymous_block END,
+          block_ref=CASE WHEN $4='mutual' OR friendships.anonymous_block=$3 THEN friendships.block_ref END`,
         [...ids, next.actor, next.status],
       );
     else await query(tx, 'DELETE FROM friendships WHERE low_id=$1 AND high_id=$2', ids);
@@ -377,10 +379,10 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         SELECT f.actor,f.status,p.id,p.name,
           CASE WHEN c.id IS NOT NULL THEN json_build_object('circleId',c.id,'title',c.title) END AS invitation FROM (
           (SELECT actor,status,high_id AS peer,to_low AS offer FROM friendships WHERE low_id=$1 AND high_id>$2
-            AND (status <> 'blocked' OR actor=$1) ORDER BY high_id LIMIT $3)
+            AND anonymous_block IS DISTINCT FROM $1 AND (status <> 'blocked' OR actor=$1) ORDER BY high_id LIMIT $3)
           UNION ALL
           (SELECT actor,status,low_id AS peer,to_high AS offer FROM friendships WHERE high_id=$1 AND low_id>$2
-            AND (status <> 'blocked' OR actor=$1) ORDER BY low_id LIMIT $3)
+            AND anonymous_block IS DISTINCT FROM $1 AND (status <> 'blocked' OR actor=$1) ORDER BY low_id LIMIT $3)
         ) f JOIN players p ON p.id=f.peer LEFT JOIN circles c ON c.invite=f.offer AND c.expires>$4 ORDER BY p.id LIMIT $3`,
         [id, page.cursor ?? zero, page.limit + 1, now],
       );
