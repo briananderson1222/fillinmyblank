@@ -39,8 +39,9 @@ class LocalProvider implements EntitlementProvider {
   }
 }
 
-async function exercise(store: ShopStore) {
+async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
   const [a, b, practice, bot, circle] = Array.from({ length: 5 }, () => crypto.randomUUID());
+  await pool?.query("INSERT INTO players(id,name) VALUES ($1,'First'),($2,'Second')", [a, b]);
   let members = [a, b];
   let now = 1000;
   const service = shopService(
@@ -247,7 +248,7 @@ test(
     const pool = connect(url, 4);
     t.after(() => pool.end());
     await migrate(pool);
-    const { player, result } = await exercise(postgresShop(pool));
+    const { player, result } = await exercise(postgresShop(pool), pool);
     const ledger = await pool.query(
       'SELECT count(*)::int AS entries, sum(amount)::int AS balance FROM shop_ledger WHERE player_id=$1',
       [player],

@@ -72,7 +72,7 @@ async function browserFixture(
           headers: {
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Headers': 'authorization, content-type',
-            'Access-Control-Allow-Methods': 'GET, POST',
+            'Access-Control-Allow-Methods': 'GET, POST, DELETE',
           },
         });
       return handle(route, url);

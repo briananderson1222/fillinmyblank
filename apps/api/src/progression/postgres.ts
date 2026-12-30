@@ -74,7 +74,15 @@ export function progression(
         await client.query('BEGIN');
         // Serialize across circles, including the first event. Read in a fresh
         // statement after taking the lock so concurrent retries see the commit.
-        await client.query('SELECT pg_advisory_xact_lock(40, hashtext($1))', [playerId]);
+        // A worker may already hold a lease for a now-deleted account.
+        const live = await client.query(
+          'SELECT FROM players WHERE id=$1 AND NOT practice FOR NO KEY UPDATE',
+          [playerId],
+        );
+        if (!live.rowCount) {
+          await client.query('COMMIT');
+          return [];
+        }
         const {
           rows: [row],
         } = await client.query<Snapshot>(delivery, [playerId, period.week, period.day, id]);

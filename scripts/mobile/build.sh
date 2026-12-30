@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+dest="$root/.local/mobile"
+scripts="$root/scripts/mobile"
+case "${1:-}" in
+  ios|android) platform=$1 ;;
+  *) echo "Usage: scripts/mobile/build.sh android|ios" >&2; exit 2 ;;
+esac
+export EXPO_NO_TELEMETRY=1 EXPO_NO_DOTENV=1 COCOAPODS_DISABLE_STATS=true CI=1
+cd "$root/apps/game"
+node "$scripts/prepare.mjs"
+if [[ -e $platform || -L $platform ]]; then
+  echo "Use a fresh checkout or move apps/game/$platform aside before regenerating." >&2
+  exit 1
+fi
+mkdir -p "$dest"
+"$root/node_modules/.bin/expo" prebuild --no-install --platform "$platform" --template "$root/node_modules/expo/template.tgz"
+license="$root/docs/design/AlfaSlabOne-OFL.txt"
+if [[ $platform == android ]]; then
+  node "$scripts/prepare.mjs" android
+  cd android
+  mkdir -p app/src/main/assets
+  cp "$license" app/src/main/assets/
+  ./gradlew :app:bundleRelease :app:assembleRelease --max-workers=4 \
+    -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m"
+  aab=app/build/outputs/bundle/release/app-release.aab
+  apk=app/build/outputs/apk/release/app-release-unsigned.apk
+  tools="${ANDROID_HOME:?}/build-tools/37.0.0"
+  "$tools/zipalign" -c -P 16 4 "$apk"
+  "$tools/aapt" dump badging "$apk" > "$dest/badging.txt"
+  grep -F "package: name='com.fillinmyblank.game' versionCode='$FIMB_BUILD_NUMBER'" "$dest/badging.txt"
+  grep -F "targetSdkVersion:'36'" "$dest/badging.txt"
+  if grep -E 'uses-permission:.*(BIOMETRIC|FINGERPRINT|AD_ID|RECORD_AUDIO|EXTERNAL_STORAGE)' "$dest/badging.txt"; then exit 1; fi
+  unzip -Z1 "$aab" > "$dest/entries.txt"
+  if grep -Ei '^META-INF/.*\.(SF|RSA|DSA|EC)$' "$dest/entries.txt"; then exit 1; fi
+  unzip -p "$aab" base/assets/index.android.bundle | LC_ALL=C grep -aF "$EXPO_PUBLIC_API_URL" >/dev/null
+  cp "$apk" "$dest/game-unsigned.apk"
+  cp "$aab" "$dest/game.aab"
+else
+  cd ios
+  cp "$scripts/Podfile.lock" .
+  pod install --deployment
+  xcodebuild -workspace FillinmyBlank.xcworkspace -scheme FillinmyBlank -configuration Release \
+    -destination 'generic/platform=iOS' -derivedDataPath "$dest/derived" \
+    -archivePath "$dest/game.xcarchive" -jobs 5 CODE_SIGNING_ALLOWED=NO archive
+  app="$dest/game.xcarchive/Products/Applications/FillinmyBlank.app"
+  [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") == com.fillinmyblank.game ]]
+  [[ $(plutil -extract CFBundleVersion raw "$app/Info.plist") == "$FIMB_BUILD_NUMBER" ]]
+  [[ -x "$app/FillinmyBlank" && ! -e "$app/_CodeSignature" && ! -e "$app/embedded.mobileprovision" ]]
+  plutil -lint "$app/PrivacyInfo.xcprivacy"
+  LC_ALL=C grep -aF "$EXPO_PUBLIC_API_URL" "$app/main.jsbundle" >/dev/null
+  cp "$license" "$app/"
+fi

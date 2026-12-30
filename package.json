@@ -19,7 +19,7 @@
     "pilot:drain": "tsx apps/api/src/drain.ts",
     "db:migrate": "tsx apps/api/src/migrate.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/game/tsconfig.json",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts scripts/mobile/*.test.mjs",
     "check": "npm run lint && npm run boundaries && npm run licenses && npm run typecheck && npm run worker:build && npm test",
     "format": "prettier --write apps packages scripts tests",
     "lint": "biome lint --error-on-warnings . && prettier --check apps packages tests scripts",

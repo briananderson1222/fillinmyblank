@@ -1,0 +1,53 @@
+name: Native
+on:
+  pull_request:
+    paths:
+      - apps/game/**
+      - packages/contracts/**
+      - scripts/mobile/**
+      - package*.json
+      - .nvmrc
+      - .github/workflows/native.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    name: Compile ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [android, ios]
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      FIMB_BUILD_NUMBER: '1'
+      EXPO_PUBLIC_API_URL: https://api.example.invalid
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: matrix.platform == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - if: matrix.platform == 'ios'
+        run: |
+          if [[ "$(pod --version)" != '1.17.0' ]]; then
+            gem install --user-install --no-document cocoapods -v 1.17.0
+            echo "$(ruby -r rubygems -e 'puts Gem.user_dir')/bin" >> "$GITHUB_PATH"
+          fi
+      - run: npm ci --no-fund
+      - run: scripts/mobile/build.sh "${{ matrix.platform }}"
+      - run: git diff --exit-code

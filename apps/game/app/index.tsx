@@ -1,6 +1,7 @@
 import { type ComponentRef, useCallback, useEffect, useState, useRef } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { DeleteAccount, PrivacyLink } from '../src/social/Privacy';
 import { Guide, PracticeGuide } from '../src/guide';
 import { Crown } from '../src/crown';
 import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
@@ -9,6 +10,10 @@ import { Dashboard } from '../src/home/dashboard';
 import { useSession } from '../src/home/use-session';
 
 export default function Home() {
+  const [deleting, setDeleting] = useState(
+    () =>
+      Platform.OS === 'web' && new URLSearchParams(window.location.search).get('delete') === '1',
+  );
   const [code, setCode] = useState('');
   const [game, setGame] = useState(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -29,6 +34,14 @@ export default function Home() {
     }
     top();
   }, [guest?.solo, top]);
+  const cancel = useCallback(() => {
+    window.history.replaceState(null, '', '/');
+    setDeleting(false);
+    top();
+  }, [top]);
+  useEffect(() => {
+    if (deleting && session.deleted) cancel();
+  }, [cancel, deleting, session.deleted]);
   const start = () => session.start(name.trim(), invite.trim() || undefined);
   return (
     <SafeAreaView style={s.screen}>
@@ -36,7 +49,28 @@ export default function Home() {
         <Text style={s.logo}>
           FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
         </Text>
-        {!guest && (
+        {session.deleted && (
+          <Text accessibilityRole="alert" style={s.light}>
+            Account permanently deleted.
+          </Text>
+        )}
+        {deleting && !guest && (
+          <>
+            <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+              Delete your account
+            </Text>
+            <Text style={s.light}>
+              Recover your profile first. This signs out your old session and uses the code once.
+              You’ll review the account before deleting it.
+            </Text>
+            <Text style={s.light}>
+              Still signed in elsewhere? Open Profile &amp; invites there to delete directly or
+              create a recovery code. Without either, see the privacy policy for help.
+            </Text>
+            <Button title="Back to the game" act={cancel} disabled={busy} />
+          </>
+        )}
+        {!guest && !deleting && (
           <>
             <View
               style={[
@@ -86,6 +120,10 @@ export default function Home() {
             <Text style={s.light}>
               Save a private recovery code from Profile &amp; invites to return on another device.
             </Text>
+          </>
+        )}
+        {!guest && (
+          <>
             <TextInput
               secureTextEntry
               autoCapitalize="none"
@@ -102,6 +140,7 @@ export default function Home() {
               title="Recover profile"
               act={() => session.recover(code.trim())}
             />
+            <PrivacyLink />
           </>
         )}
         {error ? (
@@ -109,7 +148,10 @@ export default function Home() {
             {error}
           </Text>
         ) : null}
-        {guest && view && 'games' in view && (
+        {guest && view && 'games' in view && deleting && (
+          <DeleteAccount session={session} name={view.profile.name} cancel={cancel} />
+        )}
+        {guest && view && 'games' in view && !deleting && (
           <Dashboard
             key={view.profile.id}
             session={session}
@@ -126,8 +168,8 @@ export default function Home() {
             disabled={busy}
           />
         )}
-        {guest?.solo && !view && (
-          <Button title="Exit practice" act={exitPractice} disabled={busy} color={paper} />
+        {deleting && guest?.solo && (
+          <Text style={s.light}>Exit practice first to manage your separate account.</Text>
         )}
         {box && (
           <>
@@ -170,9 +212,20 @@ export default function Home() {
                 />
               ))}
             <Guide />
-            {box.practice && (
-              <Button title="Exit practice" act={exitPractice} disabled={busy} color={paper} />
-            )}
+          </>
+        )}
+        {guest?.solo && (
+          <>
+            <Text style={s.light}>
+              Exiting deletes only this practice game and its score. Your other games are
+              unaffected.
+            </Text>
+            <Button
+              title="Exit practice & delete game"
+              act={exitPractice}
+              disabled={busy}
+              color={paper}
+            />
           </>
         )}
       </ScrollView>

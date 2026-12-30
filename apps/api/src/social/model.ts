@@ -10,6 +10,7 @@ import type {
 } from '@fimb/contracts';
 import {
   empty,
+  erasePlayer,
   inbox,
   join,
   leave,
@@ -101,6 +102,7 @@ export function info(group: Group, player: string, now: number): GroupInfo {
 export function changeGroup(row: Membership, action: GroupAction, now: number) {
   if (action === 'leave') {
     if (row.circle.players[0]?.id === row.player) {
+      if (row.title !== 'Friends') row.circle.titleAuthor ??= row.player;
       row.invite = null;
       row.expires = null;
     }
@@ -113,6 +115,26 @@ export function changeGroup(row: Membership, action: GroupAction, now: number) {
     row.expires = row.invite ? now + week : null;
   }
 }
+export function confirmScope(actual: boolean, practice: boolean) {
+  if (actual !== practice) throw new SocialError(403, 'Check which profile you want to delete.');
+}
+
+// Include former groups. A player may leave, change names, then delete.
+export function eraseGroup(group: Group, player: string, now: number) {
+  const { circle } = group;
+  if (circle.players[0]?.id === player) {
+    group.invite = null;
+    group.expires = null;
+    circle.titleAuthor ??= player;
+  }
+  if (circle.titleAuthor === player) {
+    delete circle.titleAuthor;
+    group.title = 'Friends';
+  }
+  erasePlayer(circle, player, now);
+  return !circle.players.length || !!circle.bots;
+}
+
 export function view(row: Membership, now: number) {
   return inbox(row.circle, row.player, info(row, row.player, now).invite, now);
 }

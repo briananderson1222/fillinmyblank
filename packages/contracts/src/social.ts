@@ -26,6 +26,8 @@ export const groupCreate = z.strictObject({
     .regex(/^[\p{L}\p{M}\p{N} .'&!?-]+$/u),
 });
 export const groupJoin = z.strictObject({ invite: identifier, name: nickname.optional() });
+export const deleteProfile = z.strictObject({ confirm: z.enum(['DELETE', 'DELETE PRACTICE']) });
+export type DeleteProfile = z.infer<typeof deleteProfile>;
 export const recover = z.strictObject({ code: z.string().length(72) });
 export const friendEdit = z.strictObject({
   playerId: identifier,

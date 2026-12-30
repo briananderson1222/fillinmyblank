@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import type { Move } from '@fimb/contracts';
+import type { DeleteProfile, Move } from '@fimb/contracts';
 import {
   enter,
   Expired,
@@ -26,6 +26,7 @@ export function useSession() {
   const [cache] = useState(() => createInboxCache<Snapshot>());
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
+  const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState('');
   const [operation, setOperation] = useState<string>();
   const exclusive = useRef(false);
@@ -35,23 +36,34 @@ export function useSession() {
 
   const publish = useCallback((next?: Guest) => {
     current.current = next;
+    if (next) setDeleted(false);
     setGuest(next);
   }, []);
+
+  const clearGuest = useCallback(
+    async (solo: boolean) => {
+      cache.clear();
+      publish();
+      pages.current = [];
+      moves.current = new Map();
+      setPending(new Map());
+      await saveGuest(null, solo);
+    },
+    [cache, publish],
+  );
 
   const fail = useCallback(
     async (error: unknown) => {
       if (error instanceof Expired) {
-        const solo = current.current?.solo;
-        cache.clear();
-        publish();
-        pages.current = [];
-        moves.current = new Map();
-        setPending(new Map());
-        await saveGuest(null, solo);
+        const solo = !!current.current?.solo;
+        await clearGuest(solo);
+        // An expired practice session must not strand the underlying guest.
+        const token = solo && (await readGuest());
+        if (token) publish({ token, solo: false });
       }
       setError(error instanceof Error ? error.message : 'Please try again.');
     },
-    [cache, publish],
+    [clearGuest, publish],
   );
 
   useEffect(
@@ -152,11 +164,19 @@ export function useSession() {
       await saveGuest(session.token, true);
       await restore(true, []);
     }, 'practice');
-  const exitPractice = () =>
+  const remove = (practice: boolean) =>
     run(async () => {
-      await saveGuest(null, true);
-      await restore(true, []);
-    });
+      if (!guest || guest.solo !== practice || guest.token !== current.current?.token) return;
+      const body: DeleteProfile = { confirm: practice ? 'DELETE PRACTICE' : 'DELETE' };
+      try {
+        await request('profile', guest.token, body, 'DELETE');
+      } catch (error) {
+        if (!practice || !(error instanceof Expired)) throw error;
+      }
+      await clearGuest(practice);
+      if (practice) await restore(true, []);
+      else setDeleted(true);
+    }, 'delete');
 
   async function play(move: Move, circleId?: string) {
     if (!guest || guest.token !== current.current?.token) return;
@@ -215,7 +235,9 @@ export function useSession() {
     start,
     join,
     soloGame,
-    exitPractice,
+    deleted,
+    deleteAccount: () => remove(false),
+    exitPractice: () => remove(true),
     refresh,
     play,
     previous: pages.current.length > 0,

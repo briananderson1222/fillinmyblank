@@ -60,6 +60,7 @@ async function fixture(t: TestContext) {
   await db.query(`CREATE SCHEMA ${schema}`);
   await migrate(db);
   await migrate(db);
+  await db.query("INSERT INTO players(id,name) VALUES ($1,'Player')", [player]);
   let circles = [circle];
   const app = new Hono().route(
     '/v1/activity',
@@ -94,6 +95,10 @@ async function fixture(t: TestContext) {
     const tx = await db.connect();
     try {
       await tx.query('BEGIN');
+      await tx.query(
+        "INSERT INTO players(id,name) SELECT id,'Peer' FROM unnest($1::uuid[]) id ON CONFLICT DO NOTHING",
+        [facts.map((f) => f.playerId)],
+      );
       const count = await appendActivity(tx, facts);
       await tx.query('COMMIT');
       return count;
@@ -484,7 +489,7 @@ test(
       state,
     ]);
     for (const id of [player, ...others]) {
-      await db.query("INSERT INTO players(id,name) VALUES ($1,'Player')", [id]);
+      if (id !== player) await db.query("INSERT INTO players(id,name) VALUES ($1,'Player')", [id]);
       await db.query('INSERT INTO memberships(player,circle) VALUES ($1,$2)', [id, circle]);
     }
     await db.query("INSERT INTO sessions(digest,player) VALUES ('test', $1)", [player]);

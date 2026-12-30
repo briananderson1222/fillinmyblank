@@ -164,3 +164,14 @@ export function applyFeedback(
   feedback.reactions.push({ player, answer: action.answer, reaction: action.reaction });
   return { changed: true, beneficiary: target.player };
 }
+
+// A missing judge or winner makes the whole highlight invisible. Keep other
+// viewers' spent reactions, even on a removed reply, to prevent a second award.
+export function eraseHighlight(verdict: Verdict, feedback: Feedback, id: string) {
+  if (verdict.judge === id || verdict.winner.player === id) return false;
+  verdict.audience = verdict.audience.filter((p) => p !== id);
+  verdict.others = verdict.others.filter((r) => r.player !== id);
+  feedback.favorites = feedback.favorites.filter((p) => p !== id);
+  feedback.reactions = feedback.reactions.filter((r) => r.player !== id);
+  return true;
+}
