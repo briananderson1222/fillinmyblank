@@ -174,6 +174,7 @@ for (const blocked of [true, false])
         await signIn.click();
         await expect(button(/Join as /)).toBeVisible();
         await expect(page.getByText('No groups yet')).toBeVisible();
+        expect((await button('Create or join →').boundingBox())?.width).toBeLessThan(220);
         expect(fixture.exchanges).toHaveLength(exchanges + 1);
         await button('Not now').click();
         await button(/Profile & invites/).click();

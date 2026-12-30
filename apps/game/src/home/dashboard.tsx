@@ -682,7 +682,7 @@ export function Dashboard({
                   </Text>
                   {!feed.games.length && (
                     <Button
-                      title="Create or join a group →"
+                      title="Create or join →"
                       act={() => navigate('profile')}
                       color={gold}
                     />

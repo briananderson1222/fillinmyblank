@@ -251,10 +251,9 @@ const styles = StyleSheet.create({
   account: {
     ...actionTarget,
     flexDirection: 'row',
-    gap: 12,
+    gap: 6,
     alignItems: 'center',
     minHeight: 54,
-    paddingHorizontal: 8,
   },
   pressed: { opacity: 0.75 },
   lock: { width: 32, alignItems: 'center', transform: [{ rotate: '-8deg' }] },

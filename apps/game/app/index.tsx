@@ -283,7 +283,7 @@ export default function Home() {
             <SignIn session={session} returnOnly={deleting} invite={joining || undefined} />
             {intro && (
               <>
-                <View style={{ alignSelf: 'center', maxWidth: '100%' }}>
+                <View style={s.actionRow}>
                   <Button
                     title="Play with friends →"
                     act={() => changeStep('friends')}

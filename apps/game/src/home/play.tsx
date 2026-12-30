@@ -586,6 +586,7 @@ export const s = StyleSheet.create({
   },
   button: {
     ...actionTarget,
+    maxWidth: '90%',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderWidth: 2,
