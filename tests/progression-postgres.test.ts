@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { Hono } from 'hono';
+import { Pool } from 'pg';
+import type { GameEvent } from '../apps/api/src/events.ts';
+import { migrate } from '../apps/api/src/migrate.ts';
+import { progression, rewardsApi } from '../apps/api/src/progression/index.ts';
+
+const connectionString = process.env.TEST_DATABASE_URL;
+const db = { skip: !connectionString };
+const day = 86_400_000;
+const start = Date.parse('2024-01-01T00:00:00Z');
+function fact(kind: GameEvent['kind'], overrides: Partial<GameEvent> = {}): GameEvent {
+  return {
+    id: crypto.randomUUID(),
+    roundId: crypto.randomUUID(),
+    playerId: 'a',
+    circleId: 'circle',
+    mode: kind === 'daily_completed' ? 'daily' : 'friends',
+    kind,
+    occurredAt: start,
+    automated: false,
+    ...overrides,
+  };
+}
+
+async function fixture(t: TestContext) {
+  const schema = `rewards_${crypto.randomUUID().replaceAll('-', '')}`;
+  const pool = new Pool({ connectionString, max: 3, options: `-c search_path=${schema}` });
+  await pool.query(`CREATE SCHEMA ${schema}`);
+  t.after(async () => {
+    try {
+      await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+    } finally {
+      await pool.end();
+    }
+  });
+  await migrate(pool);
+  return { ...progression(pool), pool };
+}
+
+test(
+  'concurrent outbox delivery and replay after failed shop credit return one stable instruction',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    const first = fact('answered');
+    await Promise.all(Array.from({ length: 6 }, () => rewards.consume(first)));
+    await rewards.consume({ ...first, id: crypto.randomUUID() });
+    assert.equal((await rewards.profile('a', start)).xp, 10);
+    await rewards.consume(fact('answered', { circleId: 'other' }));
+    const third = fact('answered');
+    const attempts = await Promise.all([rewards.consume(third), rewards.consume(third)]);
+    const instruction = {
+      playerId: 'a',
+      amount: 5,
+      reason: 'daily',
+      idempotencyKey: `progression:a:daily:${start + day}`,
+    };
+    assert.deepEqual(attempts, [[instruction], [instruction]]);
+    assert.deepEqual(await rewards.consume(fact('answered')), []);
+    assert.deepEqual(await rewards.consume(third), [instruction]);
+    const profile = await rewards.profile('a', start);
+    assert.equal(profile.xp, 40);
+    assert.equal(profile.challenges[0].progress, 3);
+    assert.equal(profile.streak.days, 1);
+    assert.equal((await rewards.profile('a', start + day)).challenges[0].progress, 0);
+    const weekly = await Promise.all(
+      [0, 2, 6, 6].map((d) => rewards.consume(fact('judged', { occurredAt: start + d * day }))),
+    );
+    assert.deepEqual(weekly.flat(), [
+      {
+        playerId: 'a',
+        amount: 20,
+        reason: 'weekly',
+        idempotencyKey: `progression:a:weekly:${start + 7 * day}`,
+      },
+    ]);
+    assert.equal((await rewards.profile('a', start + 7 * day - 1)).challenges[1].progress, 3);
+    assert.equal((await rewards.profile('a', start + 7 * day)).challenges[1].progress, 0);
+  },
+);
+
+test(
+  'bots, practice, notifications, duplicate reactions and daily farming cannot inflate progress',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    for (const event of [
+      fact('turn_ready'),
+      fact('won', { mode: 'practice' }),
+      fact('answered', { automated: true }),
+      fact('daily_completed', { mode: 'quick' }),
+    ]) {
+      assert.deepEqual(await rewards.consume(event), []);
+    }
+    const empty = await rewards.profile('a', start);
+    assert.equal(empty.xp, 0);
+    assert.deepEqual(empty.achievements, []);
+    assert.deepEqual((await rewards.rankings('a', start)).entries, []);
+    const reaction = fact('reaction_received');
+    await rewards.consume(reaction);
+    await rewards.consume({ ...reaction, id: crypto.randomUUID() });
+    assert.equal((await rewards.profile('a', start)).xp, 5);
+    await Promise.all(Array.from({ length: 9 }, () => rewards.consume(fact('reaction_received'))));
+    const capped = await rewards.profile('a', start);
+    assert.equal(capped.xp, 25);
+    assert.equal(capped.streak.days, 0);
+    await Promise.all([
+      rewards.consume(fact('daily_completed')),
+      rewards.consume(fact('daily_completed')),
+    ]);
+    assert.equal((await rewards.profile('a', start)).xp, 125);
+    await rewards.consume(fact('daily_completed', { occurredAt: start + day }));
+    assert.equal((await rewards.profile('a', start + day)).xp, 225);
+  },
+);
+
+test(
+  'late visits repair grace gaps and bridge runs across weeks without counting absent days',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    const visit = (d: number) => rewards.consume(fact('answered', { occurredAt: start + d * day }));
+    const streak = async (d: number) => (await rewards.profile('a', start + d * day)).streak;
+    await visit(5);
+    assert.deepEqual(await streak(7), { days: 1, inGrace: true });
+    await rewards.consume(fact('won', { occurredAt: start + 7 * day }));
+    assert.deepEqual(await streak(8), { days: 0, inGrace: false });
+    await visit(9);
+    assert.equal((await streak(9)).days, 1);
+    await visit(7);
+    assert.equal((await streak(9)).days, 3);
+    await visit(6);
+    await visit(6);
+    await visit(8);
+    assert.equal((await streak(9)).days, 5);
+    await visit(12);
+    assert.equal((await streak(12)).days, 1);
+  },
+);
+
+test(
+  'mountable private routes filter current members, hide answer activity and order seasonal ties',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    let now = start;
+    let roster = ['b', 'a', 'c'];
+    const app = new Hono().route(
+      '/v1/rewards',
+      rewardsApi({
+        rewards,
+        clock: () => now,
+        authenticate: async (req) =>
+          req.headers.get('Authorization') === 'Bearer fixture' ? 'a' : undefined,
+        members: async (_, circle) =>
+          circle === 'circle' ? roster.map((id) => ({ id, name: `Guest ${id}` })) : undefined,
+      }),
+    );
+    const get = async (path = '') => {
+      const response = await app.request(`/v1/rewards${path}`, {
+        headers: { Authorization: 'Bearer fixture' },
+      });
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      return response;
+    };
+    assert.equal((await app.request('/v1/rewards')).status, 401);
+    assert.equal(
+      (
+        await app.request('/v1/rewards', {
+          method: 'POST',
+          body: JSON.stringify(fact('won')),
+          headers: { Authorization: 'Bearer fixture' },
+        })
+      ).status,
+      404,
+    );
+    assert.equal((await get('/rankings/other')).status, 404);
+    await rewards.consume(fact('answered'));
+    assert.deepEqual(await (await get('?playerId=b')).json(), await rewards.profile('a', start));
+    const group = async () => (await get('/rankings/circle')).json();
+    const end = Date.parse('2024-02-01T00:00:00Z');
+    assert.deepEqual(await group(), { season: '2024-01', endsAt: end, entries: [] });
+    for (const playerId of ['b', 'a', 'former']) await rewards.consume(fact('won', { playerId }));
+    await rewards.consume(fact('judged', { playerId: 'c' }));
+    await rewards.consume(fact('won', { circleId: 'elsewhere' }));
+    const entries = [
+      { name: 'Guest a', rank: 1, score: 50, mine: true },
+      { name: 'Guest b', rank: 1, score: 50, mine: false },
+      { name: 'Guest c', rank: 3, score: 15, mine: false },
+    ];
+    assert.deepEqual(await group(), { season: '2024-01', endsAt: end, entries });
+    assert.deepEqual(await (await get('/rankings')).json(), {
+      season: '2024-01',
+      endsAt: end,
+      entries: [
+        { rank: 1, score: 100, mine: true },
+        { rank: 2, score: 50, mine: false },
+        { rank: 2, score: 50, mine: false },
+        { rank: 4, score: 15, mine: false },
+      ],
+    });
+    now = end;
+    await rewards.consume(fact('won', { occurredAt: end }));
+    await rewards.consume(fact('won', { occurredAt: end - 1, playerId: 'b' }));
+    assert.deepEqual(await group(), {
+      season: '2024-02',
+      endsAt: Date.parse('2024-03-01Z'),
+      entries: [entries[0]],
+    });
+    roster = ['b', 'c'];
+    assert.equal((await get('/rankings/circle')).status, 404);
+    const profile = await rewards.profile('a', end);
+    assert.equal(profile.xp, 160);
+    assert.deepEqual(
+      profile.achievements.map((a) => a.id),
+      ['debut', 'winner'],
+    );
+  },
+);
+
+test(
+  'failed projection writes roll back the receipt and all awards before retry',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    await rewards.consume(fact('judged'));
+    await rewards.consume(fact('judged'));
+    const before = await rewards.profile('a', start);
+    const third = fact('judged');
+    await rewards.pool.query(
+      'ALTER TABLE progression_scores ADD CONSTRAINT score_fault CHECK (score <= 30)',
+    );
+    await assert.rejects(rewards.consume(third), { code: '23514' });
+    assert.deepEqual(await rewards.profile('a', start), before);
+    await rewards.pool.query('ALTER TABLE progression_scores DROP CONSTRAINT score_fault');
+    const coins = await rewards.consume(third);
+    assert.equal(coins[0].amount, 20);
+    assert.deepEqual(await rewards.consume(third), coins);
+    assert.equal((await rewards.profile('a', start)).xp, 45);
+    assert.equal((await rewards.rankings('a', start)).entries[0].score, 45);
+  },
+);
+
+test('the anonymous top twenty uses stable IDs to break ties at the cutoff', db, async (t) => {
+  const rewards = await fixture(t);
+  const players = Array.from({ length: 21 }, (_, i) => String(i + 10));
+  await Promise.all(
+    players.reverse().map((playerId) => rewards.consume(fact('won', { playerId }))),
+  );
+  const inside = await rewards.rankings('29', start);
+  assert.equal(inside.entries.length, 20);
+  assert.equal(inside.entries[19].mine, true);
+  const outside = await rewards.rankings('30', start);
+  assert.ok(outside.entries.every((row) => row.rank === 1 && !row.mine));
+});

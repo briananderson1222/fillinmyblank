@@ -40,3 +40,5 @@ export interface Session {
   token: string;
 }
 export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+
+export type { ProfileRewards, RewardChallenge, SeasonRankings } from './progression/index.ts';

@@ -263,3 +263,13 @@ export function playTurn(state: Circle, actor: string, move: Move, random: Rando
 }
 
 export { leave } from './leave.ts';
+export {
+  earnReward,
+  profileRewards,
+  rewardPeriod,
+  rewardRules,
+  type PlayRun,
+  type RewardKind,
+  type RewardTotals,
+  type RewardWeek,
+} from './progression/index.ts';
