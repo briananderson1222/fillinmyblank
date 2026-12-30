@@ -56,8 +56,8 @@
           <strong>Delete account</strong>. Or use the link above in the web tab where you play.
         </li>
         <li>
-          On another device or in a new tab, use the same sign-in method you connected. If you play
-          as a guest, enter your one-time recovery code and choose
+          If signed out, use the same sign-in method you connected. If you play as a guest, enter
+          your one-time recovery code and choose
           <strong>Recover profile</strong>. Create a code in Profile &amp; invites → Account &amp;
           privacy while signed in. Recovery consumes the code and signs out the previous session. If
           you decide to keep playing, save a fresh code.
@@ -87,9 +87,9 @@
         To protect sign-in, we use one-time challenges and temporarily store encrypted browser
         authorization codes. Challenges expire within five minutes. We remove expired records in
         batches when new sign-ins start. The web app encrypts connected sessions with a browser key
-        kept locally. Connected sessions expire after 30 days. Signing in replaces the previous
-        session and removes its push registration. Connecting a guest cancels previous recovery
-        codes.
+        kept locally. This browser remembers you for up to 30 days. Sign out on shared devices.
+        Signing in replaces the previous session and removes its push registration. Connecting a
+        guest cancels previous recovery codes.
       </p>
       <p>
         In Profile &amp; invites → Account &amp; privacy, sign out to end access or disconnect to
@@ -113,8 +113,9 @@
         <li>
           We store a random player ID, nicknames, group names, invitations, friendships, blocks,
           reports and game state to run games and manage access. We store digests of session tokens,
-          recovery codes and friend codes. Your session token stays in secure device storage or the
-          current tab’s session storage. Keep it and your recovery code private.
+          recovery codes and friend codes. We use secure device storage on mobile. On the web,
+          connected sessions stay encrypted in browser storage. Guest and practice sessions stay in
+          the current tab. Keep it and your recovery code private.
         </li>
         <li>
           We store moves, scores, daily entries, highlights, feedback, rewards, inventory and

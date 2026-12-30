@@ -1,9 +1,11 @@
 import type { Challenge, IdentityFinish, IdentityStart } from '@fimb/contracts';
+import { destination, paths, type Destination } from '../home/routes';
 import { handoff } from './flow';
 import { protect, restoreSession } from './web-session';
 
 export type Context = { intent: IdentityStart['intent']; createIfMissing?: true; invite?: string };
-type Saved = Context & Pick<Challenge, 'state' | 'verifier'> & { expires: number };
+type Saved = Context &
+  Pick<Challenge, 'state' | 'verifier'> & { expires: number; page?: Destination };
 const pending = 'fimb.redirect.v1';
 const returned = 'fimb.return.v1';
 
@@ -16,6 +18,7 @@ export async function redirect(
 ): Promise<never> {
   const saved: Saved = {
     ...context,
+    page: destination(location.pathname),
     state: flow.state,
     verifier: flow.verifier,
     expires: Date.now() + 300000,
@@ -50,6 +53,8 @@ export async function resumeRedirect(
   try {
     const saved: Saved = JSON.parse((await restoreSession(pending)) ?? 'null');
     if (!saved || saved.expires <= Date.now()) throw new Error('Sign-in expired. Try again.');
+    if (saved.page && Object.hasOwn(paths, saved.page) && saved.page !== 'home' && !location.search)
+      history.replaceState(null, '', paths[saved.page]);
     if (saved.invite && saved.createIfMissing) onInvite(saved.invite);
     return {
       ...handoff(saved, result),

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Share, StyleSheet, Text } from 'react-native';
+import { linkedPage, type Destination } from '../home/routes';
 import { InlineAction } from './InlineAction';
 import { s } from '../home/play';
 import { gameOrigin } from './game-origin';
@@ -10,15 +11,22 @@ export const pastedInvite = (input: string) => inviteCode(input.trim(), origin) 
 
 export function useInvitation(disabled: boolean, top: () => void) {
   const [pending, setPending] = useState<string>();
+  const [link, setLink] = useState<Destination>();
   const initialized = useRef(false);
   useEffect(() => {
     let active = true;
     function accept(url: string) {
-      if (!active || !url.startsWith(`${origin}/join#join=`)) return;
-      if (!disabled) {
-        setPending(inviteCode(url, origin) ?? '');
-        top();
+      if (!active || disabled) return;
+      const target = linkedPage(url, origin);
+      if (target) {
+        setPending(undefined);
+        setLink(target);
+        return;
       }
+      if (!url.startsWith(`${origin}/join#join=`)) return;
+      setLink(undefined);
+      setPending(inviteCode(url, origin) ?? '');
+      top();
     }
     if (disabled) setPending(undefined);
     if (Platform.OS === 'web') {
@@ -55,7 +63,7 @@ export function useInvitation(disabled: boolean, top: () => void) {
   }, [disabled, top]);
   const resume = useCallback((code: string) => setPending(inviteCode(code, origin)), []);
   const dismiss = useCallback(() => setPending(undefined), []);
-  return { pending, resume, dismiss };
+  return { pending, resume, dismiss, link, consume: () => setLink(undefined) };
 }
 
 export function ShareInvite({

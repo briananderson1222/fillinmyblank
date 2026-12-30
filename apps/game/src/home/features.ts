@@ -7,6 +7,8 @@ import type { HomeFeed } from '@fimb/contracts';
 // into a route, a URL or persisted navigation state.
 export interface HomeFeatureProps {
   feed: HomeFeed;
+  portrait?: { id: import('./avatar').AvatarId; photo?: string };
+  visit?: (target: 'daily' | 'rewards' | 'shop') => void;
   initialCircle?: string;
   token: string;
   reduce: boolean;
@@ -15,8 +17,7 @@ export interface HomeFeatureProps {
   openGame: (circleId: string, seatId?: string) => void;
 }
 
-export type Feature =
-  'social' | 'daily' | 'rewards' | 'highlights' | 'shop' | 'matching' | 'activity';
+export type Feature = Exclude<import('./routes').Destination, 'home' | 'profile' | 'turn'>;
 
 export const features: Partial<
   Record<

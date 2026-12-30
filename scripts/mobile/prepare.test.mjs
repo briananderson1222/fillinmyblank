@@ -26,7 +26,18 @@ test('build identifiers and platform versions agree', () => {
         action: 'VIEW',
         autoVerify: true,
         category: ['BROWSABLE', 'DEFAULT'],
-        data: [{ scheme: 'https', host: 'game.fillinmyblank.com', path: '/join' }],
+        data: [
+          '/join',
+          '/profile',
+          '/friends',
+          '/daily',
+          '/rewards',
+          '/shop',
+          '/activity',
+          '/moments',
+          '/play',
+          '/turn',
+        ].map((path) => ({ scheme: 'https', host: 'game.fillinmyblank.com', path })),
       },
     ]);
     assert.equal(ios.privacyManifests.NSPrivacyTracking, false);

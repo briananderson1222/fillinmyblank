@@ -29,6 +29,8 @@ export interface ShopView {
     theme: 'daily' | 'weekend' | 'holiday' | 'event';
     coins: number;
     claimed: boolean;
+    // Present only on the response that actually funded the wallet.
+    credited?: true;
   };
   balance: number;
   badges: ShopBadge[];

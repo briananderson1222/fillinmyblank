@@ -1,3 +1,4 @@
+import { destination } from '../apps/game/src/home/routes.ts';
 import { test } from 'node:test';
 import { resolve, sep } from 'node:path';
 import { chromium, expect } from '@playwright/test';
@@ -61,7 +62,9 @@ for (const blocked of [true, false])
           }
           const path = resolve(
             root,
-            url.pathname === '/join' ? 'index.html' : url.pathname.slice(1) || 'index.html',
+            url.pathname === '/join' || destination(url.pathname)
+              ? 'index.html'
+              : url.pathname.slice(1),
           );
           if (url.origin !== settings.IDENTITY_WEB_ORIGIN || !path.startsWith(root + sep))
             return route.abort();
@@ -139,26 +142,33 @@ for (const blocked of [true, false])
         await button(`Sign in with ${provider}`).click();
         await expect(page.getByRole('alert')).toContainText('canceled');
         if (blocked) {
-          await button(/Profile & invites/).click();
+          await expect(page).toHaveURL(/\/profile$/);
           await button('Account & privacy').click();
         } else await button('Cancel').click();
         await button('Connect Apple or Google').click();
         cancel = false;
         await button(`Sign in with ${provider}`).click();
-        await button(/Profile & invites/).click();
+        await expect(page.getByRole('heading', { name: 'River', exact: true })).toBeVisible();
         await button('Account & privacy').click();
         await expect(button(`Disconnect ${provider}`)).toBeVisible();
-        expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toMatch(
+        expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
+        expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toMatch(
           /^sealed\./,
         );
+        const other = await context.newPage();
+        await other.goto(settings.IDENTITY_WEB_ORIGIN);
+        await expect(other.getByRole('button', { name: 'River Profile & invites' })).toBeVisible();
         await page.reload();
-        await button(/Profile & invites/).click();
+        await expect(page).toHaveURL(/\/profile$/);
         await button('Account & privacy').click();
         await expect(button(`Disconnect ${provider}`)).toBeVisible();
         await expect(button('Create recovery code')).toHaveCount(0);
         await button('Sign out').click();
         await button('Confirm sign out').click();
         await expect(signIn).toBeVisible();
+        await expect(other.getByRole('button', { name: 'Sign in with ' + provider })).toBeVisible();
+        await other.close();
+        expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toBeNull();
         expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
         await page.goto(`${settings.IDENTITY_WEB_ORIGIN}/?delete=1`);
         await expect(signIn).toBeVisible();
@@ -175,6 +185,7 @@ for (const blocked of [true, false])
         fixture.subject = 'synthetic subject';
         await erase.click();
         await expect(page.getByText('Account permanently deleted.')).toBeVisible();
+        expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toBeNull();
         expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
         expect(
           await page.evaluate(() =>

@@ -1,5 +1,5 @@
 // A single non-exportable key per browser origin, with no player information.
-// Ciphertext stays in sessionStorage so each tab still owns its own session.
+// Only connected players persist across tabs. Redirect state stays in the initiating tab.
 // Like all browser storage this needs a trusted, script-restricted origin.
 let key: Promise<CryptoKey> | undefined;
 async function browserKey() {
@@ -47,8 +47,8 @@ export async function protect(token: string) {
   );
   return `sealed.${btoa(String.fromCharCode(...iv, ...new Uint8Array(sealed)))}`;
 }
-export async function restoreSession(slot: string) {
-  const saved = sessionStorage.getItem(slot);
+export async function restoreSession(slot: string, storage = sessionStorage) {
+  const saved = storage.getItem(slot);
   if (!saved?.startsWith('sealed.')) return saved;
   const key = await prepareSession();
   try {
@@ -60,7 +60,42 @@ export async function restoreSession(slot: string) {
     );
     return new TextDecoder().decode(plaintext);
   } catch {
-    if (sessionStorage.getItem(slot) === saved) sessionStorage.removeItem(slot);
+    if (storage.getItem(slot) === saved) storage.removeItem(slot);
     throw new Error('This browser session ended. Sign in again.');
   }
+}
+
+export const linkedSlot = 'fimb.linked.v1';
+
+export async function readPlayer(slot: string) {
+  const guest = await restoreSession(slot);
+  if (guest) return guest;
+  const saved = localStorage.getItem(linkedSlot);
+  if (!saved) return null;
+  // A persistent entry must be sealed and contain a linked session.
+  const token = saved.startsWith('sealed.') ? await restoreSession(linkedSlot, localStorage) : null;
+  if (token?.startsWith('id1.')) return token;
+  if (localStorage.getItem(linkedSlot) === saved) localStorage.removeItem(linkedSlot);
+  return null;
+}
+
+export async function savePlayer(slot: string, token: string | null, previous?: string) {
+  if (token?.startsWith('id1.')) {
+    const sealed = await protect(token);
+    localStorage.setItem(linkedSlot, sealed);
+    sessionStorage.removeItem(slot);
+    return;
+  }
+  // A guest in another tab or a late 401 must never forget a newer sign-in.
+  if (previous?.startsWith('id1.')) {
+    const saved = localStorage.getItem(linkedSlot);
+    if (
+      saved &&
+      (await restoreSession(linkedSlot, localStorage)) === previous &&
+      localStorage.getItem(linkedSlot) === saved
+    )
+      localStorage.removeItem(linkedSlot);
+  }
+  if (token) sessionStorage.setItem(slot, token);
+  else sessionStorage.removeItem(slot);
 }

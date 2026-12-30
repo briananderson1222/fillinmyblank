@@ -121,7 +121,18 @@
           "action": "VIEW",
           "autoVerify": true,
           "category": ["BROWSABLE", "DEFAULT"],
-          "data": [{ "scheme": "https", "host": "game.fillinmyblank.com", "path": "/join" }]
+          "data": [
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/join" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/profile" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/friends" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/daily" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/rewards" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/shop" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/activity" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/moments" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/play" },
+            { "scheme": "https", "host": "game.fillinmyblank.com", "path": "/turn" }
+          ]
         }
       ],
       "blockedPermissions": [

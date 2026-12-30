@@ -1,3 +1,4 @@
+import { destination } from '../apps/game/src/home/routes.ts';
 import { test, type TestContext } from 'node:test';
 import { chromium, expect, type Page } from '@playwright/test';
 import { resolve, sep } from 'node:path';
@@ -40,7 +41,7 @@ async function pilotBrowser(t: TestContext, getApp: () => ReturnType<typeof pilo
     }
     const path = resolve(
       dir,
-      url.pathname === '/join' ? 'index.html' : url.pathname.slice(1) || 'index.html',
+      url.pathname === '/join' || destination(url.pathname) ? 'index.html' : url.pathname.slice(1),
     );
     if (url.origin !== 'https://game.fillinmyblank.com' || !path.startsWith(dir + sep))
       return route.abort();
@@ -79,7 +80,7 @@ test(
     await button(page, 'Send my card').click();
     await expect(page.getByText(/wins · 2 rounds/)).toBeVisible();
     await page.reload();
-    await button(page, 'Play with bots').click();
+    await expect(page).toHaveURL(/\/play$/);
     await expect(button(page, 'Create party')).toHaveCount(0);
     await button(page, 'Resume bot table').click();
     await button(page, 'Rematch bots').click();
@@ -316,6 +317,8 @@ test(
     await expect(button(restored, 'Stop sharing lines')).toBeEnabled();
     await button(restored, 'Stop sharing lines').click();
     await expect(button(restored, 'Allow line sharing')).toBeEnabled();
+    await button(restored, 'Back to game').click();
+    await expect(restored).toHaveURL(/\/turn$/);
     await back(restored);
     await button(restored, 'Daily Blank').click();
     await restored.locator('[aria-pressed]').first().click();
@@ -343,7 +346,22 @@ test(
     await back(restored);
     await button(restored, 'Shop').click();
     await expect(button(restored, /Mint condition/)).toBeVisible();
-    await button(restored, /All games/).click();
+    await button(restored, /^Claim [1-3] Laugh Coin/).click();
+    await expect(restored.getByText(/added · Next gift at/)).toHaveCount(1);
+    await button(restored, 'Sidekicks').click();
+    await button(restored, /Sprout, 5 coins/).click();
+    await expect(restored.getByText(/Preview · Sprout/)).toBeVisible();
+    await expect(restored.getByText(/A sidekick sits beside/)).toBeVisible();
+    await button(restored, /How to earn/).click();
+    await button(restored, 'My goals').click();
+    await button(restored, 'Visit shop').click();
+    await expect(restored.getByText(/Already claimed · Next gift at/)).toHaveCount(1);
+    await expect(button(restored, /^Claim /)).toHaveCount(0);
+    await button(restored, 'Back to rewards').click();
+    await expect(restored).toHaveURL(/\/rewards$/);
+    await restored.goBack();
+    await expect(restored).toHaveURL(/\/shop$/);
+    await back(restored);
     await button(restored, 'Activity & reminders').click();
     await expect(restored.getByText('You picked a winner')).toBeVisible();
     await button(restored, 'Notification settings').click();
@@ -670,6 +688,11 @@ test(
     await page.reload();
     await expect(button(page, 'Quick play & parties')).toBeVisible();
     expect(calls.filter((c) => c.endsWith('/matching'))).toHaveLength(1);
+    await page.close();
+    const returned = await context.newPage();
+    await returned.goto(settings.IDENTITY_WEB_ORIGIN);
+    await expect(button(returned, 'Laurel Profile & invites')).toBeVisible();
+    expect(await returned.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
   },
 );
 

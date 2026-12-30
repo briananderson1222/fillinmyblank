@@ -4,7 +4,7 @@ Players spend earned Laugh Coins on one permanent copy of each pin, sidekick and
 
 ## Daily gifts
 
-The server sets the day and amount. Any human shop account can collect once per UTC day, independently of play, payments and ads. A missed day has no effect. Weekdays give one coin, weekends two, holidays and approved event days three. The amounts never stack. A stale date returns 409. The first amount survives a calendar correction and simultaneous requests on different devices.
+The server sets the day and amount. Any human shop account can collect once per UTC day, independently of play, payments and ads. A missed day has no effect. Weekdays give one coin, weekends two, holidays and approved event days three. The amounts never stack. A stale date returns 409. The first amount survives a calendar correction and simultaneous requests on different devices. Only the request that inserts a new ledger entry returns gift.credited. The shop reads the wallet after a lost response and never retries a write automatically.
 
 The [gift calendar](../apps/api/src/shop/gift-calendar.json) controls art and headlines only. Record source, locale, date, human review and the exclusive expiry at the following UTC midnight. Use one scheduled entry per day. Withdraw by changing its status to withdrawn and deploying again. Draft and withdrawn rows fall back to the regular schedule. Game card releases have a separate approval process.
 
