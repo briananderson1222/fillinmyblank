@@ -14,21 +14,25 @@ interface Snapshot {
   totals: RewardTotals | null;
   days: RewardWeek | null;
   previous: PlayRun | null;
+}
+interface Delivery extends Snapshot {
   following: PlayRun | null;
   coins: CoinReward[] | null;
 }
 
 const snapshot = `
-  SELECT
-    (SELECT totals FROM progression_profiles WHERE player_id=$1) AS totals,
     (SELECT days FROM progression_weeks WHERE player_id=$1 AND week_start=$2) AS days,
     (SELECT json_build_object('start',first_day,'end',last_day,'days',days)
        FROM progression_runs WHERE player_id=$1 AND first_day <= $3
        ORDER BY first_day DESC LIMIT 1) AS previous`;
 
-const delivery =
-  snapshot +
-  `,
+const profile = `
+  SELECT p.totals, p.featured, p.seen, ${snapshot}
+  FROM (VALUES ($1::text)) AS viewer(id)
+  LEFT JOIN progression_profiles p ON p.player_id=viewer.id`;
+
+const delivery = `
+  SELECT (SELECT totals FROM progression_profiles WHERE player_id=$1) AS totals, ${snapshot},
     (SELECT json_build_object('start',first_day,'end',last_day,'days',days)
        FROM progression_runs WHERE player_id=$1 AND first_day > $3
        ORDER BY first_day LIMIT 1) AS following,
@@ -42,7 +46,7 @@ const persist = `
     VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT DO NOTHING RETURNING player_id
   ), profile AS (
-    INSERT INTO progression_profiles SELECT player_id,$6::jsonb FROM receipt
+    INSERT INTO progression_profiles (player_id, totals) SELECT player_id,$6::jsonb FROM receipt
     ON CONFLICT (player_id) DO UPDATE SET totals=excluded.totals
   ), week AS (
     INSERT INTO progression_weeks SELECT player_id,$7::int,$8::jsonb FROM receipt
@@ -60,6 +64,19 @@ const persist = `
     ON CONFLICT (season,scope,player_id) DO UPDATE SET score=progression_scores.score+excluded.score
   )
   SELECT player_id FROM receipt`;
+
+// One snapshot for both directions of accepted friendships and their live
+// names. Never reuse the anonymous aggregate: older seasons include Daily XP.
+const friendsBoard = `
+  WITH peers(id) AS (
+    SELECT $2::uuid
+    UNION ALL SELECT high_id FROM friendships WHERE low_id=$2 AND status='friends'
+    UNION ALL SELECT low_id FROM friendships WHERE high_id=$2 AND status='friends'
+  )
+  SELECT p.id::text AS player_id,p.name,sum(s.score)::int AS score
+  FROM peers JOIN players p ON p.id=peers.id AND NOT p.practice
+  JOIN progression_scores s ON s.player_id=p.id::text AND s.season=$1 AND s.scope <> ''
+  GROUP BY p.id ORDER BY score DESC,p.id LIMIT 20`;
 
 export function progression(
   pool: Pool,
@@ -85,7 +102,7 @@ export function progression(
         }
         const {
           rows: [row],
-        } = await client.query<Snapshot>(delivery, [playerId, period.week, period.day, id]);
+        } = await client.query<Delivery>(delivery, [playerId, period.week, period.day, id]);
         const change = row.coins
           ? undefined
           : earnReward(
@@ -139,32 +156,78 @@ export function progression(
       const { week, day } = rewardPeriod(now);
       const {
         rows: [row],
-      } = await pool.query<Snapshot>(snapshot, [playerId, week, day]);
+      } = await pool.query<Snapshot & { featured: string | null; seen: RewardTotals | null }>(
+        profile,
+        [playerId, week, day],
+      );
       return profileRewards(
         now,
         row.totals ?? undefined,
         row.days ?? undefined,
         row.previous ?? undefined,
+        row.featured,
+        row.seen,
       );
+    },
+
+    async display(playerId, now, change) {
+      if (change.kind === 'dismiss') {
+        // A stale screen must never swallow a newer unlock.
+        const result = await pool.query(
+          `UPDATE progression_profiles SET seen=totals
+           WHERE player_id=$1 AND totals->>'xp'=$2`,
+          [playerId, String(change.xp)],
+        );
+        return !!result.rowCount;
+      }
+      const {
+        rows: [row],
+      } = await pool.query<{ totals: RewardTotals }>(
+        'SELECT totals FROM progression_profiles WHERE player_id=$1',
+        [playerId],
+      );
+      // Unlocks are permanent. Compare the previous selection under the
+      // UPDATE lock to reject a stale tab, but accept a lost-response retry.
+      if (
+        !row ||
+        (change.id !== null &&
+          !profileRewards(now, row.totals).achievements.some((r) => r.id === change.id))
+      )
+        return false;
+      const result = await pool.query(
+        `UPDATE progression_profiles SET featured=$2
+         WHERE player_id=$1 AND (featured IS NOT DISTINCT FROM $3 OR featured IS NOT DISTINCT FROM $2)`,
+        [playerId, change.id, change.previous],
+      );
+      return !!result.rowCount;
     },
 
     async rankings(playerId, now, group) {
       const { season, endsAt } = rewardPeriod(now);
-      const names = new Map(group?.members.map((m) => [m.id, m.name]));
+      const circle = group && group !== 'friends' ? group : undefined;
+      const names = new Map(circle?.members.map((m) => [m.id, m.name]));
       const select = 'SELECT player_id, score FROM progression_scores WHERE season=$1 AND scope=$2';
       const order = ' ORDER BY score DESC, player_id LIMIT 20';
-      const { rows } = await pool.query<{ player_id: string; score: number }>(
-        group ? `${select} AND player_id=ANY($3::text[])${order}` : select + order,
-        group ? [season, group.circleId, [...names.keys()]] : [season, ''],
+      const { rows } = await pool.query<{ player_id: string; score: number; name?: string }>(
+        group === 'friends'
+          ? friendsBoard
+          : circle
+            ? `${select} AND player_id=ANY($3::text[])${order}`
+            : select + order,
+        group === 'friends'
+          ? [season, playerId]
+          : circle
+            ? [season, circle.circleId, [...names.keys()]]
+            : [season, ''],
       );
       let rank = 0;
-      const entries = rows.map(({ player_id, score }, i) => {
+      const entries = rows.map(({ player_id, score, name }, i) => {
         if (score !== rows[i - 1]?.score) rank = i + 1;
         return {
           rank,
           score,
           mine: player_id === playerId,
-          ...(group && { name: names.get(player_id) }),
+          ...(group && { name: name ?? names.get(player_id) }),
         };
       });
       return { season, endsAt, entries };

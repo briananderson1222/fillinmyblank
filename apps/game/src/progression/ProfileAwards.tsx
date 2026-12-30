@@ -1,26 +1,150 @@
-import type { ProfileRewards } from '@fimb/contracts';
-import { StyleSheet, Text, View } from 'react-native';
-import { gold, ink, mint, paper } from '../card-motion';
+import type { ProfileRewards, RewardDisplay } from '@fimb/contracts';
+import { useEffect, useState, type ReactNode } from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { gold, ink, mint, paper, useEntrance } from '../card-motion';
 import { Crown } from '../crown';
 
-export function ProfileAwards({ rewards }: { rewards: ProfileRewards }) {
-  const { xp, level, nextLevelXp, streak, challenges, achievements } = rewards;
+type Ribbon = ProfileRewards['achievements'][number];
+const swatches: Record<string, string> = {
+  debut: '#a7eaff',
+  host: '#ffa98d',
+  edition: '#ffbedd',
+  winner: gold,
+  favorite: '#ff9380',
+  daily: mint,
+  judge: '#c9bcff',
+  unhinged: '#cdf56e',
+  legend: '#ffdd87',
+};
+
+function RibbonPin({ ribbon }: { ribbon: Ribbon }) {
+  const color = swatches[ribbon.id] ?? gold;
+  return (
+    <View style={s.pin} aria-hidden>
+      {[-1, 1].map((sign) => (
+        <View
+          key={sign}
+          style={[
+            s.tail,
+            {
+              backgroundColor: color,
+              transform: [{ translateX: sign * 7 }, { rotate: sign === 1 ? '-18deg' : '18deg' }],
+            },
+          ]}
+        />
+      ))}
+      <View style={[s.medal, { backgroundColor: color }]}>
+        <View style={s.face}>
+          <View style={s.eyes}>
+            <View style={s.eye} />
+            <View style={[s.eye, ribbon.id === 'unhinged' && s.wink]} />
+          </View>
+          <View style={s.smile} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function Celebration({ text, reduce }: { text: string; reduce: boolean }) {
+  const progress = useEntrance(!reduce, 650);
+  useEffect(() => {
+    if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(text);
+  }, [text]);
+  const inputRange = [0, 0.35, 0.62, 0.82, 1];
+  const rotate = progress.interpolate({
+    inputRange,
+    outputRange: ['-22deg', '10deg', '-5deg', '2deg', '0deg'],
+  });
+  const translateY = progress.interpolate({ inputRange, outputRange: [5, -10, 2, -3, 0] });
+  const scale = progress.interpolate({ inputRange, outputRange: [0.65, 1.12, 0.95, 1.03, 1] });
+  return (
+    <View style={s.row}>
+      <Animated.View
+        aria-hidden
+        style={!reduce && { transform: [{ translateY }, { rotate }, { scale }] }}
+      >
+        <Crown width={70} />
+      </Animated.View>
+      <Text accessibilityLiveRegion="polite" style={[s.bold, s.details]}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
+export function ProfileAwards({
+  rewards,
+  reduce,
+  save,
+  pending,
+  error,
+  wallet,
+  children,
+  play,
+}: {
+  rewards: ProfileRewards;
+  reduce: boolean;
+  save: (change: RewardDisplay) => void;
+  pending: boolean;
+  error: string;
+  wallet: ReactNode;
+  children: ReactNode;
+  play: { label: string; act: () => void };
+}) {
+  const [tab, setTab] = useState('Goals');
+  const {
+    xp,
+    level,
+    nextLevelXp,
+    levelTitle,
+    streak,
+    challenges,
+    achievements,
+    featured,
+    recap,
+    stats,
+  } = rewards;
   const remaining = nextLevelXp - xp;
   const size = nextLevelXp / level;
+  const worn = achievements.find((r) => r.id === featured);
+  const recapText =
+    recap &&
+    [
+      `+${recap.xp} XP`,
+      recap.levels ? `Level up! You’re now ${levelTitle}.` : '',
+      recap.titles.length ? `Unlocked ${recap.titles.join(' · ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
   return (
     <View style={s.card}>
       <View style={s.header}>
         <View style={s.row}>
           <View style={s.details}>
+            <Text style={s.label}>Level {level}</Text>
             <Text accessibilityRole="header" style={s.level}>
-              Level {level}
-            </Text>
-            <Text style={s.bold}>
-              {xp} XP · {remaining} to level {level + 1}
+              {levelTitle ?? 'Rewards'}
             </Text>
           </View>
-          <Crown width={56} />
+          {!recap && <Crown width={66} />}
         </View>
+        {worn && (
+          <View style={[s.row, s.featured, { backgroundColor: swatches[worn.id] }]}>
+            <RibbonPin ribbon={worn} />
+            <Text accessibilityLiveRegion="polite" style={[s.bold, s.details]}>
+              Wearing {worn.title}
+            </Text>
+          </View>
+        )}
         <View
           accessible
           accessibilityRole="progressbar"
@@ -33,61 +157,176 @@ export function ProfileAwards({ rewards }: { rewards: ProfileRewards }) {
           <View style={[s.fill, { width: `${100 * (1 - remaining / size)}%` }]} />
         </View>
         <Text style={s.bold}>
+          {xp} XP · {remaining} to level {level + 1}
+        </Text>
+        <Text style={s.bold}>
           {streak.days ? `${streak.days}-day streak` : 'Play today to start a streak'}
-          {streak.inGrace ? ' · Play today to keep it' : ''}
+          {streak.inGrace ? ' · Play today to keep it!' : ''}
         </Text>
       </View>
+      {recap && recapText && (
+        <View style={s.recap}>
+          <Celebration key={xp} text={recapText} reduce={reduce} />
+          <Pressable
+            accessibilityRole="button"
+            disabled={pending}
+            onPress={() => save({ kind: 'dismiss', xp })}
+            style={({ pressed }) => [s.action, pressed && s.pressed]}
+          >
+            <Text style={s.bold}>Got it</Text>
+          </Pressable>
+        </View>
+      )}
+      {!!error && (
+        <Text accessibilityRole="alert" style={s.error}>
+          {error}
+        </Text>
+      )}
+      <View style={s.tabs}>
+        {['Goals', 'Ribbons', 'Ranks'].map((name) => (
+          <Pressable
+            key={name}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === name }}
+            onPress={() => setTab(name)}
+            style={({ pressed }) => [s.tab, tab === name && s.active, pressed && s.pressed]}
+          >
+            <Text style={s.tabText}>{name}</Text>
+          </Pressable>
+        ))}
+      </View>
       <View style={s.body}>
-        <Text accessibilityRole="header" style={s.label}>
-          Challenges
-        </Text>
-        {challenges.map(({ period, goal, progress, target, coins }) => (
-          <View key={period} style={s.row}>
-            <View style={s.details}>
-              <Text style={s.bold}>{goal}</Text>
-              <Text style={s.note}>
-                {period === 'daily' ? 'Today' : 'This week'} · {coins} coins
+        {tab === 'Goals' && (
+          <>
+            {wallet}
+            {xp === 0 && (
+              <Text style={s.bold}>
+                Earn your first ribbon! Answer a friend, crown a winner or enter the Daily Blank to
+                get started.
               </Text>
-            </View>
-            <Text style={[s.badge, progress === target && s.done]}>
-              {progress === target ? 'Done' : `${progress} / ${target}`}
+            )}
+            <Pressable
+              accessibilityRole="button"
+              onPress={play.act}
+              style={({ pressed }) => [s.action, s.active, pressed && s.pressed]}
+            >
+              <Text style={s.bold}>{play.label}</Text>
+            </Pressable>
+            <Text accessibilityRole="header" style={s.label}>
+              Challenges
             </Text>
-          </View>
-        ))}
-        <Text style={s.note}>Days start at midnight UTC. Weeks start Monday.</Text>
-        <View style={s.divider} />
-        <Text accessibilityRole="header" style={s.label}>
-          Earned titles
-        </Text>
-        {achievements.length === 0 && (
-          <Text style={s.note}>Answer your first blank to earn Wordsmith.</Text>
+            {challenges.map(({ period, goal, progress, target, coins }) => (
+              <View key={period} style={s.row}>
+                <View style={s.details}>
+                  <Text style={s.bold}>{goal}</Text>
+                  <Text style={s.note}>
+                    {period === 'daily' ? 'Today' : 'This week'} · {coins} coins
+                  </Text>
+                </View>
+                <Text style={[s.badge, progress === target && s.done]}>
+                  {progress === target ? 'Done' : `${progress} / ${target}`}
+                </Text>
+              </View>
+            ))}
+            <Text style={s.note}>
+              Days start at midnight UTC. Weeks start Monday. Spend coins in the badge shop.
+            </Text>
+            <View style={s.divider} />
+            {stats && (
+              <>
+                <Text accessibilityRole="header" style={s.label}>
+                  Your scoring plays
+                </Text>
+                {Object.entries({
+                  'Answers sent': stats.answers,
+                  'Rounds won': stats.wins,
+                  'Winners crowned': stats.verdicts,
+                  'Rounds with reactions': stats.reactions,
+                  'Daily entries': stats.dailies,
+                }).map(([name, count]) => (
+                  <View key={name} style={s.row}>
+                    <Text style={[s.note, s.details]}>{name}</Text>
+                    <Text style={s.bold}>{count}</Text>
+                  </View>
+                ))}
+                <Text style={s.note}>
+                  Only plays that earn XP count. Daily limits apply. Practice stays separate.
+                </Text>
+              </>
+            )}
+            <Text style={s.note}>
+              Answer, judge or enter Daily to build your streak. One missed day is free.
+            </Text>
+          </>
         )}
-        {achievements.map(({ id, title, name }) => (
-          <View key={id} style={s.title}>
-            <Text style={s.bold}>{title}</Text>
-            <Text style={s.note}>{name}</Text>
-          </View>
-        ))}
+        {tab === 'Ribbons' && (
+          <>
+            <Text accessibilityRole="header" style={s.label}>
+              Your collection · {achievements.length}
+            </Text>
+            <Text style={s.note}>Wear a title here in Rewards. Only you see it.</Text>
+            {achievements.map((ribbon) => {
+              const selected = featured === ribbon.id;
+              return (
+                <Pressable
+                  key={ribbon.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${selected ? 'Remove' : 'Wear'} ${ribbon.title}. ${ribbon.name}.`}
+                  accessibilityState={{ selected }}
+                  disabled={pending}
+                  onPress={() =>
+                    save({ kind: 'wear', id: selected ? null : ribbon.id, previous: featured })
+                  }
+                  style={({ pressed }) => [
+                    s.row,
+                    s.ribbon,
+                    selected && s.done,
+                    pressed && s.pressed,
+                  ]}
+                >
+                  <RibbonPin ribbon={ribbon} />
+                  <View style={s.details}>
+                    <Text style={s.bold}>{ribbon.title}</Text>
+                    <Text style={s.note}>{ribbon.name}</Text>
+                    <Text style={s.label}>{selected ? 'Remove ribbon' : 'Wear ribbon →'}</Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+            {!!rewards.upcoming?.length && (
+              <Text accessibilityRole="header" style={s.label}>
+                Still to earn
+              </Text>
+            )}
+            {rewards.upcoming?.map(({ id, title, name, progress, target }) => (
+              <View key={id} style={s.row}>
+                <View style={s.details}>
+                  <Text style={s.bold}>{title}</Text>
+                  <Text style={s.note}>{name}</Text>
+                </View>
+                <Text style={s.badge}>
+                  {progress} / {target}
+                </Text>
+              </View>
+            ))}
+          </>
+        )}
+        {tab === 'Ranks' && children}
       </View>
     </View>
   );
 }
 
+const edge = { borderWidth: 2, borderColor: ink };
 const s = StyleSheet.create({
-  card: {
-    backgroundColor: paper,
-    borderColor: ink,
-    borderWidth: 2,
-    borderRadius: 18,
-    overflow: 'hidden',
-  },
-  header: { backgroundColor: mint, padding: 16, gap: 10, borderBottomWidth: 2, borderColor: ink },
+  card: { backgroundColor: paper, ...edge, borderRadius: 18, overflow: 'hidden' },
+  header: { backgroundColor: mint, padding: 16, gap: 8, borderBottomWidth: 2, borderColor: ink },
   level: { fontFamily: 'Slab', fontSize: 24, color: ink },
-  body: { padding: 16, gap: 14 },
+  body: { padding: 15, gap: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  details: { flex: 1, gap: 3 },
+  details: { flex: 1, gap: 3, minWidth: 0 },
   bold: { color: ink, fontSize: 16, fontWeight: '800' },
-  note: { color: '#40555e', fontSize: 14 },
+  note: { color: '#40555e', fontSize: 14, lineHeight: 20 },
   label: {
     color: ink,
     textTransform: 'uppercase',
@@ -95,14 +334,7 @@ const s = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 1,
   },
-  track: {
-    height: 12,
-    backgroundColor: paper,
-    borderRadius: 8,
-    borderWidth: 2,
-    borderColor: ink,
-    overflow: 'hidden',
-  },
+  track: { height: 12, backgroundColor: paper, borderRadius: 8, ...edge, overflow: 'hidden' },
   fill: { backgroundColor: ink, height: '100%' },
   badge: {
     color: ink,
@@ -115,5 +347,66 @@ const s = StyleSheet.create({
   },
   done: { backgroundColor: mint },
   divider: { height: 1, backgroundColor: '#14273640' },
-  title: { borderLeftWidth: 4, borderColor: gold, paddingLeft: 10, gap: 2 },
+  recap: { backgroundColor: gold, padding: 12, gap: 8, borderBottomWidth: 2, borderColor: ink },
+  tabs: { flexDirection: 'row', backgroundColor: ink, gap: 2, paddingBottom: 2 },
+  tab: {
+    flex: 1,
+    minHeight: 48,
+    backgroundColor: paper,
+    justifyContent: 'center',
+    paddingVertical: 6,
+  },
+  tabText: { fontWeight: '900', fontSize: 15, color: ink, textAlign: 'center' },
+  active: { backgroundColor: gold },
+  pressed: { opacity: 0.75 },
+  error: { color: '#862a1e', padding: 12, fontWeight: '700' },
+  action: {
+    ...edge,
+    backgroundColor: paper,
+    borderBottomWidth: 4,
+    borderRadius: 12,
+    minHeight: 48,
+    padding: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  featured: { ...edge, borderRadius: 14, padding: 6 },
+  ribbon: {
+    ...edge,
+    borderBottomWidth: 4,
+    borderRadius: 14,
+    padding: 10,
+    backgroundColor: '#fffdf7',
+  },
+  pin: { width: 44, height: 54, alignItems: 'center', transform: [{ rotate: '-8deg' }] },
+  tail: { ...edge, width: 14, height: 24, position: 'absolute', bottom: 2 },
+  medal: {
+    ...edge,
+    borderBottomWidth: 4,
+    width: 42,
+    height: 42,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  face: {
+    width: 31,
+    height: 31,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  eyes: { flexDirection: 'row', gap: 7, alignItems: 'center' },
+  eye: { backgroundColor: ink, width: 4, height: 7, borderRadius: 2 },
+  wink: { width: 7, height: 3, transform: [{ rotate: '20deg' }] },
+  smile: {
+    width: 11,
+    height: 5,
+    backgroundColor: ink,
+    borderBottomLeftRadius: 7,
+    borderBottomRightRadius: 7,
+  },
 });

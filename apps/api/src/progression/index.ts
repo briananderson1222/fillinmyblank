@@ -1,4 +1,9 @@
-import type { ProfileRewards, SeasonRankings } from '@fimb/contracts';
+import {
+  rewardDisplay,
+  type RewardDisplay,
+  type ProfileRewards,
+  type SeasonRankings,
+} from '@fimb/contracts';
 import { Hono } from 'hono';
 
 export { progression } from './postgres.ts';
@@ -13,10 +18,11 @@ export interface CoinReward {
 export type RankingMember = { id: string; name: string };
 export interface RewardsReader {
   profile(playerId: string, now: number): Promise<ProfileRewards>;
+  display(playerId: string, now: number, change: RewardDisplay): Promise<boolean>;
   rankings(
     playerId: string,
     now: number,
-    group?: { circleId: string; members: RankingMember[] },
+    group?: 'friends' | { circleId: string; members: RankingMember[] },
   ): Promise<SeasonRankings>;
 }
 
@@ -40,6 +46,16 @@ export function rewardsApi({ rewards, authenticate, members, clock = Date.now }:
     await next();
   });
   app.get('/', async (c) => c.json(await rewards.profile(c.get('player'), clock())));
+  app.post('/display', async (c) => {
+    const input = rewardDisplay.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: 'Check your reward selection' }, 400);
+    const saved = await rewards.display(c.get('player'), clock(), input.data);
+    if (!saved) return c.json({ error: 'Rewards changed. Refresh and try again.' }, 409);
+    return c.body(null, 204);
+  });
+  app.get('/rankings/friends', async (c) =>
+    c.json(await rewards.rankings(c.get('player'), clock(), 'friends')),
+  );
   app.get('/rankings', async (c) => c.json(await rewards.rankings(c.get('player'), clock())));
   app.get('/rankings/:circleId', async (c) => {
     const player = c.get('player');
