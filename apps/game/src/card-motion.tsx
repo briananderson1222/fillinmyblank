@@ -1,3 +1,4 @@
+import { actionTarget } from './action-target';
 import { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -462,5 +463,5 @@ const s = StyleSheet.create({
     borderWidth: 2,
     borderColor: ink,
   },
-  replay: { minHeight: 44, justifyContent: 'center', alignItems: 'center', marginVertical: -6 },
+  replay: { ...actionTarget, alignSelf: 'center', alignItems: 'center', marginVertical: -6 },
 });

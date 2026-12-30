@@ -26,7 +26,7 @@ function Action({
   primary?: boolean;
 }) {
   return primary ? (
-    <Button compact title={title} color={gold} act={act} disabled={disabled} />
+    <Button title={title} color={gold} act={act} disabled={disabled} />
   ) : (
     <Tool start label={title} color="#104e55" act={act} disabled={disabled} />
   );

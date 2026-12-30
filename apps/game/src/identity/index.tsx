@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import type { IdentityOptions, Provider } from '@fimb/contracts';
 import { gold, paper } from '../card-motion';
 import { MissingRoute, request } from '../client';
@@ -7,6 +7,7 @@ import { Button, s, Tool } from '../home/play';
 import type { useSession } from '../home/use-session';
 import { InlineAction } from '../social/InlineAction';
 import { Apple } from './Apple';
+import { Google } from './ProviderButton';
 
 type Props = { session: ReturnType<typeof useSession> };
 const labels = { apple: 'Apple', google: 'Google' };
@@ -56,7 +57,12 @@ function useProviders(load: boolean) {
       <Pressable
         accessibilityRole="button"
         onPress={() => setFailed(false)}
-        style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+        style={{
+          alignSelf: 'center',
+          minHeight: 48,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
       >
         <Text style={s.light}>Retry sign-in options</Text>
       </Pressable>
@@ -104,36 +110,10 @@ function Methods({
           placeholderTextColor="#54636c"
         />
       )}
-      {providers.includes('apple') && <Apple act={() => act('apple')} disabled={disabled} />}
-      {providers.includes('google') && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Continue with Google"
-          onPress={() => act('google')}
-          disabled={disabled}
-          style={({ pressed }) => [
-            {
-              flexDirection: 'row',
-              backgroundColor: '#f2f2f2',
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 10,
-              minHeight: 52,
-              borderRadius: 12,
-              opacity: pressed || disabled ? 0.65 : 1,
-            },
-          ]}
-        >
-          <Image
-            aria-hidden
-            source={require('../../assets/google-signin.png')}
-            style={{ width: 44, height: 44 }}
-          />
-          <Text style={{ fontWeight: '500', fontSize: 16, color: '#1f1f1f', flexShrink: 1 }}>
-            Continue with Google
-          </Text>
-        </Pressable>
-      )}
+      <View style={{ alignItems: 'center', gap: 12 }}>
+        {providers.includes('apple') && <Apple act={() => act('apple')} disabled={disabled} />}
+        {providers.includes('google') && <Google act={() => act('google')} disabled={disabled} />}
+      </View>
       <Pending session={session} />
       {!link && !returnOnly && (
         <Tool
@@ -189,7 +169,6 @@ export function Connections({ session }: Props) {
             profile. Save a new recovery code before you leave.
           </Text>
           <Button
-            compact
             title="Verify and disconnect"
             disabled={session.busy}
             color={gold}
@@ -205,7 +184,6 @@ export function Connections({ session }: Props) {
               : 'Save a recovery code before signing out. You’ll need it to get back in.'}
           </Text>
           <Button
-            compact
             title="Confirm sign out"
             act={session.signOut}
             disabled={session.busy}

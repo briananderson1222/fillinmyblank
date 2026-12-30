@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import { GroupControls } from '../safety';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -275,7 +276,6 @@ function JoinGroup({
         </Text>
       )}
       <Button
-        compact
         title={session.operation === 'join' ? 'Joining…' : 'Join group →'}
         disabled={session.busy || !pastedInvite(invite)}
         act={() => session.join(pastedInvite(invite), joined)}
@@ -682,7 +682,6 @@ export function Dashboard({
                   </Text>
                   {!feed.games.length && (
                     <Button
-                      compact
                       title="Create or join a group →"
                       act={() => navigate('profile')}
                       color={gold}
@@ -690,7 +689,6 @@ export function Dashboard({
                   )}
                   {short && (
                     <Button
-                      compact
                       title="Invite friends →"
                       color={gold}
                       act={() => navigate({ circleId: short.circleId, invites: true })}
@@ -837,12 +835,11 @@ const styles = StyleSheet.create({
     borderColor: '#476070',
   },
   tool: {
-    minHeight: 46,
-    justifyContent: 'center',
+    ...actionTarget,
     alignItems: 'center',
     flexDirection: 'row',
     gap: 6,
-    flexGrow: 1,
+    paddingHorizontal: 12,
   },
   columns: { flexDirection: 'row', gap: 34 },
   expand: {
@@ -866,6 +863,7 @@ const styles = StyleSheet.create({
   bar: { backgroundColor: '#203746', borderTopColor: '#476070', borderTopWidth: 1 },
   dock: {
     flexDirection: 'row',
+    justifyContent: 'center',
     gap: 4,
     alignItems: 'center',
     width: '100%',
@@ -908,7 +906,7 @@ const styles = StyleSheet.create({
   copy: { flex: 1, gap: 5 },
   title: { fontWeight: '800', color: paper, fontSize: 17 },
   meta: { fontSize: 14, lineHeight: 20, color: '#c4dadb' },
-  link: { fontWeight: '800', color: mint, fontSize: 15 },
+  link: { fontWeight: '800', color: mint, fontSize: 15, flexShrink: 1 },
   entry: {
     borderBottomColor: '#476070',
     borderBottomWidth: StyleSheet.hairlineWidth,

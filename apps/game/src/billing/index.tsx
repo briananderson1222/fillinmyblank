@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import type { BillingAction, BillingOptions, BillingProduct, BillingResult } from '@fimb/contracts';
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -210,10 +211,9 @@ const s = StyleSheet.create({
   description: { flexBasis: 130, flexGrow: 1, gap: 6 },
   name: { fontFamily: 'Slab', fontSize: 17, color: ink },
   detail: { color: ink, fontSize: 15 },
-  link: { minHeight: 48, justifyContent: 'center', padding: 5 },
+  link: { ...actionTarget, padding: 5 },
   button: {
-    minHeight: 48,
-    justifyContent: 'center',
+    ...actionTarget,
     backgroundColor: mint,
     borderRadius: 14,
     padding: 12,

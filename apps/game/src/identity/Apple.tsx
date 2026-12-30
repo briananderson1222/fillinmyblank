@@ -1,5 +1,11 @@
-import { Button } from '../home/play';
+import { ProviderButton, type Action } from './ProviderButton';
 
-export function Apple({ act, disabled }: { act: () => void; disabled: boolean }) {
-  return <Button title="Continue with Apple" color="#fff" act={act} disabled={disabled} />;
+export function Apple(props: Action) {
+  return (
+    <ProviderButton
+      {...props}
+      label="Sign in with Apple"
+      source={require('../../assets/apple-signin.png')}
+    />
+  );
 }

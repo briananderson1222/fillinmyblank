@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import type { ProfileRewards, RewardDisplay } from '@fimb/contracts';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -365,14 +366,14 @@ const s = StyleSheet.create({
   pressed: { opacity: 0.75 },
   error: { color: '#862a1e', padding: 12, fontWeight: '700' },
   action: {
+    ...actionTarget,
     ...edge,
     backgroundColor: paper,
     borderBottomWidth: 4,
     borderRadius: 12,
-    minHeight: 48,
-    padding: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     alignItems: 'center',
-    justifyContent: 'center',
   },
   featured: { ...edge, borderRadius: 14, padding: 6 },
   ribbon: {

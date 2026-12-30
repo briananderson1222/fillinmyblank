@@ -499,7 +499,6 @@ function SessionMatches({ token, reduce, refresh }: Props) {
       )}
       {game.rematch && (
         <Button
-          compact
           title={
             repeat === game.inbox.seats[0].id
               ? 'Rematch on · Use regular queue'
@@ -584,7 +583,6 @@ function SessionMatches({ token, reduce, refresh }: Props) {
           </Text>
           <View style={s.actionRow}>
             <Button
-              compact
               title="Deal rematch"
               disabled={!!pending}
               act={() => send({ kind: 'rematchBots', circleId: game.circleId })}

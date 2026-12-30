@@ -279,7 +279,6 @@ export default function Home() {
                 </Text>
                 <View style={{ alignSelf: 'center', maxWidth: '100%' }}>
                   <Button
-                    compact
                     title="Play with friends →"
                     act={() => changeStep('friends')}
                     disabled={busy}

@@ -1,3 +1,4 @@
+import { actionTarget } from './action-target';
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Tool, s as shared } from './home/play';
@@ -217,9 +218,21 @@ const s = StyleSheet.create({
   practice: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#476070', marginTop: 6 },
   eyebrow: { color: '#c4dadb', fontSize: 12, letterSpacing: 1.2, fontWeight: '800', flexShrink: 1 },
   copy: { color: ink, fontSize: 15, lineHeight: 21 },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
-  scoresButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  scoresLabel: { fontSize: 14, fontWeight: '600', color: paper },
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  scoresButton: {
+    ...actionTarget,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  scoresLabel: { fontSize: 14, fontWeight: '600', color: paper, flexShrink: 1 },
   scoreboard: { backgroundColor: paper, borderRadius: 16, padding: 12, marginBottom: 10 },
   score: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
   initial: {

@@ -276,7 +276,7 @@ function Panel({ token, request, onOpen }: Props) {
               ? 'Quiet hours are off.'
               : `Alerts pause until ${hourLabel(draft.quietEnd)}. Match both times to turn quiet hours off.`}
           </Text>
-          <Button compact disabled={busy} color={gold} title="Save settings" act={() => save()} />
+          <Button disabled={busy} color={gold} title="Save settings" act={() => save()} />
           {feed?.push?.registered && (
             <Text style={s.body}>
               Alerts are active on one device.{' '}

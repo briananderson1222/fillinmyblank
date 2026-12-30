@@ -142,7 +142,6 @@ export function ProfileEditor({
             editable={!session.busy}
           />
           <Button
-            compact
             title="Create private group"
             color={gold}
             disabled={session.busy || !title.trim()}
@@ -184,7 +183,7 @@ export function ProfileEditor({
             </Pressable>
             {expanded && (
               <View style={styles.details}>
-                <Button compact title="Open group →" act={() => openGame(circleId)} />
+                <Button title="Open group →" act={() => openGame(circleId)} />
                 <GroupEditor
                   session={session}
                   id={circleId}
@@ -225,7 +224,6 @@ function Account({
         />
         {nickname.trim() !== name && (
           <Button
-            compact
             title="Save profile name"
             disabled={session.busy || !nickname.trim()}
             act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
@@ -435,7 +433,6 @@ export function GroupEditor({
           <>
             <Text style={styles.meta}>Invite links last 7 days.</Text>
             <Button
-              compact
               title="Create invite"
               color={gold}
               disabled={session.busy}
@@ -451,7 +448,6 @@ export function GroupEditor({
           </Text>
           <View style={styles.actions}>
             <Button
-              compact
               title="Confirm leave"
               disabled={session.busy}
               color={gold}
