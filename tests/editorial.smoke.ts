@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { chromium, expect } from '@playwright/test';
+import { discover } from '../scripts/editorial/discover.ts';
+import { approve, preview } from '../scripts/editorial/review.ts';
+import { openStudio } from '../scripts/editorial/studio.ts';
+import moon from './editorial/moon.json' with { type: 'json' };
+import seasons from './editorial/seasons.json' with { type: 'json' };
+
+test('Daily staff compare, revise and hand off exactly one current draft', async (t) => {
+  const now = Date.UTC(2027, 0, 2);
+  const {
+    drafts: [first, second],
+  } = await discover(now, [], async (url) =>
+    Response.json(String(url).includes('seasons') ? seasons : moon),
+  );
+  const sibling = { ...first, id: 'alternative', answers: ['a pocketful of springtime'] };
+  const dir = mkdtempSync(join(tmpdir(), 'studio-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'drafts.json');
+  const calendar = join(dir, 'calendar.json');
+  writeFileSync(file, JSON.stringify([first, second, sibling]));
+  writeFileSync(calendar, '[]');
+  const { server, url } = await openStudio(file, calendar, () => now);
+  t.after(() => {
+    server.close();
+  });
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 760 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  const el = (id: string) => page.locator(`#${id}`);
+  const versions = page.locator('#versions button');
+  await expect(versions).toHaveCount(2);
+  await expect(page.locator('#events option')).toHaveCount(2);
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await el('brief').fill('Keep the joke short');
+  await versions.first().click();
+  await el('reason').fill('Too familiar');
+  await el('pass').click();
+  await versions.last().click();
+  await el('reason').fill('Give the sun a job');
+  await el('revise').click();
+  await expect(el('direction')).toHaveValue(/Keep the joke short[\s\S]*Give the sun a job/);
+  const prompts = ['The sun called in sick and sent ____ instead.'];
+  await el('prompts').fill(prompts[0]);
+  await versions.first().click();
+  await expect(el('prompts')).toHaveValue(prompts[0]);
+  await el('reason').fill('Use a substitute');
+  await el('save').click();
+  await expect(versions.last()).toContainText('From v2');
+  await expect(el('log')).toContainText('Passed');
+  const candidate = { ...sibling, prompts };
+  const expected = preview([candidate], sibling.id, [], now);
+  await expect(page.locator('#daily li')).toHaveText(expected.daily);
+  await expect(page.locator('#sentences li')).toHaveText(expected.sentences);
+  const shortlist = async () => {
+    await el('reason').fill('Reads cleanly with the fallback answers');
+    await page.getByRole('checkbox').first().check();
+    await page.getByRole('checkbox').last().check();
+    await el('shortlist').click();
+    await expect(el('download')).toBeEnabled();
+  };
+  await expect(el('shortlist')).toBeDisabled();
+  await shortlist();
+  await el('events').selectOption({ index: 1 });
+  await expect(versions).toHaveCount(1);
+  await expect(el('download')).toBeDisabled();
+  await el('events').selectOption({ index: 0 });
+  await versions.last().click();
+  await expect(el('brief')).toHaveValue('Keep the joke short');
+  await expect(el('download')).toBeDisabled();
+  await shortlist();
+  await el('reason').fill('Another thought');
+  await expect(el('download')).toBeDisabled();
+  await shortlist();
+  await el('brief').fill('Change the brief');
+  await expect(el('download')).toBeDisabled();
+  await shortlist();
+  await el('answers').fill('an edit');
+  await expect(el('download')).toBeDisabled();
+  await el('reset').click();
+  await expect(page.getByRole('checkbox').first()).not.toBeChecked();
+  await shortlist();
+  const downloading = page.waitForEvent('download');
+  await el('download').click();
+  const data = JSON.parse(readFileSync(await (await downloading).path(), 'utf8'));
+  assert.deepEqual(data, [candidate]);
+  assert.equal(preview(data, sibling.id, [], now).digest, expected.digest);
+  assert.equal(readFileSync(calendar, 'utf8'), '[]');
+
+  const other = { ...second, startsAt: first.startsAt };
+  const { digest } = preview([other], other.id, [], now);
+  writeFileSync(calendar, JSON.stringify(approve([other], other.id, [], now, 'staff', digest)));
+  await el('download').click();
+  await expect(el('status')).toContainText('Pairings changed');
+  await expect(el('download')).toBeDisabled();
+  await versions.last().click();
+  await shortlist();
+  writeFileSync(file, JSON.stringify([{ ...sibling, answers: second.answers }]));
+  await el('download').click();
+  await expect(el('status')).toContainText('Source draft changed');
+  await expect(el('download')).toBeDisabled();
+});

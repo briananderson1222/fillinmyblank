@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openStudio } from '../scripts/editorial/studio.ts';
 import { execFileSync } from 'node:child_process';
 import { dayMs, cardKey, editorialDeck } from '@fimb/engine';
 import { answers, prompts } from '../packages/engine/src/evergreen.ts';
@@ -220,4 +224,53 @@ test('release comparisons preserve reviews, retain recalls, prevent reimport, an
     editorialDeck().forDaily(first.expiresAt, random),
   );
   assert.ok(releaseDeck(recalled).withdrawn([first.id], now + 1));
+});
+
+test('studio limits access to local draft previews and rechecks the file, time and calendar', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'daily-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'drafts.json');
+  const calendar = join(dir, 'releases.json');
+  writeFileSync(calendar, '[]');
+  for (const bad of [[], approved, [{ ...first, sourceUrl: 'https://example.org' }]]) {
+    writeFileSync(file, JSON.stringify(bad));
+    await assert.rejects(openStudio(file, calendar));
+  }
+  writeFileSync(file, JSON.stringify([first, second]));
+  let time = now;
+  const { server, url } = await openStudio(file, calendar, () => time);
+  t.after(() => {
+    server.close();
+  });
+  const { origin, hash, hostname } = new URL(url);
+  assert.equal(hostname, '127.0.0.1');
+  const headers = { origin, 'x-studio': hash.slice(1) };
+  const input = { source: first, answers: first.answers, prompts: first.prompts };
+  const post = (data: unknown, overrides = {}) =>
+    fetch(origin, {
+      method: 'POST',
+      headers: { ...headers, ...overrides },
+      body: JSON.stringify(data),
+    });
+  assert.equal((await post(null, { origin: 'https://example.org' })).status, 403);
+  assert.equal((await post(null, { 'x-studio': '' })).status, 403);
+  assert.deepEqual(await (await post(null)).json(), [first, second]);
+  const { draft, daily, sentences } = preview([first], first.id, [], now);
+  const result = await post({ ...input, release: approved[0].release, expiresAt: 0 });
+  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await result.json(), { draft, daily, sentences });
+  for (const change of [
+    { answers: [answers[0]] },
+    { prompts: ['No blank here.'] },
+    { source: { ...first, startsAt: now + 123 } },
+  ])
+    assert.equal((await post({ ...input, ...change })).status, 400);
+  time = first.expiresAt;
+  assert.equal((await post(input)).status, 400);
+  time = now;
+  writeFileSync(calendar, JSON.stringify(approved));
+  assert.equal((await post(input)).status, 400);
+  writeFileSync(calendar, '[]');
+  writeFileSync(file, JSON.stringify([{ ...first, prompts: second.prompts }]));
+  assert.equal((await post(input)).status, 400);
 });

@@ -1,6 +1,7 @@
 import './identity.smoke.ts';
 import './pilot.smoke.ts';
 import './home.smoke.ts';
+import './editorial.smoke.ts';
 import { test, type TestContext } from 'node:test';
 import { resolve, sep } from 'node:path';
 import { chromium, expect, type Page } from '@playwright/test';
