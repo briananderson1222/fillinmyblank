@@ -1,0 +1,424 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import type { HomeFeed, MatchingView, Session } from '@fimb/contracts';
+import { pilot, type PilotSettings } from '../apps/api/src/pilot.ts';
+import { rollout } from '../apps/api/src/matching/production.ts';
+import { connect } from '../apps/api/src/pool.ts';
+import { migrate } from '../apps/api/src/migrate.ts';
+import { bundledWorker, pilotDatabase } from './pilot-fixture.ts';
+import budgets from '../scripts/budgets.json' with { type: 'json' };
+
+const pg = { skip: !process.env.TEST_DATABASE_URL };
+const members = { MATCHING_PLAYERS: 'consenting', MATCHING_QUEUE: 'enabled' };
+const bots = { MATCHING_PLAYERS: 'guests', MATCHING_QUEUE: 'bots' };
+const start = { kind: 'startBots' };
+const join = { kind: 'optIn', botFill: false };
+const party = { kind: 'createParty' };
+const day = 86400000;
+const move = (circleId: string, seat: string, kind = 'post', index = 0) => ({
+  kind: 'move',
+  circleId,
+  move: { kind, seat, index },
+});
+const crown = (circleId: string, seat: string, answer: string) => ({
+  kind: 'move',
+  circleId,
+  move: { kind: 'crown', seat, answer },
+});
+
+async function fixture(t: TestContext) {
+  const pool = await pilotDatabase(t);
+  let now = 100;
+  const clock = () => now;
+  let app = pilot(pool, {}, false, clock);
+  const enable = (settings: PilotSettings) => {
+    app = pilot(pool, settings, false, clock);
+  };
+  async function request<T>(token: string, path: string, body?: unknown, status = 200) {
+    const r = await app.request(`/v1/${path}`, {
+      method: status === 204 && path === 'profile' ? 'DELETE' : body ? 'POST' : 'GET',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await r.text();
+    assert.equal(r.status, status, `${path} ${data.slice(0, 80)}`);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    if (path === 'matching') {
+      assert.ok(Buffer.byteLength(data) <= budgets.inboxBytes);
+      assert.doesNotMatch(
+        data,
+        /"(ticket|lastAssigned|lastAudience|lastWinner|postedAt|ballotAt|secret)":|Guest[0-9a-f]{8}/,
+      );
+    }
+    return (data && status !== 404 ? JSON.parse(data) : undefined) as T;
+  }
+  const match = (token: string, command?: unknown, status = 200) =>
+    request<MatchingView>(token, 'matching', command, status);
+  const home = (token: string) => request<HomeFeed>(token, 'home');
+  const create = async (invite?: string) => {
+    const { token } = await request<Session>(
+      '',
+      'sessions',
+      { name: `Guest${crypto.randomUUID().slice(0, 8)}`, invite },
+      201,
+    );
+    const feed = await home(token);
+    return { token, id: feed.profile.id, invite: feed.games[0].inbox.invite };
+  };
+  const erase = (token: string) => request(token, 'profile', { confirm: 'DELETE' }, 204);
+  return {
+    pool,
+    create,
+    match,
+    home,
+    enable,
+    request,
+    erase,
+    tick: (n: number) => {
+      now += n;
+    },
+  };
+}
+
+test('owner and guest gates require an exact pair of settings', () => {
+  for (const settings of [
+    ['guests', 'enabled'],
+    ['consenting', 'bots'],
+    ['owner:bad', 'owner'],
+    ['*', 'enabled'],
+    ['guests', 'paused'],
+  ])
+    assert.equal(rollout(...settings), undefined);
+});
+
+test(
+  'bot career is private, replay-safe across reconnect and rematch, and never pays human rewards',
+  pg,
+  async (t) => {
+    const { pool, create, match, home, enable, request, erase } = await fixture(t);
+    const a = await create(),
+      b = await create();
+    const { token } = a;
+    await match(token, undefined, 404);
+    enable({ ...bots, MATCHING_QUEUE: 'enabled' });
+    assert.equal((await home(token)).pilot?.matching, false);
+    await match(token, start, 404);
+    const owner = { MATCHING_PLAYERS: `owner:${a.id}`, MATCHING_QUEUE: 'owner' };
+    enable(owner);
+    assert.equal((await home(token)).pilot?.matching, true);
+    assert.equal((await home(b.token)).pilot?.matching, false);
+    await match(b.token, start, 403);
+    await match(token, join, 403);
+    await match(token, party, 403);
+    const practice = await request<Session>(
+      '',
+      'sessions',
+      { name: 'Learning', practice: true },
+      201,
+    );
+    enable(bots);
+    await match(practice.token, start, 403);
+    assert.equal((await match(b.token)).games.length, 0);
+    const initial = await match(token, start);
+    assert.equal(initial.access, 'bots');
+    const { circleId, inbox, bots: roster } = initial.games[0];
+    assert.deepEqual(roster, ['Pip · BOT', 'Dot · BOT']);
+    assert.deepEqual(
+      inbox.seats.map((s) => s.turn.kind),
+      ['choose', 'answer', 'answer'],
+    );
+    assert.equal((await match(token, start)).games[0].circleId, circleId);
+    const seat = inbox.seats[0].id;
+    const ballot = (await match(token, move(circleId, seat))).games[0].inbox.seats[0].turn;
+    assert.ok(ballot.kind === 'judge');
+    assert.deepEqual(Object.keys(ballot.answers[0]).sort(), ['card', 'id']);
+    const decision = crown(circleId, seat, ballot.answers[0].id);
+    const result = await match(token, decision);
+    await match(token, decision, 409);
+    assert.equal(result.games[0].inbox.seats[0].turn.kind, 'choose');
+    const play = move(circleId, inbox.seats[1].id, 'play');
+    const answered = await match(token, play);
+    await match(token, play, 409);
+    assert.ok(answered.games[0].inbox.seats[1].last);
+    assert.equal(answered.solo?.rounds, 2);
+    enable(owner);
+    assert.deepEqual((await match(token)).solo, answered.solo);
+    const rematch = { kind: 'rematchBots', circleId };
+    const fresh = await match(token, rematch);
+    assert.notEqual(fresh.solo?.circleId, circleId);
+    await match(token, rematch, 409);
+    await match(token, { kind: 'leave', circleId: fresh.solo?.circleId });
+    assert.equal((await match(token)).solo?.rounds, 2);
+    for (const table of [
+      'activity_events',
+      'activity_outbox',
+      'progression_profiles',
+      'matching_parties',
+    ])
+      assert.equal((await pool.query(`SELECT FROM ${table}`)).rowCount, 0);
+    enable({});
+    await erase(token);
+    assert.equal((await pool.query('SELECT FROM matching_bots')).rowCount, 0);
+  },
+);
+
+test(
+  'indexed admissions, frozen hands, stale verdict, honest rematch, pause and expiry',
+  pg,
+  async (t) => {
+    const { pool, match, enable, create, tick } = await fixture(t);
+    enable(members);
+    const [a, b, c, d] = await Promise.all(Array.from({ length: 4 }, () => create()));
+    const [own, repeated] = await Promise.all([match(a.token, join), match(a.token, join)]);
+    assert.deepEqual(own.quick, repeated.quick);
+    const { circleId, inbox } = own.games[0];
+    const seat = inbox.seats[0].id;
+    assert.ok((await match(a.token, move(circleId, seat))).games[0].waiting);
+    await Promise.all([match(b.token, join), match(c.token, join)]);
+    await match(d.token, join);
+    await match(d.token, move(circleId, seat, 'play'), 409);
+    await Promise.all([
+      match(b.token, move(circleId, seat, 'play')),
+      match(c.token, move(circleId, seat, 'play')),
+    ]);
+    const view = await match(a.token);
+    for (const other of [a, b, c, d]) assert.ok(!JSON.stringify(view).includes(other.id));
+    const ballot = view.games[0].inbox.seats[0].turn;
+    assert.ok(ballot.kind === 'judge');
+    const decision = crown(circleId, seat, ballot.answers[0].id);
+    const next = (await match(a.token, decision)).games[0];
+    assert.ok(next.rematch);
+    await match(a.token, decision, 409);
+    assert.equal((await pool.query('SELECT FROM activity_events')).rowCount, 4);
+    const action = { kind: 'rematch', circleId, seat: next.inbox.seats[0].id, index: 2 };
+    assert.equal((await match(a.token, action)).games[0].people, 3);
+    await match(a.token, action, 409);
+    assert.equal((await match(d.token)).games.length, 1);
+    enable({ ...members, MATCHING_QUEUE: 'paused' });
+    await match(a.token, party, 409);
+    await match(d.token, join, 409);
+    await match(b.token, move(circleId, action.seat, 'play'));
+    await match(c.token, { kind: 'leave', circleId: (await match(c.token)).quick?.circleId });
+    assert.equal((await match(a.token)).games[0].inbox.seats[0].turn.kind, 'choose');
+    tick(7 * day);
+    assert.deepEqual((await match(a.token)).games, []);
+    assert.equal(
+      (await pool.query('SELECT FROM matching_queue WHERE player IS NOT NULL')).rowCount,
+      0,
+    );
+  },
+);
+
+test(
+  'shared safety, opaque blocks, code quotas and deletion even with rollout off',
+  pg,
+  async (t) => {
+    const { pool, match, enable, create, home, request, tick, erase } = await fixture(t);
+    enable(members);
+    const a = await create(),
+      b = await create(a.invite),
+      c = await create(),
+      d = await create();
+    const host = await match(a.token, party);
+    const enter = { kind: 'joinParty', code: host.party?.code };
+    assert.ok(enter.code);
+    const guest = await match(b.token, enter);
+    assert.equal(guest.party?.code, undefined);
+    await match(c.token, enter);
+    const { circleId, others } = guest.games[0];
+    const member = others[0].member;
+    const report = { kind: 'report', circleId, member, reason: 'cheating' };
+    await match(d.token, report, 409);
+    await match(b.token, report);
+    await match(b.token, report);
+    assert.deepEqual((await pool.query('SELECT kind,reason,evidence FROM safety_reports')).rows, [
+      { kind: 'match', reason: 'cheating', evidence: circleId },
+    ]);
+    const block = { kind: 'block', circleId, member };
+    await match(b.token, { ...block, member: crypto.randomUUID() }, 409);
+    const blocked = await match(b.token, block);
+    assert.equal(blocked.party, undefined);
+    assert.equal(blocked.blocked?.length, 1);
+    assert.ok(!JSON.stringify(blocked).includes(a.id));
+    assert.deepEqual(await request(b.token, 'friends'), { contacts: [] });
+    assert.equal((await home(b.token)).games.length, 0);
+    await match(b.token, enter, 409);
+    const undo = { kind: 'unblock', block: blocked.blocked?.[0] };
+    await match(c.token, undo, 409);
+    await request(a.token, 'friends', { action: 'block', playerId: b.id }, 204);
+    assert.deepEqual(await request(b.token, 'friends'), { contacts: [] });
+    await match(b.token, undo);
+    await match(b.token, enter, 409);
+    await request(a.token, 'friends', { action: 'unblock', playerId: b.id }, 204);
+    await match(b.token, enter);
+    for (let i = 0; i < 12; i++) await match(d.token, { ...enter, code: '000000000000' }, 409);
+    await match(d.token, enter, 429);
+    tick(3600000);
+    await match(d.token, enter);
+    for (const actor of [a, b, c]) await match(actor.token, join);
+    const game = (await match(a.token)).games[0];
+    await match(a.token, move(game.circleId, game.inbox.seats[0].id));
+    enable({});
+    await erase(b.token);
+    for (const table of [
+      'matching_queue',
+      'matching_parties',
+      'matching_limits',
+      'safety_reports',
+    ]) {
+      assert.equal(
+        (await pool.query(`SELECT FROM ${table} t WHERE t::text LIKE $1`, [`%${b.id}%`])).rowCount,
+        0,
+      );
+    }
+    enable(members);
+    const after = await match(a.token);
+    assert.equal(after.games[0].inbox.seats[0].turn.kind, 'choose');
+    assert.equal(after.games[1].people, 3);
+  },
+);
+
+test(
+  'a second bucket proceeds independently, party codes bridge buckets, only real deals emit facts',
+  pg,
+  async (t) => {
+    const { pool, match, enable, create } = await fixture(t);
+    enable(members);
+    const players = await Promise.all(Array.from({ length: 25 }, () => create()));
+    for (const player of players) await match(player.token, { ...join, botFill: true });
+    const { rows } = await pool.query(
+      'SELECT bucket,count(*)::int AS n FROM matching_queue WHERE player IS NOT NULL GROUP BY bucket ORDER BY bucket',
+    );
+    assert.deepEqual(rows, [
+      { bucket: 0, n: 24 },
+      { bucket: 1, n: 1 },
+    ]);
+    const last = players[24].token;
+    const tx = await pool.connect();
+    try {
+      await tx.query('BEGIN');
+      await tx.query("SET LOCAL idle_in_transaction_session_timeout='4s'");
+      await tx.query('SELECT FROM matching_queue WHERE bucket=0 FOR UPDATE');
+      const own = (await match(last)).games[0];
+      const { circleId, inbox } = own;
+      const { id } = inbox.seats[0];
+      const game = (await match(last, move(circleId, id))).games[0];
+      assert.equal(game.bots.length, 2);
+      const turn = game.inbox.seats[0].turn;
+      assert.ok(turn.kind === 'judge');
+      await match(last, crown(circleId, id, turn.answers[0].id));
+      assert.equal((await pool.query('SELECT FROM activity_events')).rowCount, 0);
+      assert.equal((await tx.query('SELECT 1')).rowCount, 1);
+    } finally {
+      await tx.query('ROLLBACK');
+      tx.release();
+    }
+    const room = (await match(last, party)).party;
+    assert.ok(room?.code);
+    const { party: joined } = await match(players[0].token, { kind: 'joinParty', code: room.code });
+    assert.equal(joined?.circleId, room.circleId);
+    const roomId = room.circleId;
+    const owner = await match(last);
+    const table = owner.games.find((g) => g.circleId === roomId);
+    assert.equal(table?.people, 2);
+    assert.equal(
+      (await pool.query("SELECT state->'quick' AS q FROM matching_pilot")).rows[0].q.length,
+      0,
+    );
+  },
+);
+
+test(
+  'worker bindings keep human queue closed in guest bot mode and resume the same private table',
+  pg,
+  async (t) => {
+    const url = process.env.TEST_DATABASE_URL;
+    if (!url) throw new Error('Missing disposable database');
+    const pool = connect(url, 1);
+    t.after(() => pool.end());
+    await migrate(pool);
+    const dispatch = bundledWorker(t, url, bots);
+    async function call<T>(path: string, token: string, body?: unknown, status = 200) {
+      const response = await dispatch(
+        new Request(`http://localhost/v1/${path}`, {
+          method: body ? 'POST' : 'GET',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      );
+      assert.equal(response.status, status);
+      return (await response.json()) as T;
+    }
+    const { token } = await call<Session>('sessions', '', { name: 'Fixture' }, 201);
+    await call('matching', token, join, 403);
+    const view = await call<MatchingView>('matching', token, start);
+    assert.equal(view.games[0].bots.length, 2);
+    const { circleId, inbox } = view.games[0];
+    const play = move(circleId, inbox.seats[2].id, 'play');
+    await call('matching', token, play);
+    await call('matching', token, play, 409);
+    assert.equal((await call<MatchingView>('matching', token)).solo?.rounds, 1);
+  },
+);
+
+test(
+  'review exclusion cancels active hands, denies entry and cascades on deletion',
+  pg,
+  async (t) => {
+    const { pool, match, enable, create, erase } = await fixture(t);
+    enable(members);
+    const a = await create(),
+      b = await create(),
+      c = await create();
+    const { circleId, inbox } = (await match(a.token, join)).games[0];
+    await match(b.token, join);
+    await match(c.token, join);
+    const deal = await match(a.token, move(circleId, inbox.seats[0].id));
+    const member = deal.games[0].others[0].member;
+    await match(a.token, { kind: 'report', reason: 'unsafe', circleId, member });
+    await pool.query(
+      "INSERT INTO matching_exclusions(player) SELECT subject FROM safety_reports WHERE kind='match'",
+    );
+    await pool.query(
+      "INSERT INTO safety_reviews(report,decision) SELECT id,'exclude-match' FROM safety_reports",
+    );
+    await match(b.token, undefined, 403);
+    await match(b.token, party, 403);
+    const after = await match(a.token);
+    assert.equal(after.games[0].inbox.seats[0].turn.kind, 'choose');
+    assert.notEqual(after.games[0].inbox.seats[0].id, inbox.seats[0].id);
+    await erase(b.token);
+    assert.equal((await pool.query('SELECT FROM matching_exclusions')).rowCount, 0);
+  },
+);
+
+test(
+  'quick backfill rotates idle players and honors a legacy block without reading another hand',
+  pg,
+  async (t) => {
+    const { pool, match, enable, create } = await fixture(t);
+    const users = await Promise.all(Array.from({ length: 6 }, () => create()));
+    const [a, b, c, d, e, f] = users;
+    await pool.query("UPDATE matching_pilot SET state=jsonb_set(state,'{blocks}',$1)", [
+      JSON.stringify([{ from: b.id, to: a.id }]),
+    ]);
+    enable(members);
+    for (const u of users) await match(u.token, join);
+    const post = async () => {
+      const game = (await match(a.token)).games[0];
+      const seat = game.inbox.seats[0].id;
+      await match(a.token, move(game.circleId, seat));
+      return { seat, id: game.circleId };
+    };
+    const { seat, id } = await post();
+    assert.equal((await match(b.token)).games.length, 1);
+    for (const player of [c, d]) await match(player.token, move(id, seat, 'play'));
+    const ballot = (await match(a.token)).games[0].inbox.seats[0].turn;
+    assert.ok(ballot.kind === 'judge');
+    await match(a.token, crown(id, seat, ballot.answers[0].id));
+    const next = await post();
+    for (const player of [b, c, d]) assert.equal((await match(player.token)).games.length, 1);
+    for (const player of [e, f])
+      assert.equal((await match(player.token)).games[1].inbox.seats[0].id, next.seat);
+  },
+);

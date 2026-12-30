@@ -36,7 +36,8 @@ export function social(store: Store, clock: Clock, invited?: readonly string[]) 
     const input = page.safeParse(c.req.query());
     if (!input.success) return invalid(c);
     const home = await store.home(await sessionDigest(c), input.data, clock);
-    if (invited) home.pilot = { matching: invited.includes(home.profile.id) };
+    if (invited)
+      home.pilot = { matching: invited.includes('*') || invited.includes(home.profile.id) };
     return c.json(home);
   });
   app.get('/profile', async (c) => c.json(await store.profile(await sessionDigest(c))));

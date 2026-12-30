@@ -3,6 +3,16 @@ import type { HomeGame } from '../home.ts';
 import { move, type Result } from '../index.ts';
 
 export const matchingCommand = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('startBots') }),
+  z.strictObject({ kind: z.literal('rematchBots'), circleId: z.uuid() }),
+  z.strictObject({ kind: z.literal('moreBlocks'), after: z.uuid() }),
+  z.strictObject({ kind: z.literal('unblock'), block: z.uuid() }),
+  z.strictObject({
+    kind: z.literal('rematch'),
+    circleId: z.uuid(),
+    seat: z.uuid(),
+    index: z.int().min(0).max(2),
+  }),
   z.strictObject({ kind: z.literal('optIn'), botFill: z.boolean() }),
   z.strictObject({ kind: z.literal('createParty') }),
   z.strictObject({
@@ -30,8 +40,14 @@ export interface MatchGame extends HomeGame {
   bots: string[];
   others: { member: string; name: string }[];
   waiting?: boolean;
+  rematch?: true;
+  solo?: true;
 }
 export interface MatchingView {
+  access?: 'bots' | 'members';
+  solo?: { circleId?: string; rounds: number; wins: number; level: number };
+  blocked?: string[];
+  moreBlocks?: boolean;
   queue: 'closed' | 'paused' | 'available';
   quick?: { circleId: string; expiresAt: number; botFill: boolean; latest?: Result };
   party?: { circleId: string; expiresAt: number; code?: string };

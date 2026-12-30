@@ -16,6 +16,8 @@ const answerLimit = 10;
 type Room = { id: string; refs: Record<string, string>; circle: Circle; expiresAt: number };
 type Party = Room & { code: string };
 type Ticket = Room & {
+  lastAssigned?: number;
+  previous?: string[];
   botFill: boolean;
   bots: string[];
   pending?: { index: number; since: number };
@@ -34,6 +36,7 @@ export type MatchingState = {
   reports: Report[];
 };
 export type MatchingPolicy = {
+  indexed?: boolean;
   invited: readonly string[];
   queue: MatchingView['queue'];
   // Include both directions when checking the social graph.
@@ -64,6 +67,8 @@ function removeGuest(p: Party, id: string, random: Random) {
   p.circle.players = p.circle.players.filter((x) => x.id !== id);
   p.circle.seats = p.circle.seats.filter((s) => s.owner !== id);
   for (const seat of p.circle.seats) {
+    seat.lastAudience = seat.lastAudience?.filter((member) => member !== id);
+    if (seat.lastWinner === id) delete seat.lastWinner;
     if (!seat.entries.some((e) => e.player === id)) continue;
     const replacement = empty();
     join(replacement, seat.owner, 'Judge', random);
@@ -75,8 +80,9 @@ export function eraseMatching(state: MatchingState, id: string, random: Random, 
   state.quick = state.quick.filter((q) => owner(q) !== id);
   for (const q of state.quick) {
     if (contains(q, id)) cancel(q, random);
-    // After a verdict the players list resets, but the previous audience remains.
-    erasePlayer(q.circle, id, now);
+    // Only legacy tickets retain stable IDs in the previous audience.
+    if (q.circle.seats.some((s) => s.lastWinner === id || s.lastAudience?.includes(id)))
+      erasePlayer(q.circle, id, now);
   }
   state.parties = state.parties.filter((p) => owner(p) !== id);
   for (const p of state.parties) {
@@ -98,6 +104,13 @@ export function match(
   now: number,
 ): MatchingView {
   const allowed = new Set(policy.invited);
+  if (
+    command?.kind === 'startBots' ||
+    command?.kind === 'rematchBots' ||
+    command?.kind === 'moreBlocks' ||
+    command?.kind === 'unblock'
+  )
+    throw unavailable();
   if (!allowed.has(actor) || allowed.size > 32) throw unavailable();
   const blocked = (a: string, b: string) =>
     policy.blocked(a, b) ||
@@ -108,7 +121,13 @@ export function match(
   const ticket = (id: string) => state.quick.find((q) => owner(q) === id);
   const party = (id: string) => state.parties.find((p) => contains(p, id));
   const rooms = () => [...state.quick, ...state.parties];
-  const player = (id: string) => {
+  const player = (id: string, room?: Room) => {
+    if (policy.indexed) {
+      const names = new Set(room?.circle.players.map((x) => x.name));
+      let n = 1;
+      while (names.has(`Player ${n}`)) n++;
+      return { id, name: `Player ${n}`, stars: 0 };
+    }
     // No public profile names or stable IDs in a stranger's inbox.
     const existing = rooms()
       .flatMap((r) => r.circle.players)
@@ -146,7 +165,7 @@ export function match(
   }
   function loads() {
     const counts = new Map<string, number>();
-    for (const room of rooms()) {
+    for (const room of policy.indexed ? state.quick : rooms()) {
       for (const s of room.circle.seats) {
         if (
           !s.prompt ||
@@ -159,20 +178,41 @@ export function match(
     }
     return counts;
   }
-  function fill() {
+  function previous(q: Ticket) {
+    const pair = q.previous
+      ?.map((id) => state.quick.find((x) => x.id === id))
+      .filter((x) => x !== undefined)
+      .map(owner);
+    return pair?.length === 2 && compatible(owner(q), pair) && !blocked(pair[0], pair[1])
+      ? pair
+      : undefined;
+  }
+  // Three quick hands leave seven independent response slots for a full party.
+  const limit = policy.indexed ? 3 : answerLimit;
+  function fill(rematch?: Ticket) {
     if (policy.queue !== 'available' || !state.quick.some((q) => q.pending)) return;
     const counts = loads();
     const count = (id: string) => counts.get(id) ?? 0;
     const waiting = state.quick
       .filter((q) => q.pending)
       .sort((a, b) => (a.pending?.since ?? 0) - (b.pending?.since ?? 0));
+    let sequence = Math.max(0, ...state.quick.map((x) => x.lastAssigned ?? 0));
     for (const q of waiting) {
       if (!q.pending) continue;
       const judge = owner(q);
       const candidates = state.quick
         .map(owner)
-        .filter((id) => id !== judge && count(id) < answerLimit && !blocked(judge, id))
-        .sort((a, b) => count(a) - count(b));
+        .filter((id) => id !== judge && count(id) < limit && !blocked(judge, id))
+        .sort(
+          (a, b) =>
+            count(a) - count(b) || (ticket(a)?.lastAssigned ?? 0) - (ticket(b)?.lastAssigned ?? 0),
+        );
+      if (q === rematch) {
+        const pair = previous(q);
+        if (!pair?.every((id) => candidates.includes(id)))
+          throw new RuleError('Rematch unavailable. Try a new match.');
+        candidates.splice(0, candidates.length, ...pair);
+      }
       // Search for a compatible pair, even when the first choice blocks everyone else.
       const first = candidates.find((a) => candidates.some((b) => a !== b && !blocked(a, b)));
       const second = first && candidates.find((b) => first !== b && !blocked(first, b));
@@ -180,7 +220,9 @@ export function match(
       const solo = candidates.find((id) => ticket(id)?.botFill);
       const responders = first && second ? [first, second] : solo ? [solo] : [];
       for (const id of responders) {
-        q.circle.players.push(player(id));
+        const recipient = ticket(id);
+        if (policy.indexed && recipient) recipient.lastAssigned = ++sequence;
+        q.circle.players.push(player(id, q));
         q.refs[id] = random.id();
         counts.set(id, count(id) + 1);
       }
@@ -191,6 +233,7 @@ export function match(
       }
       const seat = q.circle.seats[0].id;
       advance(q.circle, judge, { kind: 'post', seat, index: q.pending.index }, random, now);
+      delete q.previous;
       delete q.pending;
       for (const [index, bot] of q.bots.entries()) {
         const hand = inbox(q.circle, bot, '', now).seats[0].turn;
@@ -211,7 +254,16 @@ export function match(
   }
 
   clean();
+  let rematch: Ticket | undefined;
   if (command) {
+    if (
+      policy.indexed &&
+      policy.queue !== 'available' &&
+      (command.kind === 'joinParty' ||
+        command.kind === 'createParty' ||
+        (command.kind === 'move' && command.move.kind === 'post'))
+    )
+      throw unavailable();
     if (command.kind === 'optIn') {
       if (policy.queue !== 'available') throw new RuleError('Quick play is unavailable.');
       if (!ticket(actor)) state.quick.push({ ...createRoom(), bots: [], botFill: command.botFill });
@@ -233,7 +285,7 @@ export function match(
         p.circle.players.length >= 8
       )
         throw unavailable();
-      join(p.circle, actor, player(actor).name, random);
+      join(p.circle, actor, player(actor, p).name, random);
       p.refs[actor] = random.id();
     } else {
       const room = rooms().find((r) => r.id === command.circleId && contains(r, actor));
@@ -259,7 +311,14 @@ export function match(
           state.reports.push({ ...pair, circleId: room.id, at: now, reason: command.reason });
         }
       } else {
-        const { move } = command;
+        if (command.kind === 'rematch') {
+          if (!policy.indexed || !q || !previous(q)) throw unavailable();
+          rematch = q;
+        }
+        const move =
+          command.kind === 'rematch'
+            ? { kind: 'post' as const, index: command.index, seat: command.seat }
+            : command.move;
         if (q && (q.pending || policy.queue === 'closed')) throw unavailable();
         if (q && move.kind === 'post') {
           const seat = q.circle.seats[0];
@@ -283,7 +342,21 @@ export function match(
           if (q && move.kind === 'crown') {
             for (const x of q.circle.players) {
               const participant = ticket(x.id);
-              if (participant) participant.latest = q.circle.seats[0].last;
+              const result = q.circle.seats[0].last;
+              if (participant && result)
+                participant.latest =
+                  policy.indexed && x.id === q.circle.seats[0].lastWinner
+                    ? { ...result, winner: 'You' }
+                    : result;
+            }
+            if (policy.indexed) {
+              if (!q.bots.length)
+                q.previous = q.circle.players.slice(1).map((x) => ticket(x.id)?.id ?? '');
+              // A previous opponent may leave or erase their profile. Keep only
+              // the anonymous verdict and expiring ticket references.
+              const next = q.circle.seats[0];
+              next.lastAudience = [actor];
+              delete next.lastWinner;
             }
             reset(q, random);
           }
@@ -292,7 +365,7 @@ export function match(
     }
     clean();
   }
-  fill();
+  fill(rematch);
 
   const quick = ticket(actor);
   const privateRoom = party(actor);
@@ -314,6 +387,8 @@ export function match(
       others,
       bots: room.circle.players.filter((x) => q?.bots.includes(x.id)).map((x) => x.name),
       inbox: view,
+      rematch:
+        q && owner(q) === actor && previous(q) && policy.queue === 'available' ? true : undefined,
       waiting: q?.pending ? true : undefined,
     };
   }
@@ -340,3 +415,4 @@ export function match(
     games,
   };
 }
+export { botTable, type BotCareer } from './solo.ts';
