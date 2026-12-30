@@ -2,14 +2,20 @@ import { z } from 'zod';
 
 export const billingStore = z.enum(['stripe', 'apple', 'play']);
 export type BillingStore = z.infer<typeof billingStore>;
-const product = z.enum(['detour-pack', 'winter-pass', 'club']);
+const product = z.enum(['detour-pack', 'winter-pass', 'club', 'supporter', 'souvenir']);
 export type BillingProduct = z.infer<typeof product>;
 export type BillingOptions = {
   mode?: 'sandbox' | 'live';
   canManage?: boolean;
   binding: string;
   appId: string;
-  offers: { product: BillingProduct; sku: string; endsAt?: number }[];
+  offers: {
+    product: BillingProduct;
+    sku: string;
+    endsAt?: number;
+    // Stripe supplies minor units. Native stores supply localized labels on the device.
+    price?: { amount: number; currency: string };
+  }[];
 };
 
 export const billingAction = z.discriminatedUnion('kind', [

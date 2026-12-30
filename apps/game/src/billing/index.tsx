@@ -19,7 +19,26 @@ const names = {
   'detour-pack': 'Scenic Detour pack',
   'winter-pass': 'Winter Pass',
   club: 'Club membership',
+  supporter: 'Supporter',
+  souvenir: 'Souvenir',
 };
+
+function detail(product: BillingProduct, endsAt?: number) {
+  switch (product) {
+    case 'supporter':
+      return 'Play ad-free and get the daily ad reward automatically. One-time purchase.';
+    case 'souvenir':
+      return 'Frame your winning postcards with three animated designs. One-time purchase.';
+    case 'club':
+      return 'Includes Scenic Detour & Snow Day packs. Renews monthly until you cancel in the store where you subscribed.';
+    case 'winter-pass':
+      return endsAt
+        ? `Play Snow Day through ${new Date(endsAt).toLocaleString()}. One-time purchase. Doesn’t renew.`
+        : 'Season dates unavailable.';
+    case 'detour-pack':
+      return 'Road trip mishaps and roadside oddities. One-time purchase, yours to keep.';
+  }
+}
 
 export function Billing({ token, mode, owned, disabled, run }: Props) {
   const [settings, set] = useState<{
@@ -60,7 +79,9 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
           !before ||
           !after ||
           before.sku !== after.sku ||
-          before.endsAt !== after.endsAt
+          before.endsAt !== after.endsAt ||
+          before.price?.amount !== after.price?.amount ||
+          before.price?.currency !== after.price?.currency
         )
           return 'Store details changed. Reopen the shop before you buy.';
       }
@@ -100,7 +121,7 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
       }
       return failed
         ? 'Couldn’t verify every purchase. Try tapping Restore again.'
-        : 'All caught up! Any active packs are shown below.';
+        : 'All caught up! Your purchases are up to date.';
     });
   }
   function button(label: string, product?: BillingProduct | 'manage') {
@@ -134,44 +155,45 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
   return (
     <View style={s.box}>
       <Text accessibilityRole="header" style={s.title}>
-        {test ? 'Test store · Sandbox only' : 'Packs for the whole table'}
+        {test ? 'Test store · Sandbox only' : 'Packs and extras'}
       </Text>
       <Text style={s.copy}>
         {test
           ? store === 'play'
             ? 'Restore existing Google Play test purchases.'
             : 'Use test payments only.'
-          : 'If anyone in a group owns a pack, everyone at the table gets to play it. The base game stays free, and packs never affect scores.'}
+          : 'The base game stays free. Card packs are shared with your groups. Extras are just for you.'}
       </Text>
       {!(store === 'play' && test) &&
         options.offers.map(({ product, sku, endsAt }) => {
           const price = labels[sku];
           const active = owned.includes(product);
           const club = product === 'club';
+          const shared = product === 'detour-pack' || product === 'winter-pass';
           return (
             <View style={s.card} key={product}>
               <View style={s.row}>
-                <CardBack id={club ? 'sundae' : endsAt ? 'eclipse' : 'ripple'} />
+                {club || shared ? (
+                  <CardBack id={club ? 'sundae' : endsAt ? 'eclipse' : 'ripple'} />
+                ) : (
+                  <View aria-hidden style={[s.stamp, product === 'souvenir' && s.frame]}>
+                    <Text style={s.symbol}>{product === 'supporter' ? '♥' : '★'}</Text>
+                  </View>
+                )}
                 <View style={s.description}>
                   <Text style={s.name}>{names[product]}</Text>
-                  <Text style={s.detail}>
-                    {club
-                      ? 'Includes Scenic Detour & Snow Day packs. Renews monthly until you cancel in the store where you subscribed.'
-                      : endsAt
-                        ? `Play Snow Day through ${new Date(endsAt).toLocaleString()}. One-time purchase. Doesn’t renew.`
-                        : 'Road trip mishaps and roadside oddities. One-time purchase, yours to keep.'}
-                  </Text>
+                  <Text style={s.detail}>{detail(product, endsAt)}</Text>
                 </View>
               </View>
               {active ? (
                 <Text style={s.label}>Active ✓</Text>
-              ) : !club && owned.includes('club') ? (
+              ) : shared && owned.includes('club') ? (
                 <Text style={s.label}>Included with Club</Text>
-              ) : store !== 'stripe' && !price ? (
+              ) : !price ? (
                 <Text style={s.detail}>Couldn’t load the price. Reopen the shop to try again.</Text>
               ) : (
                 button(
-                  `${test ? 'Test' : 'Get'} ${names[product]}${price ? ` · ${price}${club ? ' / month' : ''}` : ''}`,
+                  `${test ? 'Test' : 'Get'} ${names[product]} · ${price}${club ? ' / month' : ''}`,
                   product,
                 )
               )}
@@ -209,6 +231,18 @@ const s = StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
   description: { flexBasis: 130, flexGrow: 1, gap: 6 },
+  stamp: {
+    width: 50,
+    minHeight: 50,
+    borderRadius: 25,
+    borderWidth: 2,
+    borderColor: ink,
+    backgroundColor: '#ff9479',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  frame: { borderRadius: 6, backgroundColor: gold, borderWidth: 4 },
+  symbol: { fontSize: 24, color: ink },
   name: { fontFamily: 'Slab', fontSize: 17, color: ink },
   detail: { color: ink, fontSize: 15 },
   link: { ...actionTarget, padding: 5 },

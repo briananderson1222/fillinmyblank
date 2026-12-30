@@ -128,7 +128,7 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         !validId(r.playerId) ||
         typeof r.refunded !== 'boolean' ||
         (expectedPlayerId !== undefined && r.playerId !== expectedPlayerId) ||
-        (product.kind === 'pack'
+        (product.kind === 'pack' || product.kind === 'unlock'
           ? r.expiresAt !== null
           : r.expiresAt === null || !Number.isSafeInteger(r.expiresAt) || r.expiresAt <= 0)
       )

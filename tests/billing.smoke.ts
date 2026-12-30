@@ -43,12 +43,15 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const page = await browser.newPage({
+    locale: 'en-US',
     viewport: { width: 320, height: 720 },
     reducedMotion: 'reduce',
   });
   const dist = resolve(cwd, 'dist');
   let mode = 'sandbox',
     owned = false,
+    club = false,
+    supporterPrice = 399,
     redirect = 'https://other.test/',
     reached = false;
   const endsAt = Date.now() + 7200000;
@@ -68,7 +71,7 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
             balance: 0,
             owned: [],
             badges: [],
-            products: owned ? ['detour-pack'] : [],
+            products: club ? ['club'] : owned ? ['detour-pack', 'supporter'] : [],
             equipped: null,
             packs: owned ? [{ id: 'detour', name: 'Scenic detour' }] : [],
           },
@@ -81,19 +84,30 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
             binding: 'fixture',
             appId: 'fixture',
             offers: [
-              { product: 'detour-pack', sku: 'test' },
-              { product: 'winter-pass', sku: 'pass', endsAt },
-              { product: 'club', sku: 'monthly' },
+              { product: 'detour-pack', sku: 'test', price: { amount: 125, currency: 'usd' } },
+              {
+                product: 'winter-pass',
+                sku: 'pass',
+                endsAt,
+                price: { amount: 200, currency: 'usd' },
+              },
+              { product: 'club', sku: 'monthly', price: { amount: 500, currency: 'usd' } },
+              {
+                product: 'supporter',
+                sku: 'adfree',
+                price: { amount: supporterPrice, currency: 'usd' },
+              },
+              { product: 'souvenir', sku: 'frames', price: { amount: 99, currency: 'usd' } },
             ],
           },
         });
       if (req.postDataJSON().kind === 'restore') {
         owned = true;
-        return route.fulfill({ json: { checked: 1, failed: 0 } });
+        return route.fulfill({ json: { checked: 2, failed: 0 } });
       }
       expect(req.postDataJSON()).toEqual({
         kind: 'checkout',
-        product: owned ? 'club' : 'detour-pack',
+        product: club ? 'souvenir' : owned ? 'club' : 'detour-pack',
       });
       return route.fulfill({ json: { url: redirect } });
     }
@@ -103,6 +117,15 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
   await page.goto(origin);
   const button = (name: string) => page.getByRole('button', { name });
   const buy = button('Test Scenic Detour pack');
+  const supporter = button('Test Supporter · $3.99');
+  const souvenir = button('Test Souvenir · $0.99');
+  await expect(souvenir).toBeVisible();
+  supporterPrice = 499;
+  await supporter.click();
+  await expect(
+    page.getByText('Store details changed. Reopen the shop before you buy.'),
+  ).toBeVisible();
+  supporterPrice = 399;
   await buy.click({ timeout: 5000 });
   await expect(page.getByText(/Couldn’t confirm all purchases/)).toBeVisible();
   mode = 'live';
@@ -114,10 +137,21 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
   await button('Restore test purchases').click();
   await expect(page.getByText('Scenic detour', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-  redirect = 'https://checkout.stripe.com/c/pay/cs_test_fixture';
   await expect(buy).toHaveCount(0);
+  await expect(supporter).toHaveCount(0);
+  await expect(souvenir).toBeVisible();
   await expect(button('Test Winter Pass')).toBeVisible();
+  await page.setViewportSize({ width: 1000, height: 750 });
+  await page.addStyleTag({ content: '[dir="auto"] { font-size: 26px !important; }' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1000);
   await button('Test Club membership').click();
+  await expect(page.getByText(/Couldn’t confirm all purchases/)).toBeVisible();
+  redirect = 'https://checkout.stripe.com/c/pay/cs_test_fixture';
+  club = true;
+  await button('Refresh').click();
+  await expect(page.getByText('Included with Club')).toHaveCount(2);
+  await expect(supporter).toBeVisible();
+  await souvenir.click();
   await page.waitForURL(redirect, { timeout: 5000 });
   expect(reached).toBe(true);
 });

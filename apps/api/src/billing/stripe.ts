@@ -25,9 +25,55 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
   );
   check(new URL(origin).origin === origin && origin.startsWith('https://'));
   const stripe =
-    client ?? new Stripe(secret, { timeout: 6000, maxNetworkRetries: 0, telemetry: false });
+    client ??
+    new Stripe(secret, {
+      httpClient: Stripe.createFetchHttpClient(),
+      timeout: 6000,
+      maxNetworkRetries: 0,
+      telemetry: false,
+    });
   async function account() {
     check((await stripe.accounts.retrieveCurrent()).id === accountId);
+  }
+
+  function checkBasePrice(offer: Store['offers'][number], currency: string, amount: number) {
+    if (currency !== 'usd') return;
+    if (offer.product === 'supporter') check(amount === 399);
+    if (offer.product === 'souvenir') check(amount === 99);
+  }
+
+  async function priceFor(offer: Store['offers'][number]) {
+    const item = await stripe.prices.retrieve(offer.sku);
+    check(
+      item.id === offer.sku &&
+        item.livemode === live &&
+        item.active === true &&
+        (offer.product === 'club'
+          ? item.type === 'recurring' &&
+            item.recurring?.interval === 'month' &&
+            item.recurring.interval_count === 1
+          : item.type === 'one_time') &&
+        item.unit_amount !== null &&
+        Number.isSafeInteger(item.unit_amount) &&
+        item.unit_amount > 0 &&
+        !item.custom_unit_amount &&
+        /^[a-z]{3}$/.test(item.currency),
+    );
+    checkBasePrice(offer, item.currency, item.unit_amount);
+    return { amount: item.unit_amount, currency: item.currency };
+  }
+
+  // Only public catalog data is shared. A missing price must not block restore or management.
+  let listed: Promise<Store['offers']> | undefined;
+  let refreshAt = 0;
+  async function listPrices() {
+    await account();
+    return Promise.all(
+      catalog.map(async (offer) => ({
+        ...offer,
+        price: await priceFor(offer).catch(() => undefined),
+      })),
+    );
   }
 
   async function forSubscription(subscription: unknown) {
@@ -77,27 +123,23 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
     accountId,
     mode,
     offers: catalog,
+    pricedOffers() {
+      if (!listed || Date.now() >= refreshAt) {
+        refreshAt = Date.now() + 60000;
+        listed = listPrices().catch(() => catalog);
+      }
+      return listed;
+    },
     async checkout(binding, product = 'detour-pack', attempt) {
       const offer = catalog.find((o) => o.product === product);
       check(offer && (!offer.endsAt || offer.endsAt > Date.now() + 3600000));
       await account();
-      const item = await stripe.prices.retrieve(offer.sku);
+      const { currency } = await priceFor(offer);
       const club = product === 'club';
-      check(
-        item.id === offer.sku &&
-          item.livemode === live &&
-          item.active === true &&
-          (club
-            ? item.type === 'recurring' &&
-              item.recurring?.interval === 'month' &&
-              item.recurring.interval_count === 1
-            : item.type === 'one_time') &&
-          (item.unit_amount ?? 0) > 0 &&
-          !item.custom_unit_amount,
-      );
       const session = await stripe.checkout.sessions.create(
         {
           mode: club ? 'subscription' : 'payment',
+          currency,
           adaptive_pricing: { enabled: false },
           allowed_payment_method_types: ['card'],
           line_items: [{ price: offer.sku, quantity: 1 }],
@@ -260,13 +302,15 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
           charge.amount_refunded <= amount &&
           charge.refunded === (charge.amount_refunded === amount),
       );
+      const refunded = revoked || charge.disputed || charge.amount_refunded > 0;
+      if (!refunded) checkBasePrice(offer, line.price.currency, amount);
       return {
         binding: session.client_reference_id,
         transactionId: intent.id,
         product: offer.product,
         expiresAt,
         recurring: offer.product === 'club' && !revoked,
-        refunded: revoked || charge.disputed || charge.amount_refunded > 0,
+        refunded,
       };
     },
   };

@@ -126,7 +126,9 @@ export function routes(
     await next();
   });
   app.get('/v1/billing/:store', async (c) => {
-    const { appId, offers, mode = 'sandbox', id } = c.get('store');
+    const store = c.get('store');
+    const { appId, mode = 'sandbox', id } = store;
+    const offers = store.pricedOffers ? await store.pricedOffers() : store.offers;
     const canManage = id === 'stripe' && (await refs.hasClub(c.get('binding')));
     return c.json({
       appId,
