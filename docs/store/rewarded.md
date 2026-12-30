@@ -1,0 +1,27 @@
+# Optional rewarded ads · staged review
+
+This configuration is off by default. A supporter can receive the server's daily bonus without an ad, including on web. An eligible player in an enabled iOS or Android build can choose a single ad in the shop. Skipping or dismissing it leaves normal play available. Keep the reward personal, nontransferable and limited to in-game cosmetics.
+
+## Private build settings
+
+Use the [native build guide](build.md) and keep the same environment from prebuild through compilation and bundling. Regenerate the native project when changing mode.
+
+- Leave `FIMB_ADS_MODE` unset for ordinary builds. The native bridge is excluded from autolinking. Web has no ad implementation.
+- For QA set `FIMB_ADS_MODE=test` and use a test API. Only Google's sample app IDs and platform-specific rewarded demo units are used, even if another unit is returned. Never use production inventory for QA. Google's demo units cannot be configured with our own verification callback. Check reward settlement separately with server fixtures. A pending demo reward is possible.
+- Live configuration requires `FIMB_ADS_MODE=live`, a per-platform `FIMB_ADMOB_APP_ID` and `FIMB_ADMOB_REWARDED_UNIT_ID` from the same publisher. The build script sets `FIMB_BUILD_PLATFORM`. These are public identifiers. Keep credentials out of the client. Development runtimes reject live mode. A sandbox billing build rejects live configuration. The server mode and live unit must match. Do not enable live traffic before separate review and authorization.
+
+The pinned Apache-2.0 [React Native adapter](https://github.com/invertase/react-native-google-mobile-ads) uses Google's proprietary Mobile Ads and User Messaging Platform (UMP) SDKs. Review Google’s terms, SDK notices and native dependencies before distribution. Android uses the classic backend. The [iOS lock patch](../../scripts/mobile/rewarded-pods.patch) adds only the adapter, Mobile Ads and UMP to the normal deployment lock. Re-resolve and compare both variants on upgrades. Metro imports the pinned source files for consent and rewarded ads to avoid shipping unrelated formats. Check the exports and bytecode on every upgrade.
+
+## Consent, attribution and disclosures
+
+The server determines eligibility. Review age, regional, account and audience restrictions there. An offer is never evidence of age or consent. The app delays measurement, skips preloading and requests a fresh UMP update after an explicit watch action. It presents the required form and requires permission to request ads. **Ad privacy choices** refreshes UMP and opens its privacy form where required. A privacy action alone never requests an ad. Configure and validate regional consent messages, revocation and vendor choices before live use. Keep ATT prompts and mediation disabled.
+
+The app requests only non-personalized, general-audience ads, blocks the Android advertising ID and Privacy Sandbox ad permissions, and sends only an opaque reward claim as verification custom data. No game identifier, name, card, bearer or contact detail is set as an ad targeting or user ID. Only server confirmation updates the balance. Keep claims and callback query strings out of logs.
+
+Non-personalized requests can still involve network addresses, approximate location, device and app identifiers, diagnostics, performance, interaction and advertising data for delivery, measurement and fraud prevention. UMP stores choices locally. Treat the claim as linkable until deletion. Check Google’s [Android](https://developers.google.com/admob/android/privacy/play-data-disclosure) and [iOS](https://developers.google.com/admob/ios/privacy/data-disclosure) disclosures, retention and deletion handling, SDK manifests, actual network traffic and the [game policy](../../apps/game/public/privacy.html). Verify Apple privacy answers, the staged advertising purposes, Play Data safety, Contains ads, audience settings and store ratings. If the shipped setup tracks across companies or requires advertising identifiers, keep it disabled pending a new review.
+
+## Acceptance and pilot cost
+
+Use signed QA builds with demo inventory. Check UMP acceptance, refusal, errors and privacy changes, no fill, early close, completed video, backgrounding, session changes, repeated taps, delayed verification and supporter purchase or restoration. Confirm day rollover, timeout, offline recovery, reduced motion, large text, narrow layouts and screen-reader labels. Confirm no request or SDK initialization for supporters, unsupported clients or ineligible accounts. The SDK has process-wide initialization. After switching accounts, existing initialization cannot be undone. No new ad work should start for an excluded account.
+
+One shop visit costs one status read for a configured native player. Watching adds a fresh status read, a claim and one completion check. Each manual check adds one read. A supporter needs at most a status and a claim per visit. At 80 players making one visit and completing one video daily, allow 320 API requests plus up to 80 verification callbacks and 80 shop refreshes, before retries. Include authentication, status lookups, claims and ledger queries in server measurements. Allow one UMP flow and one SDK load per attempt, with variable media traffic. No new client-side history, scheduled work, idle polling, steady connections or paid hosting are required. Verify provider retention, server storage and the combined pilot budget before increasing traffic.
