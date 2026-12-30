@@ -70,7 +70,12 @@ export function History({ feed, token, initialCircle }: Props) {
         />
       ))}
       {selected && feed.games.some((g) => g.circleId === selected) && (
-        <Highlights circleId={selected} playerId={feed.profile.id} request={send} />
+        <Highlights
+          circleId={selected}
+          playerId={feed.profile.id}
+          request={send}
+          setSharing={(allow) => request<void>(`groups/${selected}/sharing`, token, { allow })}
+        />
       )}
     </>
   );

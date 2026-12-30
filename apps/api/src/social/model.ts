@@ -62,12 +62,14 @@ export type Entry = {
   session: string;
   guest?: { name: string; practice?: true };
   invite?: string;
+  offer?: string;
+  friends?: string[];
   title?: string;
   name?: string;
 };
-export type GroupAction = 'read' | 'rotate' | 'revoke' | 'leave';
+export type GroupAction = 'allowLines' | 'hideLines' | 'read' | 'rotate' | 'revoke' | 'leave';
 export type Clock = () => number;
-const week = 604800000;
+export const week = 604800000;
 export function newGroup(entry: Entry, now: number): Group {
   return {
     id: random.id(),
@@ -108,6 +110,11 @@ export function info(group: Group, player: string, now: number): GroupInfo {
   };
 }
 export function changeGroup(row: Membership, action: GroupAction, now: number) {
+  if (action === 'allowLines' || action === 'hideLines') {
+    const me = row.circle.players.find((p) => p.id === row.player);
+    if (!me || row.mode !== 'friends' || row.circle.bots) return missing();
+    me.shareLines = action === 'allowLines';
+  }
   if (action === 'leave') {
     if (row.circle.players[0]?.id === row.player) {
       if (row.title !== 'Friends') row.circle.titleAuthor ??= row.player;
@@ -170,14 +177,18 @@ export function feed(
   };
 }
 
-export type Relation = { actor: string; status: 'pending' | 'friends' | 'blocked' | 'mutual' };
+export type Relation = {
+  offers?: Record<string, string>;
+  actor: string;
+  status: 'pending' | 'friends' | 'blocked' | 'mutual';
+};
 export function blocked(pair?: Relation) {
   return pair?.status === 'blocked' || pair?.status === 'mutual';
 }
 export function transition(
   id: string,
   target: Actor | undefined,
-  action: FriendEdit['action'],
+  action: Exclude<FriendEdit['action'], 'decline'>,
   current?: Relation,
 ): Relation | undefined {
   if (!target || target.practice || id === target.id) return missing();
@@ -204,20 +215,23 @@ export function transition(
 }
 export function contacts(
   id: string,
-  rows: (Relation & { id: string; name: string })[],
+  rows: (Relation & { id: string; name: string; invitation?: Contact['invitation'] })[],
   page: Page,
 ): Contacts {
-  const contacts = rows.slice(0, page.limit).map(({ actor, status, id: other, name }): Contact => ({
-    id: other,
-    name: status === 'blocked' || status === 'mutual' ? '' : name,
-    status:
-      status === 'pending'
-        ? actor === id
-          ? 'outgoing'
-          : 'incoming'
-        : status === 'friends'
-          ? 'friends'
-          : 'blocked',
-  }));
+  const contacts = rows
+    .slice(0, page.limit)
+    .map(({ actor, status, id: other, name, invitation }): Contact => ({
+      invitation: invitation ?? undefined,
+      id: other,
+      name: status === 'blocked' || status === 'mutual' ? '' : name,
+      status:
+        status === 'pending'
+          ? actor === id
+            ? 'outgoing'
+            : 'incoming'
+          : status === 'friends'
+            ? 'friends'
+            : 'blocked',
+    }));
   return { contacts, nextCursor: rows.length > page.limit ? contacts.at(-1)?.id : undefined };
 }

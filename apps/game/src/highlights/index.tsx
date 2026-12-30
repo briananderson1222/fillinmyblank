@@ -10,6 +10,9 @@ import {
 } from 'react-native';
 import type { Highlight, HighlightReply, Reaction, ShareCard } from '@fimb/contracts';
 import { gold, ink, mint, paper, Preview, useReducedMotion } from '../card-motion';
+import { Poster } from './Poster';
+import type { ExportImage } from './image';
+import { useDismissOnBack } from '../feedback/back';
 import { Crown } from '../crown';
 import { highlightsClient, type HighlightsRequest } from './client';
 
@@ -108,47 +111,50 @@ function Reveal({ round }: { round: Highlight }) {
   );
 }
 
-function Card({ card }: { card: ShareCard }) {
+type Props = {
+  circleId: string;
+  playerId: string;
+  request: HighlightsRequest;
+  setSharing?: (allow: boolean) => Promise<void>;
+};
+
+// Mount in a scrolling surface with a stable authenticated request callback.
+export function Highlights({ playerId, circleId, request, setSharing }: Props) {
   return (
-    <View style={[s.hero, { backgroundColor: mint }]}>
-      <Text style={s.label}>FILL IN MY BLANK</Text>
-      <Crown width={84} />
-      <View style={s.quote}>
-        {card.redacted ? (
-          <Text style={s.title}>This punchline stays in the group.</Text>
-        ) : (
-          <Preview reduce prompt={card.prompt} card={card.card} />
-        )}
-      </View>
-    </View>
+    <History
+      key={`${playerId}/${circleId}`}
+      circleId={circleId}
+      request={request}
+      setSharing={setSharing}
+    />
   );
 }
 
-type Props = { circleId: string; playerId: string; request: HighlightsRequest };
-
-// Mount in a scrolling surface with a stable authenticated request callback.
-export function Highlights({ playerId, circleId, request }: Props) {
-  return <History key={`${playerId}/${circleId}`} circleId={circleId} request={request} />;
-}
-
-function History({ circleId, request }: Omit<Props, 'playerId'>) {
+function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
   const client = useMemo(() => highlightsClient(circleId, request), [circleId, request]);
   const [rounds, setRounds] = useState<Highlight[]>([]);
   const [selected, select] = useState<string>();
+  const [favoritesOnly, filter] = useState(false);
   const [card, setCard] = useState<ShareCard>();
   const [busy, setBusy] = useState(true);
   const [failed, fail] = useState(false);
   const version = useRef(0);
+  const [consent, setConsent] = useState(false);
+  const [warning, warn] = useState('');
+  const poster = useRef<ExportImage>(null);
+  const [ready, setReady] = useState(false);
+  useDismissOnBack(!!card && !busy, () => setCard(undefined));
   const load = useCallback(() => {
     const current = ++version.current;
     setCard(undefined);
     setRounds([]);
     fail(false);
     setBusy(true);
-    client.read().then(
+    client.history().then(
       (items) => {
         if (current !== version.current) return;
-        setRounds(items);
+        setRounds(items.rounds);
+        setConsent(!!items.myConsent);
         setBusy(false);
       },
       () => {
@@ -173,16 +179,22 @@ function History({ circleId, request }: Omit<Props, 'playerId'>) {
       subscription?.remove();
     };
   }, [load]);
-  const round = rounds.find((r) => r.roundId === selected) ?? rounds[0];
+  const visible = favoritesOnly ? rounds.filter((r) => r.favorite) : rounds;
+  const round = visible.find((r) => r.roundId === selected) ?? visible[0];
   async function run(action: () => Promise<Highlight | ShareCard | undefined>) {
     if (busy) return;
     const current = version.current;
+    warn('');
     setBusy(true);
     try {
       const result = await action();
       if (current !== version.current || !result) return;
-      if ('redacted' in result) setCard(result);
-      else
+      if ('redacted' in result) {
+        if (card?.redacted !== result.redacted) setReady(false);
+        else if (card.redacted)
+          warn('This line is private. Refresh highlights to check availability.');
+        setCard(result);
+      } else
         setRounds((items) =>
           items.map((item) => (item.roundId === result.roundId ? result : item)),
         );
@@ -196,18 +208,67 @@ function History({ circleId, request }: Omit<Props, 'playerId'>) {
       if (current === version.current) setBusy(false);
     }
   }
+  function exportImage(download = false) {
+    if (!card || !round) return;
+    const current = version.current;
+    return run(async () => {
+      const checked = await client.preview(round, !card.redacted);
+      if (current !== version.current) return;
+      if (
+        checked.redacted !== card.redacted ||
+        (!checked.redacted &&
+          !card.redacted &&
+          (checked.prompt !== card.prompt || checked.card !== card.card))
+      ) {
+        warn('Permission changed. Review the private image before sharing.');
+        return { redacted: true };
+      }
+      try {
+        const action = download ? poster.current?.download : poster.current?.share;
+        if (!action) throw new Error();
+        await action();
+      } catch (error) {
+        if (!(error instanceof Error && error.name === 'AbortError'))
+          warn(
+            Platform.OS === 'web'
+              ? 'Can’t share this image here. Try Download PNG.'
+              : 'Couldn’t open sharing. Try again.',
+          );
+      }
+      return undefined;
+    });
+  }
   if (card && round)
     return (
       <View style={s.stack}>
         <Text style={s.title}>Share card preview</Text>
-        <Card card={card} />
-        <Text style={s.label}>Preview only. Nothing is sent. Names stay private.</Text>
+        <Poster
+          key={String(card.redacted)}
+          ref={poster}
+          card={card}
+          onReady={() => setReady(true)}
+        />
+        <Text style={s.label}>
+          Nothing is sent until you choose a destination. No names or group details. Others may keep
+          a copy.
+        </Text>
+        {!!warning && (
+          <Text style={s.label} accessibilityRole="alert">
+            {warning}
+          </Text>
+        )}
         {round.canPreviewLine && (
           <Button
             label={card.redacted ? 'Include winning line' : 'Hide winning line'}
             disabled={busy}
             press={() => run(() => client.preview(round, card.redacted))}
           />
+        )}
+        {(Platform.OS !== 'web' || typeof navigator.share === 'function') && (
+          <Button label="Share image" disabled={busy || !ready} press={() => exportImage()} />
+        )}
+        {Platform.OS === 'web' && (
+          <Button label="Download PNG" disabled={busy || !ready} press={() => exportImage(true)} />
         )}
         <Button label="Close preview" disabled={busy} press={() => setCard(undefined)} />
       </View>
@@ -227,11 +288,24 @@ function History({ circleId, request }: Omit<Props, 'playerId'>) {
         <Text style={s.title}>Highlights</Text>
         <Button label={busy ? 'Updating…' : 'Refresh highlights'} disabled={busy} press={load} />
       </View>
+      {!!rounds.length && (
+        <Button
+          label={
+            favoritesOnly
+              ? 'Show all moments'
+              : `Saved moments · ${rounds.filter((r) => r.favorite).length}`
+          }
+          press={() => filter(!favoritesOnly)}
+          disabled={busy}
+        />
+      )}
       {!round && !busy && (
         <Text accessibilityLiveRegion="polite" style={s.label}>
           {failed
             ? 'Highlights unavailable. Try refreshing.'
-            : 'Winning lines appear here after a verdict.'}
+            : favoritesOnly && rounds.length
+              ? 'No saved moments in this group yet.'
+              : 'Winning lines appear here after a verdict.'}
         </Text>
       )}
       {round && (
@@ -268,8 +342,8 @@ function History({ circleId, request }: Omit<Props, 'playerId'>) {
           <Text style={s.label}>
             Favorites are private and stay while the round is in recent history.
           </Text>
-          {rounds.length > 1 && <Text style={s.title}>Recent winners</Text>}
-          {rounds
+          {visible.length > 1 && <Text style={s.title}>Recent winners</Text>}
+          {visible
             .filter((item) => item !== round)
             .map((item) => (
               <Button
@@ -280,6 +354,29 @@ function History({ circleId, request }: Omit<Props, 'playerId'>) {
               />
             ))}
         </>
+      )}
+      {setSharing && !failed && (
+        <View style={[s.quote, { backgroundColor: mint }]}>
+          <Text style={s.label}>
+            Winning lines · {consent ? 'You allow sharing' : 'Private by default'}
+          </Text>
+          <Text style={{ fontSize: 15, color: ink }}>
+            Allow this group to share winning lines from the standard deck without names. Everyone
+            must agree at the verdict and when sharing. Turning this off can’t recall copies.
+          </Text>
+          <Button
+            label={consent ? 'Stop sharing lines' : 'Allow line sharing'}
+            disabled={busy}
+            press={() =>
+              run(async () => {
+                const current = version.current;
+                await setSharing(!consent);
+                if (current === version.current) load();
+                return undefined;
+              })
+            }
+          />
+        </View>
       )}
     </View>
   );
@@ -303,8 +400,8 @@ const s = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#fff',
     padding: 8,
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
     flexShrink: 1,
   },

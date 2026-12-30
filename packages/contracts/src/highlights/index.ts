@@ -28,4 +28,4 @@ export interface Highlight {
 }
 export type ShareCard = { redacted: true } | { redacted: false; prompt: string; card: string };
 export type HighlightResponse =
-  { rounds: Highlight[] } | { round: Highlight } | { preview: ShareCard };
+  { rounds: Highlight[]; myConsent?: true } | { round: Highlight } | { preview: ShareCard };

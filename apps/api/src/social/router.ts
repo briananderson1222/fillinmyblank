@@ -7,12 +7,13 @@ import {
   groupJoin,
   identifier,
   page,
+  lineSharing,
   profileEdit,
   recover,
 } from '@fimb/contracts';
 import { Hono, type Context } from 'hono';
 import type { Store } from '../store.ts';
-import { checkLabel, type Clock, random, SocialError } from './model.ts';
+import { checkLabel, type Clock, random, SocialError, week } from './model.ts';
 
 export function secret() {
   return random.id() + random.id();
@@ -69,17 +70,37 @@ export function social(store: Store, clock: Clock, invited?: readonly string[]) 
     await store.recover(await hash(input.data.code), await hash(token));
     return c.json({ token }, 201);
   });
+  app.post('/friends/code', async (c) => {
+    const digest = await sessionDigest(c);
+    const now = clock();
+    await store.throttle(digest, 'invites', now);
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) =>
+      x.toString(16).padStart(2, '0'),
+    ).join('');
+    const expiresAt = now + week;
+    await store.friendCode(digest, { hash: await hash(code), expiresAt });
+    return c.json({ code, expiresAt }, 201);
+  });
+  app.delete('/friends/code', async (c) => {
+    await store.friendCode(await sessionDigest(c));
+    return c.body(null, 204);
+  });
   app.get('/friends', async (c) => {
     const input = page.safeParse(c.req.query());
     if (!input.success) return invalid(c);
-    return c.json(await store.friends(await sessionDigest(c), input.data));
+    return c.json(await store.friends(await sessionDigest(c), input.data, clock()));
   });
   app.post('/friends', async (c) => {
     const input = friendEdit.safeParse(await json(c));
     if (!input.success) return invalid(c);
     const digest = await sessionDigest(c);
     if (input.data.action === 'request') await store.throttle(digest, 'requests', clock());
-    await store.friend(digest, input.data, clock);
+    const edit = input.data;
+    await store.friend(
+      digest,
+      edit.action === 'request' ? { action: edit.action, codeHash: await hash(edit.code) } : edit,
+      clock,
+    );
     return c.body(null, 204);
   });
   app.post('/friends/report', async (c) => {
@@ -117,6 +138,18 @@ export function social(store: Store, clock: Clock, invited?: readonly string[]) 
     const session = await sessionDigest(c);
     await store.throttle(session, 'groups', clock());
     return c.json(await store.enter({ session, ...input.data }, clock), 201);
+  });
+  app.post('/groups/:id/sharing', async (c) => {
+    const id = identifier.safeParse(c.req.param('id'));
+    const input = lineSharing.safeParse(await json(c));
+    if (!id.success || !input.success) return invalid(c);
+    await store.group(
+      await sessionDigest(c),
+      id.data,
+      input.data.allow ? 'allowLines' : 'hideLines',
+      clock,
+    );
+    return c.body(null, 204);
   });
   for (const [method, path, action] of [
     ['GET', '/groups/:id', 'read'],

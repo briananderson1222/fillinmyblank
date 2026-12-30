@@ -11,10 +11,13 @@ export function highlightsClient(circleId: string, request: HighlightsRequest) {
   const path = `games/${encodeURIComponent(circleId)}/highlights`;
   const pending = new Set<string>();
   return {
-    async read(): Promise<Highlight[]> {
+    async history() {
       const result = await request(path);
-      if ('rounds' in result) return result.rounds;
+      if ('rounds' in result) return result;
       throw new Error('Missing results');
+    },
+    async read() {
+      return (await this.history()).rounds;
     },
     async change(round: Highlight, action: Exclude<HighlightAction, { kind: 'preview' }>) {
       if (pending.has(round.roundId)) return;
