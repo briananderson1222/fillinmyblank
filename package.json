@@ -25,7 +25,7 @@
     "lint": "biome lint --error-on-warnings . && prettier --check apps packages tests scripts",
     "licenses": "node scripts/licenses.mjs",
     "native:build": "npm run native -w @fimb/game",
-    "smoke": "tsx --test --test-concurrency=1 tests/web.smoke.ts tests/activity.smoke.ts tests/highlights.smoke.ts tests/shop.smoke.ts",
+    "smoke": "tsx --test --test-concurrency=1 tests/web.smoke.ts tests/activity.smoke.ts tests/highlights.smoke.ts tests/shop.smoke.ts tests/billing.smoke.ts",
     "ci": "npm run check && npm run web:build && npm run smoke && npm run native:build && npm run budgets",
     "budgets": "node scripts/budgets.mjs",
     "boundaries": "node scripts/boundaries.mjs"

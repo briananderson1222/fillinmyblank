@@ -1,3 +1,4 @@
+import type { Category, Safety } from './safety/model.ts';
 import type {
   Contacts,
   FriendEdit,
@@ -20,7 +21,9 @@ export interface Store {
   group(digest: string, id: string, action: GroupAction, clock: Clock): Promise<GroupInfo>;
   profile(digest: string, patch?: ProfileEdit): Promise<Profile>;
   friends(digest: string, page: Page): Promise<Contacts>;
-  friend(digest: string, edit: FriendEdit): Promise<void>;
+  friend(digest: string, edit: FriendEdit, clock: Clock): Promise<void>;
+  throttle(digest: string, category: Category, now: number): Promise<void>;
+  safety(digest: string, command: Safety, clock: Clock): Promise<void>;
   deleteProfile(digest: string, practice: boolean, clock: Clock): Promise<void>;
   recovery(digest: string, codeHash: string): Promise<void>;
   recover(codeHash: string, digest: string): Promise<void>;

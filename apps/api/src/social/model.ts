@@ -15,17 +15,21 @@ import {
   join,
   leave,
   RuleError,
+  safeLabel,
   startPractice,
   type Circle,
   type Random,
 } from '@fimb/engine';
 
 export class SocialError extends Error {
-  readonly status: 401 | 403 | 404;
-  constructor(status: 401 | 403 | 404, message: string) {
+  readonly status: 400 | 401 | 403 | 404 | 429;
+  constructor(status: 400 | 401 | 403 | 404 | 429, message: string) {
     super(message);
     this.status = status;
   }
+}
+export function checkLabel(value: string) {
+  if (!safeLabel(value)) throw new SocialError(400, 'Choose a different name or group title.');
 }
 export function missing(): never {
   throw new SocialError(404, 'Unavailable');
@@ -84,7 +88,11 @@ export function admit(group: Group | undefined, entry: Entry, actor: Actor, now:
         group.mode !== 'friends'))
   )
     return missing();
-  join(group.circle, actor.id, entry.name ?? actor.name, random);
+  // An older profile may predate label checks. Check the resolved name too.
+  const name = entry.name ?? actor.name;
+  checkLabel(name);
+  if (!entry.invite) checkLabel(group.title);
+  join(group.circle, actor.id, name, random);
   if (actor.practice) startPractice(group.circle, random);
   return group;
 }
@@ -148,6 +156,11 @@ export function feed(
     circleId: group.id,
     title: group.title,
     mode: group.mode,
+    canReportTitle:
+      group.title !== 'Friends' &&
+      (group.circle.titleAuthor ?? group.circle.players[0]?.id) !== profile.id
+        ? (true as const)
+        : undefined,
     inbox: view({ ...group, player: profile.id }, now),
   }));
   return {

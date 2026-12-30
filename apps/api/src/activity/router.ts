@@ -1,5 +1,7 @@
 import {
   notificationPreferences,
+  pushDevice,
+  removePushDevice,
   type ActivityFeed,
   type ActivityItem,
   type NotificationPreferences,
@@ -7,6 +9,14 @@ import {
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Pool } from 'pg';
+import { sessionDigest } from '../social/router.ts';
+import {
+  consentLifetime,
+  pushConfig,
+  registerDevice,
+  type PushSettings,
+  type PushConfig,
+} from './devices.ts';
 
 export interface ActivityViewer {
   playerId: string;
@@ -25,7 +35,12 @@ const defaults: NotificationPreferences = {
 const fields = `revision, reminders, digest, muted, zone AS "timeZone",
   quiet_start AS "quietStart", quiet_end AS "quietEnd"`;
 
-async function readFeed(db: Pool, viewer: ActivityViewer, now: number): Promise<ActivityFeed> {
+async function readFeed(
+  db: Pool,
+  viewer: ActivityViewer,
+  now: number,
+  config?: PushConfig,
+): Promise<ActivityFeed> {
   const prefs = await db.query<NotificationPreferences>(
     `SELECT ${fields} FROM activity_preferences WHERE player=$1`,
     [viewer.playerId],
@@ -39,7 +54,16 @@ async function readFeed(db: Pool, viewer: ActivityViewer, now: number): Promise<
      ORDER BY happened DESC, event_key DESC LIMIT 20`,
     [viewer.playerId, viewer.circleIds, now - 14 * 86400000, now],
   );
+  let push: ActivityFeed['push'];
+  if (config?.testers.includes(viewer.playerId)) {
+    const registered = await db.query(
+      'SELECT FROM push_devices WHERE player=$1 AND project=$2 AND app=$3 AND consented>$4',
+      [viewer.playerId, config.projectId, config.appId, now - consentLifetime],
+    );
+    push = { projectId: config.projectId, appId: config.appId, registered: !!registered.rowCount };
+  }
   return {
+    ...(push && { push }),
     preferences: prefs.rows[0] ?? defaults,
     items: feed.rows.map(({ kind, occurredAt, circleId }) =>
       circleId ? { kind, occurredAt, circleId } : { kind, occurredAt },
@@ -52,6 +76,7 @@ export function activityRouter(
   db: Pool,
   authorize: (request: Request) => Promise<ActivityViewer | undefined>,
   clock = Date.now,
+  settings: PushSettings = {},
 ) {
   const app = new Hono<{ Variables: { viewer: ActivityViewer } }>();
   app.use('*', async (c, next) => {
@@ -62,7 +87,42 @@ export function activityRouter(
     await next();
   });
   app.use('*', bodyLimit({ maxSize: 1024 }));
-  app.get('/', async (c) => c.json(await readFeed(db, c.get('viewer'), clock())));
+  app.get('/', async (c) =>
+    c.json(await readFeed(db, c.get('viewer'), clock(), pushConfig(settings))),
+  );
+  app.post('/device', async (c) => {
+    const { playerId } = c.get('viewer');
+    const config = pushConfig(settings);
+    if (!config?.testers.includes(playerId)) return c.json({ error: 'Push unavailable' }, 403);
+    const input = pushDevice.safeParse(await c.req.json().catch(() => null));
+    if (
+      !input.success ||
+      input.data.projectId !== config.projectId ||
+      input.data.appId !== config.appId
+    )
+      return c.json({ error: 'Check device settings' }, 400);
+    const result = await registerDevice(
+      db,
+      config,
+      playerId,
+      await sessionDigest(c),
+      input.data,
+      clock(),
+    );
+    if (!result) return c.json({ error: 'Refresh and check notification settings' }, 409);
+    return c.json(result);
+  });
+  // Revocation remains available with the kill switch on. An old installation
+  // or late permission response cannot revoke a replacement registration.
+  app.post('/device/remove', async (c) => {
+    const input = removePushDevice.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: 'Check device settings' }, 400);
+    await db.query('DELETE FROM push_devices WHERE player=$1 AND registration=$2', [
+      c.get('viewer').playerId,
+      input.data.registration,
+    ]);
+    return c.body(null, 204);
+  });
   app.post('/preferences', async (c) => {
     const input = notificationPreferences.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: 'Check notification settings' }, 400);

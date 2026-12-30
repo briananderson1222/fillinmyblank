@@ -1,10 +1,9 @@
 import type { HomeFeed, Inbox, Move, Session } from '@fimb/contracts';
+import { feedback } from './feedback';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-
-const origin =
-  process.env.EXPO_PUBLIC_API_URL ??
-  (__DEV__ ? 'http://127.0.0.1:8787' : 'https://api.fillinmyblank.com');
+import { origin } from './origin';
+import { report } from './diagnostics';
 const key = 'fimb.guest.v1';
 const practiceKey = 'fimb.practice.v1';
 export const readGuest = (practice = false) => {
@@ -38,26 +37,47 @@ export async function request<T>(
   payload?: unknown,
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = payload === undefined ? 'GET' : 'POST',
 ): Promise<T> {
-  const response = await fetch(`${origin}/v1/${path}`, {
-    method,
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(payload ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: payload ? JSON.stringify(payload) : undefined,
-  });
-  if (response.status === 401) {
-    if (!token) throw new Error('Invalid or already used recovery code.');
-    for (const listener of expiredListeners) listener(token);
-    throw new Expired('This guest session ended.');
+  // A lost response can follow a committed move. Never retry writes automatically.
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  const unavailable = () =>
+    new Error(
+      method === 'GET'
+        ? 'Can’t reach the game. Check your connection and refresh.'
+        : 'Couldn’t confirm that change. Check your connection and refresh before trying again.',
+    );
+  try {
+    const response = await fetch(`${origin}/v1/${path}`, {
+      method,
+      signal: controller.signal,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(payload ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+    }).catch(() => {
+      report('unreachable');
+      throw unavailable();
+    });
+    if (response.status >= 500) report('server');
+    if (response.status === 401) {
+      if (!token) throw new Error('Invalid or already used recovery code.');
+      for (const listener of expiredListeners) listener(token);
+      throw new Expired('This guest session ended.');
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      const message = body?.error ?? 'Unable to play. Try refreshing.';
+      if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
+      throw new Error(message);
+    }
+    if (response.status === 204) return undefined as T;
+    return await response.json().catch(() => {
+      throw unavailable();
+    });
+  } finally {
+    clearTimeout(timeout);
   }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    const message = body?.error ?? 'Unable to play. Try refreshing.';
-    if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
-    throw new Error(message);
-  }
-  return response.status === 204 ? (undefined as T) : response.json();
 }
 export const enter = (name: string, invite?: string) =>
   request<Session>('sessions', undefined, { name, invite });
@@ -79,9 +99,12 @@ export async function loadHome(token: string) {
   }
 }
 
-export const submit = (token: string, move: Move, circleId?: string) =>
-  request<Inbox>(
+export async function submit(token: string, move: Move, circleId?: string) {
+  const inbox = await request<Inbox>(
     circleId === undefined ? 'moves' : `games/${encodeURIComponent(circleId)}/moves`,
     token,
     move,
   );
+  feedback('confirmed');
+  return inbox;
+}

@@ -1,6 +1,7 @@
 import { enter, identifier, move } from '@fimb/contracts';
 import { RuleError } from '@fimb/engine';
 import { Hono, type Context } from 'hono';
+import { diagnostics } from './diagnostics.ts';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import type { Store } from './store.ts';
@@ -37,6 +38,7 @@ export function api(
     return c.json({ error: 'Try again later' }, 500);
   });
   if (!store) return app;
+  diagnostics(app, clock);
   app.route('/v1', social(store, clock, invited));
   app.post('/v1/sessions', async (c) => {
     const data = enter.safeParse(await json(c));

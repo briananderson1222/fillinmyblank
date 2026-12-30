@@ -58,3 +58,14 @@ export interface GroupInfo {
   invite: string;
   expiresAt?: number;
 }
+
+const reason = z.enum(['name', 'harassment', 'spam', 'unsafe']);
+export const contactReport = z.strictObject({ playerId: identifier, reason });
+export const groupSafety = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('report'), seat: identifier, reason }),
+  z.strictObject({ action: z.literal('reportTitle') }),
+  z.strictObject({ action: z.literal('block'), seat: identifier }),
+  z.strictObject({ action: z.literal('remove'), seat: identifier }),
+]);
+export type ContactReport = z.infer<typeof contactReport>;
+export type GroupSafety = z.infer<typeof groupSafety>;

@@ -5,6 +5,7 @@ export type GameMode = 'friends' | 'quick' | 'party';
 export interface HomeGame {
   circleId: string;
   title: string;
+  canReportTitle?: true;
   mode: GameMode;
   inbox: Inbox;
 }

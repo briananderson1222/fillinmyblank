@@ -1,0 +1,48 @@
+name: Daily editorial
+on:
+  schedule:
+    - cron: '17 13 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/api/src/daily/**
+      - packages/engine/src/evergreen.ts
+      - scripts/editorial/**
+      - .github/workflows/editorial.yml
+permissions:
+  contents: read
+jobs:
+  calendar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: >-
+          npm ci --workspace=@fimb/contracts --workspace=@fimb/engine
+          --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Check calendar changes against the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$BASE_SHA:apps/api/src/daily/releases.json" > "$RUNNER_TEMP/base.json"
+          node scripts/editorial/cli.ts validate "$RUNNER_TEMP/base.json"
+      - name: Discover upcoming events
+        if: github.event_name != 'pull_request'
+        id: discover
+        run: node scripts/editorial/cli.ts discover > "$RUNNER_TEMP/drafts.json"
+      - name: Save drafts for manual review, including partial results
+        if: always() && (steps.discover.outcome == 'success' || steps.discover.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daily-drafts
+          path: ${{ runner.temp }}/drafts.json
+          retention-days: 7
+          if-no-files-found: error

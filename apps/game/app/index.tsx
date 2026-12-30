@@ -1,5 +1,13 @@
 import { type ComponentRef, useCallback, useEffect, useState, useRef } from 'react';
-import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import {
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StatusBar,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DeleteAccount, PrivacyLink } from '../src/social/Privacy';
 import { Guide, PracticeGuide } from '../src/guide';
@@ -7,6 +15,7 @@ import { Crown } from '../src/crown';
 import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
 import { Button, SeatPanel, s } from '../src/home/play';
 import { Dashboard } from '../src/home/dashboard';
+import { pastedInvite, useInvitation } from '../src/social/Invites';
 import { useSession } from '../src/home/use-session';
 
 export default function Home() {
@@ -42,13 +51,65 @@ export default function Home() {
   useEffect(() => {
     if (deleting && session.deleted) cancel();
   }, [cancel, deleting, session.deleted]);
-  const start = () => session.start(name.trim(), invite.trim() || undefined);
+  const { pending, dismiss } = useInvitation(deleting || session.deleted, top);
+  const joining = pending || pastedInvite(invite);
+  const start = () => session.start(name.trim(), joining || undefined, dismiss);
   return (
     <SafeAreaView style={s.screen}>
-      <ScrollView ref={scroll} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+      <StatusBar barStyle="light-content" />
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={s.page}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets
+        indicatorStyle="white"
+        refreshControl={
+          Platform.OS !== 'web' && guest && !guest.solo && !deleting ? (
+            <RefreshControl
+              refreshing={operation === 'refresh'}
+              enabled={!busy}
+              onRefresh={() => refresh(true)}
+              tintColor={mint}
+              colors={[mint, gold]}
+              progressBackgroundColor="#142736"
+            />
+          ) : undefined
+        }
+      >
         <Text style={s.logo}>
           FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
         </Text>
+        {!deleting && pending !== undefined && (
+          <View style={[s.seat, { backgroundColor: paper }]}>
+            <Text accessibilityRole="header" style={s.h2}>
+              {pending ? 'Private invitation' : 'Invalid invite link'}
+            </Text>
+            <Text style={s.body}>
+              {!pending
+                ? 'Ask the owner for a fresh link.'
+                : guest?.solo
+                  ? 'Exit practice to join your friends.'
+                  : guest
+                    ? 'Join only if you know the sender. Group members will see your nickname.'
+                    : 'Enter your nickname below to join or recover your profile first.'}
+            </Text>
+            {!!pending && guest && view && 'games' in view && (
+              <Button
+                title={`Join as ${view.profile.name}`}
+                color={gold}
+                disabled={busy}
+                act={() =>
+                  session.join(pending, () => {
+                    dismiss();
+                    top();
+                  })
+                }
+              />
+            )}
+            <Button title="Dismiss invite" act={dismiss} disabled={busy} />
+          </View>
+        )}
         {session.deleted && (
           <Text accessibilityRole="alert" style={s.light}>
             Account permanently deleted.
@@ -96,25 +157,33 @@ export default function Home() {
             <TextInput
               style={s.field}
               placeholder="Your nickname"
+              autoCorrect={false}
+              autoCapitalize="words"
+              returnKeyType="done"
               accessibilityLabel="Nickname"
               maxLength={20}
               value={name}
               onChangeText={setName}
               placeholderTextColor="#54636c"
             />
-            <TextInput
-              style={s.field}
-              placeholder="Invite code (optional)"
-              accessibilityLabel="Invite code"
-              autoCapitalize="none"
-              value={invite}
-              onChangeText={setInvite}
-              placeholderTextColor="#54636c"
-            />
+            {!pending && (
+              <TextInput
+                style={s.field}
+                placeholder="Invite code (optional)"
+                accessibilityLabel="Invite code"
+                autoCapitalize="none"
+                value={invite}
+                onChangeText={setInvite}
+                placeholderTextColor="#54636c"
+              />
+            )}
+            {!pending && !!invite.trim() && !joining && (
+              <Text style={s.light}>Paste a valid invite link or code.</Text>
+            )}
             <Button
-              title={invite.trim() ? 'Join friends →' : 'Start a game →'}
+              title={joining ? 'Join friends →' : 'Start a game →'}
               act={start}
-              disabled={busy || !name.trim()}
+              disabled={busy || !name.trim() || (!!invite.trim() && !joining)}
               color={gold}
             />
             <Text style={s.light}>

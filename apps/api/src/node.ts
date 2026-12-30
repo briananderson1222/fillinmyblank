@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { billingRouter } from './billing/index.ts';
 import { connect } from './pool.ts';
 import { api } from './http.ts';
 import { pilot } from './pilot.ts';
@@ -16,10 +17,18 @@ const app = pool
       {
         MATCHING_PLAYERS: process.env.MATCHING_PLAYERS,
         MATCHING_QUEUE: process.env.MATCHING_QUEUE,
+        ACTIVITY_DELIVERY: process.env.ACTIVITY_DELIVERY,
+        ACTIVITY_TESTER_IDS: process.env.ACTIVITY_TESTER_IDS,
+        PUSH_APP_ID: process.env.PUSH_APP_ID,
+        PUSH_PROJECT_ID: process.env.PUSH_PROJECT_ID,
+        PUSH_STORAGE_KEY: process.env.PUSH_STORAGE_KEY,
+        EXPO_ACCESS_TOKEN: process.env.EXPO_ACCESS_TOKEN,
       },
       local,
     )
   : api(new Memory(), local);
+if (pool && process.env.BILLING_MODE === 'sandbox')
+  app.route('/', billingRouter(pool, process.env));
 const server = serve(
   {
     fetch: app.fetch,

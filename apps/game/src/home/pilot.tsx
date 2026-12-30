@@ -35,7 +35,7 @@ export function Shop({ feed, token, back }: Props) {
     (command?: ShopCommand) => request<ShopView>('shop', token, command),
     [token],
   );
-  return <ShopScreen playerId={feed.profile.id} request={send} onClose={back} />;
+  return <ShopScreen token={token} playerId={feed.profile.id} request={send} onClose={back} />;
 }
 export function Activity({ feed, token, openGame, refresh }: Props) {
   return (

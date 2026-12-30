@@ -53,10 +53,13 @@ jobs:
         run: npx expo install --check
       - name: Verify Node, Postgres, Worker and Expo exports
         run: npm run ci
+      - name: Check promo demo, accessibility, privacy and page budgets
+        run: node site/check.mjs
       - name: Assemble tested release
         if: github.event_name == 'push'
         run: |
           mkdir -p release
+          cp -R site/dist release/promo
           cp -R apps/game/dist release/web
           cp apps/api/dist/worker.js release/
           cp -R apps/api/migrations release/

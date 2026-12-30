@@ -1,3 +1,4 @@
+import { ConfirmBlock, ReportOptions } from '../safety';
 import type { Contact, Contacts, FriendEdit, Profile } from '@fimb/contracts';
 import { useState, useEffect, useCallback } from 'react';
 import { Pressable, TextInput, Text, View, StyleSheet } from 'react-native';
@@ -26,7 +27,15 @@ const titles = {
   friends: 'Friend',
   blocked: 'Blocked',
 };
-export function Friends({ token }: { token: string }) {
+export function Friends({
+  token,
+  refresh: refreshHome,
+}: {
+  token: string;
+  refresh: () => Promise<void>;
+}) {
+  const [confirm, setConfirm] = useState<{ player: string; action: 'report' | 'block' }>();
+  const [sent, setSent] = useState(false);
   const [profile, setProfile] = useState<Profile>();
   const [page, setPage] = useState<Contacts>();
   const [id, setId] = useState('');
@@ -62,9 +71,15 @@ export function Friends({ token }: { token: string }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  function change(playerId: string, action: FriendEdit['action']) {
+  function change(playerId: string, action: FriendEdit['action'], confirmed = false) {
+    if (action === 'block' && !confirmed) {
+      setConfirm({ player: playerId, action });
+      return;
+    }
     return run(async () => {
       await request('friends', token, { playerId, action } satisfies FriendEdit);
+      setConfirm(undefined);
+      if (action === 'block') await refreshHome();
       setId('');
       await read();
     });
@@ -94,57 +109,98 @@ export function Friends({ token }: { token: string }) {
       <Text style={s.text}>
         Share your player ID privately. Friends still need an invitation to join a group.
       </Text>
-      {profile && (
-        <>
-          <Text selectable style={s.code}>
-            {profile.id}
-          </Text>
-          {button(profile.requests ? 'Pause friend requests' : 'Allow friend requests', () =>
-            run(async () =>
-              setProfile(
-                await request<Profile>('profile', token, { requests: !profile.requests }, 'PATCH'),
-              ),
-            ),
-          )}
-        </>
+      {sent && (
+        <Text accessibilityLiveRegion="polite" style={s.text}>
+          Report sent for private review.
+        </Text>
       )}
-      <TextInput
-        style={s.field}
-        value={id}
-        editable={!busy}
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholder="Friend’s player ID"
-        accessibilityLabel="Friend’s player ID"
-        onChangeText={setId}
-      />
-      <View style={s.row}>
-        {button('Send request', () => change(id.trim(), 'request'), !id.trim())}
-        {button('Block by ID', () => change(id.trim(), 'block'), !id.trim())}
-      </View>
       {error && (
         <Text accessibilityRole="alert" style={s.text}>
           {error}
         </Text>
       )}
-      {button('Refresh friends', refresh)}
-      {page?.contacts.length === 0 && <Text style={s.text}>No requests or friends yet.</Text>}
-      {page?.contacts.map((person) => (
-        <View key={person.id} style={s.card}>
-          <Text style={s.label}>{person.name || `Player ${person.id.slice(-6)}`}</Text>
-          <Text style={s.text}>{titles[person.status]}</Text>
+      {confirm ? (
+        <>
+          <Text style={s.label}>
+            {page?.contacts.find((p) => p.id === confirm.player)?.name ||
+              `Player ${confirm.player.slice(-6)}`}
+          </Text>
+          {confirm.action === 'block' ? (
+            <ConfirmBlock
+              busy={busy}
+              cancel={() => setConfirm(undefined)}
+              confirm={() => change(confirm.player, 'block', true)}
+            />
+          ) : (
+            <ReportOptions
+              busy={busy}
+              cancel={() => setConfirm(undefined)}
+              send={(reason) =>
+                run(async () => {
+                  await request('friends/report', token, { playerId: confirm.player, reason });
+                  setConfirm(undefined);
+                  setSent(true);
+                })
+              }
+            />
+          )}
+        </>
+      ) : (
+        <>
+          {profile && (
+            <>
+              <Text selectable style={s.code}>
+                {profile.id}
+              </Text>
+              {button(profile.requests ? 'Pause friend requests' : 'Allow friend requests', () =>
+                run(async () =>
+                  setProfile(
+                    await request<Profile>(
+                      'profile',
+                      token,
+                      { requests: !profile.requests },
+                      'PATCH',
+                    ),
+                  ),
+                ),
+              )}
+            </>
+          )}
+          <TextInput
+            style={s.field}
+            value={id}
+            editable={!busy}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="Friend’s player ID"
+            accessibilityLabel="Friend’s player ID"
+            onChangeText={setId}
+          />
           <View style={s.row}>
-            {actions[person.status].map(([label, action]) =>
-              button(label, () => change(person.id, action)),
-            )}
+            {button('Send request', () => change(id.trim(), 'request'), !id.trim())}
+            {button('Block by ID', () => change(id.trim(), 'block'), !id.trim())}
           </View>
-        </View>
-      ))}
-      {page?.nextCursor && button('Next friends', () => run(() => read(page.nextCursor)))}
-      <Text style={s.text}>
-        Blocking ends the friendship and prevents new shared groups. Leave an existing group to stop
-        playing together.
-      </Text>
+          {button('Refresh friends', refresh)}
+          {page?.contacts.length === 0 && <Text style={s.text}>No requests or friends yet.</Text>}
+          {page?.contacts.map((person) => (
+            <View key={person.id} style={s.card}>
+              <Text style={s.label}>{person.name || `Player ${person.id.slice(-6)}`}</Text>
+              <Text style={s.text}>{titles[person.status]}</Text>
+              <View style={s.row}>
+                {person.status !== 'blocked' &&
+                  button('Report player', () => {
+                    setSent(false);
+                    setConfirm({ player: person.id, action: 'report' });
+                  })}
+                {actions[person.status].map(([label, action]) =>
+                  button(label, () => change(person.id, action)),
+                )}
+              </View>
+            </View>
+          ))}
+          {page?.nextCursor && button('Next friends', () => run(() => read(page.nextCursor)))}
+        </>
+      )}
     </View>
   );
 }

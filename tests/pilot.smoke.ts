@@ -71,9 +71,13 @@ test(
     await button(guest, 'Send request').click();
     await expect(guest.getByText('Request sent')).toBeVisible();
     await button(peer, 'Refresh friends').click();
+    await button(peer, 'Report player').click();
+    await button(peer, 'Spam').click();
+    await expect(peer.getByText('Report sent for private review.')).toBeVisible();
     await button(peer, 'Accept').click();
     await expect(button(peer, 'Remove friend')).toBeVisible();
     await button(peer, 'Block').click();
+    await button(peer, 'Confirm block').click();
     await expect(button(peer, 'Unblock')).toBeVisible();
     await button(peer, 'Unblock').click();
     await expect(peer.getByText(/No requests/)).toBeVisible();
@@ -230,5 +234,101 @@ test(
     await expect(web.getByPlaceholder('Your nickname')).toBeVisible();
     await expect(web.getByText(/Spruce/)).toHaveCount(0);
     expect((await pool.query('SELECT FROM players')).rowCount).toBe(0);
+  },
+);
+
+test(
+  'report then remove a member from group safety on a narrow screen',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool);
+    const { context, button } = await pilotBrowser(t, () => app);
+    const start = async (name: string, invite?: string) => {
+      const res = await app.request('/v1/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, invite }),
+      });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as Session).token;
+    };
+    const token = await start('Owner');
+    const headers = { authorization: `Bearer ${token}` };
+    const feed = (await (await app.request('/v1/home', { headers })).json()) as HomeFeed;
+    await start('Friend', feed.games[0].inbox.invite);
+    const page = await context.newPage();
+    await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), token);
+    await page.goto('https://fillinmyblank.com/');
+    await button(page, /Profile & invites/).click();
+    await button(page, 'Group safety').click();
+    await button(page, 'Friend').click();
+    await button(page, 'Report player').click();
+    await button(page, 'Harassment').click();
+    await expect(page.getByText('Report sent for private review.')).toBeVisible();
+    await button(page, 'Remove from group').click();
+    await button(page, 'Cancel').click();
+    await button(page, 'Friend').click();
+    await button(page, 'Remove from group').click();
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await button(page, 'Confirm removal').click();
+    await button(page, /Profile & invites/).click();
+    await expect(button(page, 'Create invite')).toBeVisible();
+    expect((await pool.query('SELECT FROM safety_reports')).rowCount).toBe(1);
+    expect((await pool.query('SELECT FROM safety_removals')).rowCount).toBe(1);
+  },
+);
+
+test(
+  'private links scrub the address bar and require a deliberate join for each account',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool);
+    const { context, button } = await pilotBrowser(t, () => app);
+    const origin = 'https://fillinmyblank.com/';
+    const create = await app.request('/v1/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Owner' }),
+    });
+    const owner = (await create.json()) as Session;
+    const home = await app.request('/v1/home', {
+      headers: { authorization: `Bearer ${owner.token}` },
+    });
+    const code = ((await home.json()) as HomeFeed).games[0].inbox.invite;
+    expect(code).toBeTruthy();
+    const link = `${origin}#join=${code}`;
+    const p = await context.newPage();
+    const leaks: string[] = [];
+    p.on('request', (r) => {
+      if (r.url().includes(code) || JSON.stringify(r.headers()).includes(code))
+        leaks.push('url or header');
+      if (r.postData()?.includes(code)) leaks.push(new URL(r.url()).pathname);
+    });
+    await p.goto(link);
+    await expect(button(p, 'Dismiss invite')).toBeVisible();
+    await expect(p).toHaveURL(origin);
+    await button(p, 'Dismiss invite').click();
+    await p.getByPlaceholder('Your nickname').fill('Buddy');
+    await button(p, /Start a game/).click();
+    await expect(button(p, /Profile & invites/)).toBeVisible();
+    await p.evaluate((url) => {
+      location.href = url;
+    }, link);
+    await expect(button(p, 'Join as Buddy')).toBeVisible();
+    expect(leaks).toEqual([]);
+    await button(p, 'Join as Buddy').click();
+    await expect(button(p, 'Dismiss invite')).toHaveCount(0);
+    expect(leaks).toEqual(['/v1/groups/join']);
+    const fresh = await context.newPage();
+    await fresh.goto(link);
+    await fresh.getByPlaceholder('Your nickname').fill('Guest');
+    await button(fresh, /Join friends/).click();
+    await expect(button(fresh, /Profile & invites/)).toBeVisible();
+    await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
+    await fresh.goto(`${origin}?delete=1#join=${code}`);
+    await expect(fresh).toHaveURL(`${origin}?delete=1`);
+    await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
   },
 );

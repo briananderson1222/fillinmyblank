@@ -69,7 +69,13 @@ export {
 } from './matching/index.ts';
 export {
   notificationPreferences,
+  pushDevice,
+  removePushDevice,
+  type PushDevice,
+  type PushRegistration,
   type NotificationPreferences,
   type ActivityItem,
   type ActivityFeed,
 } from './activity.ts';
+export * from './billing.ts';
+export * from './diagnostics.ts';

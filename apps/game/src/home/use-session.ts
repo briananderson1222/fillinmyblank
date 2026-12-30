@@ -15,6 +15,7 @@ import {
   saveGuest,
   submit,
 } from '../client';
+import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
 import { type Snapshot, updateGame } from './feed';
 
@@ -48,6 +49,7 @@ export function useSession() {
       moves.current = new Map();
       setPending(new Map());
       await saveGuest(null, solo);
+      if (!solo) await forgetPush().catch(() => {});
     },
     [cache, publish],
   );
@@ -145,10 +147,11 @@ export function useSession() {
   }, [refresh]);
   useEffect(() => () => cache.clear(), [cache]);
 
-  const start = (name: string, invite?: string) =>
+  const start = (name: string, invite?: string, joined?: () => void) =>
     run(async () => {
       const session = await enter(name, invite);
       await saveGuest(session.token);
+      joined?.();
       await restore(true, []);
     });
   const join = (invite: string, joined: () => void) =>

@@ -1,3 +1,15 @@
+import {
+  bucket,
+  contactCase,
+  groupCase,
+  limited,
+  memberTarget,
+  quotas,
+  separate,
+  type Category,
+  type Report,
+  type Safety,
+} from '../safety/model.ts';
 import type { FriendEdit, Page, ProfileEdit } from '@fimb/contracts';
 import type { GameEvent } from '../events.ts';
 import type { Edit, Store } from '../store.ts';
@@ -27,6 +39,7 @@ import {
 type Player = Actor & {
   home?: string;
   memberships: Set<string>;
+  limits: Map<Category, { hour: number; attempts: number }>;
   recovery?: string;
   session: string;
 };
@@ -40,6 +53,8 @@ export class Memory implements Store {
   private invites = new Map<string, string>();
   private codes = new Map<string, Player>();
   private pairs = new Map<string, Relation>();
+  private reports = new Map<string, Report>();
+  private removals = new Map<string, Set<string>>();
   private readonly record?: (facts: GameEvent[]) => void;
   constructor(record?: (facts: GameEvent[]) => void) {
     this.record = record;
@@ -57,12 +72,14 @@ export class Memory implements Store {
           practice: !!guest.practice,
           session,
           memberships: new Set(),
+          limits: new Map(),
         }
       : this.actor(session);
     const now = clock();
     const group = invite
       ? structuredClone(this.circles.get(this.invites.get(invite) ?? ''))
       : newGroup(entry, now);
+    if (group && this.removals.get(group.id)?.has(actor.id)) return missing();
     if (group?.circle.players.some((p) => blocked(this.pairs.get(key(actor.id, p.id)))))
       return missing();
     const row = admit(group, entry, actor, now);
@@ -114,7 +131,7 @@ export class Memory implements Store {
     if (row.circle.players.length) {
       this.circles.set(id, row);
       if (row.invite) this.invites.set(row.invite, id);
-    } else this.circles.delete(id);
+    } else this.drop(id);
     return info(row, actor.id, now);
   }
   async profile(digest: string, patch?: ProfileEdit) {
@@ -136,7 +153,62 @@ export class Memory implements Store {
       });
     return contacts(id, rows, page);
   }
-  async friend(digest: string, edit: FriendEdit) {
+  private drop(id: string) {
+    this.circles.delete(id);
+    this.removals.delete(id);
+    for (const [key, report] of this.reports) if (report.circle === id) this.reports.delete(key);
+  }
+  async throttle(digest: string, category: Category, now: number) {
+    const { limits } = this.actor(digest);
+    const hour = bucket(now);
+    const prior = limits.get(category);
+    const attempts = prior?.hour === hour ? prior.attempts + 1 : 1;
+    if (attempts > quotas[category]) return limited();
+    limits.set(category, { hour, attempts });
+  }
+  private depart(group: Group, player: string, revoke: boolean, now: number) {
+    const actor = this.players.get(player) ?? missing();
+    if (revoke && group.invite) this.invites.delete(group.invite);
+    separate(group, player, revoke, now);
+    actor.memberships.delete(group.id);
+    if (actor.home === group.id) actor.home = [...actor.memberships].sort()[0];
+    this.circles.set(group.id, group);
+  }
+  async safety(digest: string, command: Safety, clock: Clock) {
+    const actor = this.actor(digest);
+    const now = clock();
+    let report: Report;
+    if ('circleId' in command) {
+      const row = this.lookup(digest, command.circleId);
+      if (command.action === 'block' || command.action === 'remove') {
+        const target = memberTarget(row, command).id;
+        if (command.action === 'block')
+          return this.friend(digest, { action: 'block', playerId: target }, clock);
+        this.depart(row, target, true, now);
+        const bans = this.removals.get(row.id) ?? new Set<string>();
+        this.removals.set(row.id, bans.add(target));
+        return;
+      }
+      report = groupCase(row, command, now);
+    } else {
+      report = contactCase(
+        actor.id,
+        this.players.get(command.playerId),
+        this.pairs.get(key(actor.id, command.playerId)),
+        command.reason,
+        now,
+      );
+    }
+    const id = JSON.stringify([
+      report.reporter,
+      report.subject,
+      report.circle,
+      report.kind,
+      bucket(now),
+    ]);
+    if (!this.reports.has(id)) this.reports.set(id, report);
+  }
+  async friend(digest: string, edit: FriendEdit, clock: Clock) {
     const actor = this.actor(digest);
     const pair = key(actor.id, edit.playerId);
     const next = transition(
@@ -145,6 +217,15 @@ export class Memory implements Store {
       edit.action,
       this.pairs.get(pair),
     );
+    if (edit.action === 'block') {
+      const now = clock();
+      for (const id of actor.memberships) {
+        const group = this.circles.get(id);
+        if (!group?.circle.players.some((p) => p.id === edit.playerId)) continue;
+        const owner = group.circle.players[0].id === actor.id;
+        this.depart(group, owner ? edit.playerId : actor.id, owner, now);
+      }
+    }
     if (next) this.pairs.set(pair, next);
     else this.pairs.delete(pair);
   }
@@ -155,9 +236,12 @@ export class Memory implements Store {
     for (const group of this.circles.values()) {
       if (group.circle.bots && !actor.memberships.has(group.id)) continue;
       const invite = group.invite;
-      if (eraseGroup(group, actor.id, now)) this.circles.delete(group.id);
+      if (eraseGroup(group, actor.id, now)) this.drop(group.id);
       if (invite && !group.invite) this.invites.delete(invite);
     }
+    for (const bans of this.removals.values()) bans.delete(actor.id);
+    for (const [id, report] of this.reports)
+      if (report.reporter === actor.id || report.subject === actor.id) this.reports.delete(id);
     for (const other of this.players.keys()) this.pairs.delete(key(actor.id, other));
     if (actor.recovery) this.codes.delete(actor.recovery);
     this.players.delete(actor.id);

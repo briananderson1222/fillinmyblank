@@ -1,20 +1,78 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { toggle } from './feedback';
+import { usePreferences } from './feedback/preferences';
+import { useDismissOnBack } from './feedback/back';
 import type { Inbox } from '@fimb/contracts';
 import { gold, ink, mint, paper } from './card-motion';
 
+const controls = [
+  ['sound', 'Card sounds'],
+  ['haptics', 'Haptic taps'],
+  ['reduce', 'Always reduce motion'],
+  ['diagnostics', 'Share app diagnostics'],
+] as const;
+
+export function FeedbackSettings() {
+  const prefs = usePreferences();
+  return (
+    <View style={s.panel}>
+      <Text accessibilityRole="header" style={s.title}>
+        Game feedback
+      </Text>
+      <Text style={s.copy}>
+        These settings apply to this device. We always respect your system’s reduced motion setting.
+      </Text>
+      {controls.map(([key, label]) => (
+        <Pressable
+          key={key}
+          accessibilityRole="switch"
+          accessibilityLabel={label}
+          aria-checked={prefs[key]}
+          onPress={() => toggle(key)}
+          style={s.control}
+        >
+          <Text style={[s.tabName, { flex: 1 }]}>{label}</Text>
+          <Text style={[s.state, prefs[key] && { backgroundColor: mint }]}>
+            {prefs[key] ? 'On' : 'Off'}
+          </Text>
+        </Pressable>
+      ))}
+      <Text style={s.copy}>
+        Optional diagnostics send launch and error categories with platform and build to the game
+        service. No names, cards or error text. Switch off to stop.
+      </Text>
+      <Text style={s.copy}>Haptics depend on your device. Turn on a sound or tap to try it.</Text>
+    </View>
+  );
+}
+
 export function Guide() {
-  const [open, setOpen] = useState(false);
+  const [panel, show] = useState<'guide' | 'settings'>();
+  useDismissOnBack(!!panel, () => show(undefined));
+  const open = panel === 'guide';
+  const settings = panel === 'settings';
   return (
     <View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
-        style={s.help}
-      >
-        <Text style={s.link}>{open ? 'Hide instructions ↑' : 'How to play ↓'}</Text>
-      </Pressable>
+      <View style={s.links}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          onPress={() => show(open ? undefined : 'guide')}
+          style={s.help}
+        >
+          <Text style={s.link}>{open ? 'Hide instructions ↑' : 'How to play ↓'}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: settings }}
+          onPress={() => show(settings ? undefined : 'settings')}
+          style={s.help}
+        >
+          <Text style={s.link}>{settings ? 'Hide feedback ↑' : 'Game feedback ↓'}</Text>
+        </Pressable>
+      </View>
+      {settings && <FeedbackSettings />}
       {open && (
         <View style={s.panel}>
           <Text style={s.title}>One judge per blank</Text>
@@ -53,6 +111,7 @@ export function PracticeGuide({
   index: number;
   select: (i: number) => void;
 }) {
+  useDismissOnBack(!!box.practice && index !== 0, () => select(0));
   if (!box.practice) return null;
   const seat = box.seats[index];
   const other = box.seats.findIndex((s) => !s.mine && !s.last);
@@ -103,6 +162,17 @@ export function PracticeGuide({
   );
 }
 const s = StyleSheet.create({
+  links: { flexDirection: 'row', justifyContent: 'space-evenly', flexWrap: 'wrap', columnGap: 12 },
+  control: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8 },
+  state: {
+    color: ink,
+    fontWeight: '900',
+    backgroundColor: '#eeeae3',
+    borderRadius: 12,
+    paddingVertical: 6,
+    minWidth: 52,
+    textAlign: 'center',
+  },
   help: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   link: { fontWeight: '800', color: mint, fontSize: 16 },
   panel: { backgroundColor: paper, borderRadius: 18, padding: 16, gap: 10 },
