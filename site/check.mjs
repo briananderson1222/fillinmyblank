@@ -5,7 +5,8 @@ import { gzipSync } from 'node:zlib';
 import { chromium, expect } from '@playwright/test';
 import './build.mjs';
 
-const origin = 'https://fillinmyblank.app';
+const origin = 'https://fillinmyblank.com';
+const game = 'https://game.fillinmyblank.com/';
 const root = join(import.meta.dirname, 'dist');
 const files = new Map();
 for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
@@ -58,7 +59,7 @@ assert.equal(headers['Referrer-Policy'], 'no-referrer');
 const errors = [];
 const browser = await chromium.launch({ channel: 'chrome' });
 
-async function open(options = {}) {
+async function open(options = {}, site = origin) {
   const page = await browser.newPage({
     viewport: { width: 320, height: 640 },
     reducedMotion: 'reduce',
@@ -75,7 +76,7 @@ async function open(options = {}) {
     const req = route.request();
     const { origin: host, pathname, search } = new URL(req.url());
     if (
-      host !== origin ||
+      host !== site ||
       search ||
       req.method() !== 'GET' ||
       !files.has(pathname) ||
@@ -88,7 +89,7 @@ async function open(options = {}) {
     const path = join(root, pathname, pathname.endsWith('/') ? 'index.html' : '');
     return route.fulfill({ path, headers });
   });
-  await page.goto(origin);
+  await page.goto(site);
   await page.evaluate(() => document.fonts.ready);
   return page;
 }
@@ -179,8 +180,11 @@ try {
     await page.goto(origin + path);
     await expect(page.locator('h1')).toHaveCount(1);
     await expect(page.locator('form,input,textarea,iframe,[contenteditable]')).toHaveCount(0);
-    const game = 'https://fillinmyblank.com/';
-    await expect(page.locator('header .play')).toHaveAttribute('href', game);
+    const play = page.locator(path === '/' ? '.copy .cta' : 'header .play');
+    await expect(play).toHaveAccessibleName('Play now');
+    await expect(play).toHaveAttribute('href', game);
+    if (path === '/support/')
+      await expect(page.getByRole('link', { name: 'Open the game' })).toHaveAttribute('href', game);
     if (path === '/privacy/')
       await expect(page.getByRole('link', { name: 'Delete my account' })).toHaveAttribute(
         'href',
@@ -189,7 +193,8 @@ try {
     for (const href of await page.locator('a').evaluateAll((links) => links.map((a) => a.href))) {
       if (
         href === game ||
-        (path === '/privacy/' && href === 'https://policies.google.com/technologies/partner-sites') ||
+        (path === '/privacy/' &&
+          href === 'https://policies.google.com/technologies/partner-sites') ||
         (path === '/privacy/' && href === game + '?delete=1') ||
         (['/support/', '/privacy/'].includes(path) && href === 'mailto:hello@kontourai.io')
       )
@@ -231,13 +236,20 @@ try {
   await keyboard.keyboard.press('Enter');
   await expect(keyboard.locator('.choices button').first()).toBeFocused();
 
-  const fallback = await open({ javaScriptEnabled: false });
+  const alias = 'https://fillinmyblank.app';
+  const fallback = await open({ javaScriptEnabled: false }, alias);
   await expect(fallback.locator('#go')).toBeHidden();
-  await fallback.locator('.copy a').click();
-  await expect(fallback).toHaveURL(origin + '/#how');
+  await expect(fallback.locator('link[rel=canonical]')).toHaveAttribute('href', origin + '/');
+  await expect(fallback.locator('.copy a')).toHaveAttribute('href', game);
+  await fallback.locator('header .play').click();
+  await expect(fallback).toHaveURL(alias + '/#how');
   await fallback.getByRole('link', { name: 'Game help' }).click();
   await fallback.getByRole('link', { name: /full privacy policy/ }).click();
   await expect(fallback.getByRole('heading', { name: 'How to delete your account' })).toBeVisible();
+  await expect(fallback.getByRole('link', { name: 'Delete my account' })).toHaveAttribute(
+    'href',
+    game + '?delete=1',
+  );
   assert.deepEqual(errors, []);
   console.log(
     'Demo, keyboard, motion, layout, no-JS navigation, privacy and metadata checks passed.',

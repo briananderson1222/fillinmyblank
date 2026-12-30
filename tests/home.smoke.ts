@@ -52,7 +52,7 @@ async function browserFixture(
   t: TestContext,
   handle: (route: Route, url: URL) => Promise<void>,
   guestToken = 'local',
-  gameOrigin = 'https://fillinmyblank.com',
+  gameOrigin = 'https://game.fillinmyblank.com',
   freezeTime = false,
 ) {
   const browser = await chromium.launch({ channel: 'chrome' });
@@ -226,7 +226,7 @@ test('independent circles accept a verdict and a delayed play in reverse order',
     ['/v1/games/two/moves', { kind: 'crown', seat: 'mine', answer: 'choice' }],
   ]);
   expect(reads).toBe(1);
-  expect(page.url()).toBe('https://fillinmyblank.com/');
+  expect(page.url()).toBe('https://game.fillinmyblank.com/');
 });
 
 test('paged groups, conflict recovery and session expiry never replay on legacy routes', async (t) => {

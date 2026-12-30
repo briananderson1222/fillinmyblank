@@ -18,7 +18,7 @@ export async function signedProviders() {
     APPLE_TEAM_ID: 'team',
     APPLE_SERVICE_ID: 'com.example.game',
     APPLE_PRIVATE_KEY: await exportPKCS8(apple.privateKey),
-    IDENTITY_WEB_ORIGIN: 'https://fillinmyblank.com',
+    IDENTITY_WEB_ORIGIN: 'https://game.fillinmyblank.com',
     IDENTITY_API_ORIGIN: 'https://api.fillinmyblank.com',
   };
   const fixture = {

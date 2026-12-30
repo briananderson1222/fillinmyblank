@@ -14,15 +14,7 @@ export function useInvitation(disabled: boolean, top: () => void) {
   useEffect(() => {
     let active = true;
     function accept(url: string) {
-      if (
-        !active ||
-        !(
-          url.startsWith('fillinmyblank://join#') ||
-          url.startsWith(`${origin}/#join=`) ||
-          url.startsWith(`${origin}/join#join=`)
-        )
-      )
-        return;
+      if (!active || !url.startsWith(`${origin}/join#join=`)) return;
       if (!disabled) {
         setPending(inviteCode(url, origin) ?? '');
         top();

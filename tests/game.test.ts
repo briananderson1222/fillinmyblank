@@ -11,6 +11,21 @@ import { postgres } from '../apps/api/src/postgres.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import worker from '../apps/api/src/worker.ts';
 
+test('production API allows browser access from the game and excludes the landing sites', async () => {
+  const app = api();
+  const game = 'https://game.fillinmyblank.com';
+  for (const origin of [game, 'https://fillinmyblank.com', 'https://fillinmyblank.app']) {
+    const response = await app.request('/v1/home', {
+      method: 'OPTIONS',
+      headers: { origin, 'access-control-request-method': 'GET' },
+    });
+    assert.equal(
+      response.headers.get('access-control-allow-origin'),
+      origin === game ? game : null,
+    );
+  }
+});
+
 async function round(dispatch: Dispatch) {
   const request = async (path: string, token?: string, payload?: unknown) => {
     const headers = new Headers({ 'content-type': 'application/json' });

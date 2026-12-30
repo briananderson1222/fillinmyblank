@@ -87,7 +87,7 @@ footer nav {
   gap: 0.6rem;
 }
 header .wrap > div {
-  padding: 2.9cqw 5cqw;
+  padding: 2cqw 5cqw;
   flex-wrap: wrap;
 }
 .brand {
@@ -144,7 +144,7 @@ aside a {
   grid-template-columns: 1fr 1fr;
   gap: 4cqw;
   align-items: center;
-  padding: 5cqw 5cqw 6cqw;
+  padding: 5.2cqw 5cqw 5cqw;
 }
 .copy h1 {
   font-size: 6.6cqw;
@@ -167,7 +167,8 @@ aside a {
   font-size: clamp(1rem, 2.16cqw, 1.44rem);
   line-height: 1.4;
   max-width: 30ch;
-  margin: 4.4cqw 0 3.6cqw;
+  text-wrap: balance;
+  margin: 3.5cqw 0 2.5cqw;
   font-weight: 550;
   letter-spacing: -0.02em;
 }
@@ -175,7 +176,7 @@ aside a {
 .choices button {
   display: flex;
   align-items: center;
-  min-height: 46px;
+  min-height: 48px;
   gap: 0.6em;
   border: solid var(--ink) clamp(2px, 0.24cqw, 3px);
   border-radius: 0.7rem;
@@ -187,7 +188,7 @@ aside a {
     background 0.15s;
 }
 .cta {
-  padding: 0.8em 1.2em;
+  padding: 0.65em 1.1em;
   background: var(--sun);
   font-size: clamp(1rem, 2cqw, 1.32rem);
   text-decoration: none;
@@ -397,7 +398,7 @@ noscript {
   color: var(--paper);
 }
 .timing {
-  padding: 3.7cqw 5cqw;
+  padding: 2.7cqw 5cqw;
   display: flex;
   justify-content: space-between;
   list-style: none;
@@ -426,7 +427,7 @@ noscript {
 }
 .story,
 article {
-  padding: clamp(2.5rem, 6vw, 5rem) 5%;
+  padding: clamp(2rem, 4vw, 3.4rem) 5%;
   font-size: clamp(1.05rem, 1.65vw, 1.25rem);
   margin: auto;
 }
@@ -575,6 +576,10 @@ footer a:focus-visible {
   }
 }
 @container (max-width: 22em) {
+  .play {
+    padding-inline: 0.65rem;
+    gap: 0.3rem;
+  }
   .controls:not([hidden]) {
     flex-wrap: wrap;
   }

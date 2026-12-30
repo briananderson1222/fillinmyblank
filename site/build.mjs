@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const root = import.meta.dirname;
-const origin = 'https://fillinmyblank.app';
+const origin = 'https://fillinmyblank.com';
+const game = 'https://game.fillinmyblank.com';
 const dist = join(root, 'dist');
 const read = (name) => readFileSync(join(root, name), 'utf8');
 function write(name, data) {
@@ -45,10 +46,7 @@ if (!deletion.test(policy) || !instruction.test(policy)) {
   throw new Error('Review the updated game policy and its deletion flow for this static site.');
 }
 const privacy = policy
-  .replace(
-    deletion,
-    '<a class="action" href="https://fillinmyblank.com/?delete=1">Delete my account</a>',
-  )
+  .replace(deletion, `<a class="action" href="${game}/?delete=1">Delete my account</a>`)
   .replace(
     instruction,
     ' The link above opens the game. You may need your recovery code in a new tab.',
@@ -57,7 +55,7 @@ const privacy = policy
     '</h1>',
     `</h1>
     <p>This website has no accounts, cookies or analytics. Demo picks stay in this page and disappear on reload. Hosting services process network requests to deliver the site.</p>
-    <p>The following policy covers the game at fillinmyblank.com.</p>`,
+    <p>The following policy covers the game at ${new URL(game).hostname}.</p>`,
   );
 
 const urls = [];
@@ -100,9 +98,13 @@ function page(path, title, description, content) {
 <body>
   <header><div class="wrap"><div>
     <a class="brand" aria-label="Fill in my Blank" href="/">FILL <i>in my</i> BLANK</a>
-    <a class="play" href="https://fillinmyblank.com/">Play now <span aria-hidden="true">→</span></a>
+    ${
+      home
+        ? '<a class="play" href="#how">How to play <span aria-hidden="true">↓</span></a>'
+        : `<a class="play" href="${game}/">Play now <span aria-hidden="true">→</span></a>`
+    }
   </div></div></header>
-  <main>${content}</main>
+  <main>${content.replaceAll('{{game}}', game)}</main>
   <footer><nav aria-label="Site">
     <a href="/">Fill in my Blank</a>
     <a href="/#how">How to play</a>

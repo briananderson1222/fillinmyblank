@@ -52,14 +52,14 @@ async function circle(t: TestContext) {
         body: await result.text(),
       });
     }
-    if (url.origin !== 'https://fillinmyblank.com') return route.abort();
+    if (url.origin !== 'https://game.fillinmyblank.com') return route.abort();
     const path = resolve(dir, url.pathname.slice(1) || 'index.html');
     if (!path.startsWith(dir + sep)) return route.abort();
     return route.fulfill({ path });
   });
   async function join(name: string, invite?: string) {
     const page = await context.newPage();
-    await page.goto('https://fillinmyblank.com/');
+    await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill(name);
     if (invite) await page.getByPlaceholder('Invite code (optional)').fill(invite);
@@ -274,7 +274,7 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
     await expect(p.getByText(/^Invite code/)).toHaveCount(0);
   };
   const solo = await context.newPage();
-  await solo.goto('https://fillinmyblank.com/');
+  await solo.goto('https://game.fillinmyblank.com/');
   await button(solo, /How to play/).click();
   await expect(solo.getByText('Everyone gets to judge')).toBeVisible();
   await button(solo, 'Done').click();
@@ -334,7 +334,7 @@ test('a horizontal pull previews once, Undo clears the pick, and a failed verdic
   const { context } = await circle(t);
   const page = await context.newPage();
   await page.setViewportSize({ width: 960, height: 900 });
-  await page.goto('https://fillinmyblank.com/');
+  await page.goto('https://game.fillinmyblank.com/');
   await button(page, /Practice with 4 bots/).click();
   const first = choices(page).first();
   await first.click();

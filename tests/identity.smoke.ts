@@ -59,7 +59,10 @@ for (const blocked of [true, false])
               body: await response.text(),
             });
           }
-          const path = resolve(root, url.pathname.slice(1) || 'index.html');
+          const path = resolve(
+            root,
+            url.pathname === '/join' ? 'index.html' : url.pathname.slice(1) || 'index.html',
+          );
           if (url.origin !== settings.IDENTITY_WEB_ORIGIN || !path.startsWith(root + sep))
             return route.abort();
           return route.fulfill({ path });
@@ -186,7 +189,7 @@ for (const blocked of [true, false])
         await expect(page.getByRole('alert')).toContainText('No profile');
         const exchanges = fixture.exchanges.length;
         await page.goto(
-          settings.IDENTITY_WEB_ORIGIN + '/#join=aabbeeff-1234-4567-89ab-abcdefabcdef',
+          settings.IDENTITY_WEB_ORIGIN + '/join#join=aabbeeff-1234-4567-89ab-abcdefabcdef',
         );
         await expect(page.getByText('You’re invited!')).toBeVisible();
         await signIn.click();
