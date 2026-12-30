@@ -24,6 +24,7 @@ import {
   saveGuest,
   submit,
 } from '../client';
+import { forgetPortrait } from './portrait/store';
 import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
 import { type Snapshot, updateGame } from './feed';
@@ -61,6 +62,7 @@ export function useSession(onInvite: (code: string) => void) {
       pages.current = [];
       moves.current = new Map();
       setPending(new Map());
+      if (!solo) forgetPortrait();
       await saveGuest(null, solo);
       if (!solo) setSaveSeat(undefined);
       if (!solo) await forgetPush().catch(() => {});
@@ -116,6 +118,7 @@ export function useSession(onInvite: (code: string) => void) {
       const solo = await readGuest(true);
       const token = solo ?? (await readGuest());
       if (!token) {
+        forgetPortrait();
         publish();
         cache.clear();
         pages.current = [];
@@ -161,6 +164,7 @@ export function useSession(onInvite: (code: string) => void) {
         await clearGuest(false);
         setDeleted(true);
       } else if (result) {
+        forgetPortrait();
         await saveGuest(result.token);
         await forgetPush().catch(() => {});
         await restore(true, []);

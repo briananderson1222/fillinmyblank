@@ -954,3 +954,160 @@ test('waiting on multiple blanks shares one bounded refresh schedule', async (t)
   await button(page, 'Refresh games').click();
   await expect.poll(() => reads).toBe(5);
 });
+
+test('linked photo is cropped locally, reversible, absent from ballots and removed on sign out', async (t) => {
+  const feed: HomeFeed = {
+    profile: { ...profile, avatar: 'sprout' },
+    pilot: { matching: false },
+    games: [game('one', 'Book club', true)],
+  };
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, feed);
+    if (url.pathname === '/v1/identity') return reply(route, { providers: [] });
+    return reply(route, {});
+  });
+  const stored = () => page.evaluate(() => sessionStorage.getItem('fimb.portrait.v1'));
+  const open = () => button(page, /Profile & invites/).click();
+  await open();
+  await expect(button(page, 'Choose photo')).toHaveCount(0);
+  feed.profile.provider = 'email';
+  await page.reload();
+  await open();
+  await expect(page.getByText('Photo · This device only · Current tab')).toBeVisible();
+  const jpg = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 400;
+    canvas.height = 200;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Expected a canvas');
+    ctx.fillStyle = 'blue';
+    ctx.fillRect(0, 0, 200, 200);
+    ctx.fillStyle = 'red';
+    ctx.fillRect(200, 0, 200, 200);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  const pixels = Buffer.from(jpg, 'base64');
+  const marker = Buffer.from('private-comment');
+  const file = Buffer.concat([
+    pixels.subarray(0, 2),
+    Buffer.from([255, 254, 0, marker.length + 2]),
+    marker,
+    pixels.subarray(2),
+  ]);
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(request.url() + (request.postData() ?? '')));
+  async function choose(buffer = file) {
+    const chooser = page.waitForEvent('filechooser');
+    await button(page, /Choose photo|Change photo/).click();
+    await (await chooser).setFiles({ name: 'private-file.jpg', mimeType: 'image/jpeg', buffer });
+  }
+  await choose(Buffer.from('not a photo'));
+  await expect(page.getByText(/Couldn’t crop/)).toBeVisible();
+  await choose();
+  const crop = page.getByLabel('Photo crop preview');
+  await expect(crop).toBeVisible();
+  expect(await stored()).toBeNull();
+  for (const width of [320, 800]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const label of ['Move crop left', 'Zoom in', 'Use photo', 'Cancel crop']) {
+      const target = button(page, label);
+      const bounds = await target.boundingBox();
+      expect(bounds?.height).toBeGreaterThanOrEqual(48);
+      expect(bounds?.width).toBeGreaterThanOrEqual(48);
+      expect(bounds?.width).toBeLessThan(220);
+    }
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
+  }
+  await page.setViewportSize({ width: 320, height: 740 });
+  const initial = await crop.locator('img').getAttribute('src');
+  if (!initial) throw new Error('Expected a crop preview');
+  await button(page, 'Zoom in').click();
+  await button(page, 'Move crop left').click();
+  await expect(crop.locator('img')).not.toHaveAttribute('src', initial);
+  await button(page, 'Use photo').click();
+  const saved = JSON.parse((await stored()) ?? 'null');
+  expect(Object.keys(saved).sort()).toEqual(['owner', 'photo']);
+  expect(saved.owner).toBe(profile.id);
+  expect(saved.photo).toMatch(/^data:image\/jpeg;base64,/);
+  expect(Buffer.from(saved.photo.split(',')[1], 'base64').includes(marker)).toBe(false);
+  const image = page.locator('img[src^="data:image/jpeg"]');
+  await expect(image).toHaveJSProperty('naturalWidth', 192);
+  await expect(image).toHaveJSProperty('naturalHeight', 192);
+  await choose();
+  await button(page, 'Cancel crop').click();
+  expect(JSON.parse((await stored()) ?? 'null')).toEqual(saved);
+  await button(page, 'Remove photo').click();
+  expect(await stored()).toBeNull();
+  await expect(image).toHaveCount(0);
+  await choose();
+  await button(page, 'Use photo').click();
+  expect(requests.filter((request) => !request.includes('/v1/activity/'))).toEqual([]);
+  await page.reload();
+  await expect(button(page, /Profile & invites/).locator('img')).toHaveJSProperty(
+    'naturalWidth',
+    192,
+  );
+  await button(page, 'Play next').click();
+  await expect(button(page, 'Crown a winner')).toBeVisible();
+  await expect(image).toHaveCount(0);
+  await button(page, 'All games').click();
+  await open();
+  await button(page, 'Account & privacy').click();
+  await button(page, 'Sign out').click();
+  await button(page, 'Confirm sign out').click();
+  await expect.poll(stored).toBeNull();
+  expect(requests.join(' ')).not.toMatch(/private-file|private-comment|data:image|\/9j\//);
+});
+
+test('portrait cache rejects a different owner or external URL and clears on verified deletion', async (t) => {
+  const feed: HomeFeed = {
+    profile: { ...profile, provider: 'email' },
+    pilot: { matching: false },
+    games: [],
+  };
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, feed);
+    if (url.pathname === '/v1/identity/start')
+      return reply(route, { state: 'stub', verifier: 'stub' });
+    if (url.pathname === '/v1/identity/finish') {
+      expect(route.request().postDataJSON().confirm).toBe('DELETE');
+      return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
+    return reply(route, {});
+  });
+  const stored = () => page.evaluate(() => sessionStorage.getItem('fimb.portrait.v1'));
+  const url = 'https://example.invalid/never-load.jpg';
+  let fetched = false;
+  page.on('request', (r) => {
+    if (r.url() === url) fetched = true;
+  });
+  await expect(button(page, /Profile & invites/)).toBeVisible();
+  const photo = await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg'));
+  for (const record of [
+    { owner: 'someone else', photo },
+    { owner: profile.id, photo: url },
+    { owner: profile.id, photo },
+  ]) {
+    await page.evaluate(
+      (data) => sessionStorage.setItem('fimb.portrait.v1', JSON.stringify(data)),
+      record,
+    );
+    await page.reload();
+    await button(page, /Profile & invites/).click();
+    if (record.photo !== photo || record.owner !== profile.id) {
+      await expect(button(page, 'Choose photo')).toBeVisible();
+      expect(await stored()).toBeNull();
+    }
+  }
+  expect(fetched).toBe(false);
+  await expect(button(page, 'Remove photo')).toBeVisible();
+  await button(page, 'Account & privacy').click();
+  await button(page, 'Delete account').click();
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE');
+  await page.getByLabel('Email address').fill('test@example.invalid');
+  await button(page, 'Send code').click();
+  await page.getByLabel('Email verification code').fill('12345678');
+  await button(page, 'Delete account').click();
+  await expect(page.getByText('Account permanently deleted.')).toBeVisible();
+  expect(await stored()).toBeNull();
+});

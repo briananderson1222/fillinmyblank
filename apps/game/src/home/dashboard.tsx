@@ -24,6 +24,8 @@ import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { SymbolIcon } from './system';
 import { Navigation } from './navigation';
 import { Avatar, AvatarPicker, Bounce, Portrait, portraitDetails, type useAvatar } from './avatar';
+import { PortraitEditor } from './portrait/editor';
+import { restorePortrait } from './portrait/store';
 import { Cast } from './welcome';
 import { CardFace, Crown } from '../crown';
 import { Extras } from './shortcuts';
@@ -341,6 +343,9 @@ export function Dashboard({
   ) => ReactNode;
   avatar: ReturnType<typeof useAvatar>;
 }) {
+  const owner = feed.profile.provider ? feed.profile.id : undefined;
+  const [photo, setPhoto] = useState<string>();
+  useEffect(() => setPhoto(restorePortrait(owner)), [owner]);
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [historyGroup, setHistoryGroup] = useState<string>();
   const [place, setPlace] = useState<Place>('home');
@@ -622,7 +627,7 @@ export function Dashboard({
       {place === 'profile' && (
         <>
           <View style={styles.identity}>
-            <Portrait profile={feed.profile} id={avatar.value} size={64} />
+            <Portrait photo={photo} profile={feed.profile} id={avatar.value} size={64} />
             <Text
               accessibilityRole="header"
               style={[s.h2, { color: paper, flexGrow: 1, flexBasis: 78, flexShrink: 1 }]}
@@ -651,6 +656,15 @@ export function Dashboard({
               }}
             />
           </View>
+          {owner && (
+            <PortraitEditor
+              key={owner}
+              owner={owner}
+              photo={photo}
+              change={setPhoto}
+              disabled={busy}
+            />
+          )}
           <AvatarPicker
             value={avatar.value}
             choose={avatar.choose}
@@ -875,6 +889,7 @@ export function Dashboard({
     dock,
     expand,
     <Navigation
+      photo={place === 'home' && owner ? photo : undefined}
       profile={place === 'home' ? { ...feed.profile, avatar: avatar.value } : undefined}
       action={place === 'home' ? () => navigate('profile') : back}
       title={

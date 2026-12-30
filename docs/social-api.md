@@ -82,3 +82,11 @@ The new flows reuse the same pool and add no idle work or media storage on the s
 ### Private avatar preference
 
 A human profile can save a built-in character with `PATCH /v1/profile`, for example `{"avatar":"miso"}`. Choose sprout, miso, sunny or pipkin. Omitting avatar preserves the current value. The optional field is returned by the owner's profile and home reads, including after recovery. It is omitted for older profiles with no choice. Ballots, contacts and circle state never include it. Migration 180 adds a nullable column under existing player permissions. Removing the player erases it. No files, image URLs or extra home queries are involved.
+
+### Optional local portrait
+
+A linked player can open **Profile & invites → Choose photo**, adjust the square crop and select **Use photo**. **Cancel crop** leaves the old choice intact. **Remove photo** restores the illustrated avatar. Only the owner's home button and profile show the photo. The existing **Save avatar** action still sends only a character ID.
+
+On iOS and Android the system picker supplies one image without a general photo library, camera or microphone grant. The app processes only the picker's local cache copy. Web uses a file input, ImageBitmap and canvas. The input limit is 12 MiB. The app redraws the selected pixels as a 192 × 192 JPEG of at most 48 KiB, discarding source metadata. Only a confirmed crop and its owner ID are saved in the app's purgeable cache or the current browser tab's session storage. Removing it, signing out, disconnecting, deleting the account or detecting an expired session clears the local record. Another device cannot erase an offline copy remotely. The original stays in the player's library.
+
+There are no photo requests, remote image URLs, additional database queries, telemetry fields, server storage or background jobs. The native implementation uses Expo SDK 58's MIT-licensed image picker and image manipulator with the MIT-licensed Expo image loader. Recheck system picker cancellation, interrupted picks, orientation and cache cleanup on both native platforms before release. The [browser tests](../tests/home.smoke.ts) use generated pixels and intercepted API responses.
