@@ -1,16 +1,13 @@
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
-import { Miniflare } from 'miniflare';
+import { bundledWorker, type Dispatch } from './pilot-fixture.ts';
 import type { Inbox, Session } from '@fimb/contracts';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import worker from '../apps/api/src/worker.ts';
-
-type Dispatch = (req: Request) => Promise<Response>;
 
 async function round(dispatch: Dispatch) {
   const request = async (path: string, token?: string, payload?: unknown) => {
@@ -156,40 +153,6 @@ test(
     await migrate(pool);
     const app = api(postgres(pool));
     await round(async (req) => app.fetch(req));
-    const mf = new Miniflare({
-      workers: [
-        {
-          config: {
-            name: 'fimb-test',
-            compatibilityDate: '2026-06-01',
-            compatibilityFlags: ['nodejs_compat'],
-            manifest: {
-              mainModule: 'worker.js',
-              modules: {
-                'worker.js': {
-                  type: 'esm',
-                  contents: readFileSync('apps/api/dist/worker.js', 'utf8'),
-                },
-              },
-            },
-            env: {
-              HYPERDRIVE: { type: 'hyperdrive', id: 'HYPERDRIVE', dev: { connectionString } },
-            },
-          },
-        },
-      ],
-    });
-    t.after(() => mf.dispose());
-    await round(async (req) => {
-      const response = await mf.dispatchFetch(req.url, {
-        method: req.method,
-        headers: Object.fromEntries(req.headers),
-        body: req.body ? await req.text() : undefined,
-      });
-      return new Response(await response.text(), {
-        headers: Object.fromEntries(response.headers),
-        status: response.status,
-      });
-    });
+    await round(bundledWorker(t, connectionString));
   },
 );

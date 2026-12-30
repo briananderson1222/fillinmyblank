@@ -1,0 +1,43 @@
+import { readFileSync } from 'node:fs';
+import type { TestContext } from 'node:test';
+import { Miniflare } from 'miniflare';
+
+export type Dispatch = (req: Request) => Promise<Response>;
+
+export function bundledWorker(t: TestContext, connectionString: string): Dispatch {
+  const mf = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: 'fimb-test',
+          compatibilityDate: '2026-06-01',
+          compatibilityFlags: ['nodejs_compat'],
+          manifest: {
+            mainModule: 'worker.js',
+            modules: {
+              'worker.js': {
+                type: 'esm',
+                contents: readFileSync('apps/api/dist/worker.js', 'utf8'),
+              },
+            },
+          },
+          env: {
+            HYPERDRIVE: { type: 'hyperdrive', id: 'HYPERDRIVE', dev: { connectionString } },
+          },
+        },
+      },
+    ],
+  });
+  t.after(() => mf.dispose());
+  return async (req) => {
+    const response = await mf.dispatchFetch(req.url, {
+      method: req.method,
+      headers: Object.fromEntries(req.headers),
+      body: req.body ? await req.text() : undefined,
+    });
+    return new Response(await response.text(), {
+      headers: Object.fromEntries(response.headers),
+      status: response.status,
+    });
+  };
+}
