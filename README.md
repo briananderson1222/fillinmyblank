@@ -27,7 +27,7 @@ npm run api
 npm run web
 ```
 
-Open http://localhost:8081 in three independently opened tabs. Start a game, open **Profile & invites**, then paste its invite code into the other two tabs with different nicknames. Click **Refresh games** to pick up new turns. Post a blank, answer it twice as different friends and crown a winner. Every person can also post their own blank. A refresh in the same tab restores the guest. Use the same profile to create or join another group. Switching groups preserves the current hands. Only the owner can share, replace or revoke the seven-day invite. Use **Create recovery code** and store the code privately before closing a web tab. Recovery replaces the old session and consumes the code. Restarting the in-memory API clears all games and recovery codes.
+Open http://localhost:8081 in three independently opened tabs. Start a game, tap your avatar and open the group, then paste its invite code into the other two tabs with different nicknames. Click **Refresh games** to pick up new turns. Post a blank, answer it twice as different friends and crown a winner. Every person can also post their own blank. A refresh in the same tab restores the guest. Use the same profile to create or join another group. Switching groups preserves the current hands. Only the owner can share, replace or revoke the seven-day invite. Tap your avatar and use **Account & privacy → Create recovery code** and store the code privately before closing a web tab. Recovery replaces the old session and consumes the code. Restarting the in-memory API clears all games and recovery codes.
 
 ## Try the private pilot
 

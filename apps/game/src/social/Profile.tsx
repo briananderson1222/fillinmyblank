@@ -31,6 +31,15 @@ function Lock() {
   );
 }
 
+function Disclosure({ expanded, light = false }: { expanded: boolean; light?: boolean }) {
+  return (
+    <View
+      aria-hidden
+      style={[styles.arrow, light && { borderColor: mint }, expanded && styles.open]}
+    />
+  );
+}
+
 export function ProfileEditor({
   session,
   token,
@@ -66,7 +75,7 @@ export function ProfileEditor({
             {linked(session) ? 'Name, sign-in & security' : 'Name, recovery & security'}
           </Text>
         </View>
-        <Text style={styles.arrow}>{account ? '−' : '+'}</Text>
+        <Disclosure expanded={account} light />
       </Pressable>
       {account && (
         <Account
@@ -95,27 +104,27 @@ export function ProfileEditor({
               onPress={() => toggle(action)}
               style={({ pressed }) => [
                 styles.action,
-                { backgroundColor: active ? gold : create ? mint : paper },
+                active && styles.active,
                 pressed && styles.pressed,
               ]}
             >
-              <Text aria-hidden style={styles.symbol}>
-                {active ? '−' : create ? '+' : '↗'}
-              </Text>
-              <Text style={[s.label, { flexShrink: 1 }]}>{label}</Text>
+              <Text style={[styles.actionLabel, active && { color: ink }]}>{label}</Text>
             </Pressable>
           );
         })}
       </View>
-      {selected === 'join' && join}
+      {selected === 'join' && <View style={styles.form}>{join}</View>}
       {selected === 'create' && (
-        <>
+        <View style={styles.form}>
           <TextInput
             style={s.field}
             value={title}
             onChangeText={setTitle}
             placeholder="Group name"
+            placeholderTextColor="#54636c"
             accessibilityLabel="Group name"
+            returnKeyType="done"
+            autoCapitalize="words"
             maxLength={48}
             editable={!session.busy}
           />
@@ -125,7 +134,7 @@ export function ProfileEditor({
             disabled={session.busy || !title.trim()}
             act={() => session.edit('groups', { title: title.trim() }, 'POST', back)}
           />
-        </>
+        </View>
       )}
       {feed.games.map(({ circleId, title, inbox, mode }) => {
         const expanded = selected === circleId;
@@ -157,27 +166,20 @@ export function ProfileEditor({
                   {owner ? ' · Host' : ''}
                 </Text>
               </View>
-              <Text style={[styles.arrow, { color: ink }]}>{expanded ? '−' : '+'}</Text>
+              <Disclosure expanded={expanded} />
             </Pressable>
             {expanded && (
               <View style={styles.details}>
                 <Button title="Open group →" act={() => openGame(circleId)} />
-                {owner && !!inbox.invite && (
-                  <Text selectable style={s.body}>
-                    Invite code{'\n'}
-                    {inbox.invite}
-                  </Text>
-                )}
                 <GroupEditor
                   session={session}
                   id={circleId}
                   owner={owner}
                   invite={inbox.invite}
                   back={back}
+                  showCode
+                  safety={mode === 'friends' ? () => safety(circleId) : undefined}
                 />
-                {mode === 'friends' && (
-                  <Button title="Group safety" color={paper} act={() => safety(circleId)} />
-                )}
               </View>
             )}
           </View>
@@ -196,21 +198,25 @@ function Account({
   const [nickname, setNickname] = useState(name);
   return (
     <>
-      <Text style={s.light}>Your name changes for new groups only.</Text>
-      <TextInput
-        style={s.field}
-        value={nickname}
-        onChangeText={setNickname}
-        accessibilityLabel="Profile name"
-        maxLength={20}
-        editable={!session.busy}
-      />
-      <Button
-        title="Save profile name"
-        color={paper}
-        disabled={session.busy || !nickname.trim() || name === nickname.trim()}
-        act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
-      />
+      <View style={styles.form}>
+        <Text style={styles.summary}>Your name changes for new groups only.</Text>
+        <TextInput
+          style={s.field}
+          value={nickname}
+          returnKeyType="done"
+          onChangeText={setNickname}
+          accessibilityLabel="Profile name"
+          maxLength={20}
+          editable={!session.busy}
+        />
+        {nickname.trim() !== name && (
+          <Button
+            title="Save profile name"
+            disabled={session.busy || !nickname.trim()}
+            act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
+          />
+        )}
+      </View>
       <Connections key={linked(session) ?? 'guest'} session={session} />
       {!linked(session) && <Recovery session={session} token={token} />}
       <PrivacyLink />
@@ -257,20 +263,41 @@ const styles = StyleSheet.create({
   keyhole: { width: 6, height: 9, borderRadius: 4, backgroundColor: ink },
   heading: { fontSize: 17, fontWeight: '900', color: paper },
   summary: { color: '#cedfe8', fontSize: 14, marginTop: 3 },
-  arrow: { fontSize: 23, color: mint, fontWeight: '900' },
+  arrow: {
+    width: 10,
+    height: 10,
+    marginRight: 5,
+    borderColor: '#54636c',
+    borderTopWidth: 2,
+    borderRightWidth: 2,
+    transform: [{ rotate: '45deg' }],
+  },
+  open: { transform: [{ rotate: '135deg' }] },
   section: { color: gold, marginTop: 9 },
-  actions: { flexDirection: 'row', gap: 8 },
+  actions: { flexDirection: 'row', padding: 4, borderRadius: 15, backgroundColor: '#243e50' },
   action: {
     flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    borderRadius: 14,
-    minHeight: 52,
+    borderRadius: 11,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 8,
+    padding: 6,
   },
-  symbol: { fontSize: 22, color: ink, fontWeight: '900' },
+  actionLabel: { fontSize: 16, fontWeight: '700', color: paper, textAlign: 'center' },
+  active: { backgroundColor: mint },
+  form: { padding: 12, borderRadius: 16, backgroundColor: '#243e50', gap: 10 },
+  control: {
+    minHeight: 46,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    borderTopColor: '#bdc8cc',
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  controlLabel: { flex: 1, color: '#104e55', fontSize: 16, fontWeight: '600' },
+  danger: { color: '#b63027' },
   group: { borderRadius: 16, backgroundColor: paper },
   row: { padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68 },
   cards: { width: 32, height: 37, alignItems: 'center', justifyContent: 'center' },
@@ -346,41 +373,80 @@ function Recovery({ session, token }: Pick<Controls, 'session'> & { token: strin
   );
 }
 
+function ManagementAction({
+  title,
+  act,
+  danger,
+  busy,
+}: {
+  title: string;
+  act: () => void;
+  danger?: boolean;
+  busy: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={busy}
+      onPress={act}
+      style={({ pressed }) => [styles.control, (pressed || busy) && styles.pressed]}
+    >
+      <Text style={[styles.controlLabel, danger && styles.danger]}>{title}</Text>
+      {!danger && <Disclosure expanded={false} />}
+    </Pressable>
+  );
+}
+
 export function GroupEditor({
   session,
   id,
   owner,
   invite,
   back,
-}: Controls & { id: string; owner: boolean; invite: string }) {
+  showCode,
+  safety,
+}: Controls & {
+  id: string;
+  owner: boolean;
+  invite: string;
+  showCode?: boolean;
+  safety?: () => void;
+}) {
   const [confirm, setConfirm] = useState(false);
   const path = `groups/${encodeURIComponent(id)}`;
   return (
     <>
-      {owner && !confirm && (
-        <>
-          {!!invite && <ShareInvite key={invite} code={invite} busy={session.busy} />}
-          <Text style={s.body}>
-            {invite
-              ? 'Replace or revoke to cancel this invite for everyone.'
-              : 'New invites last seven days.'}
-          </Text>
-          <Button
-            title={invite ? 'Replace invite' : 'Create invite'}
-            color={invite ? paper : gold}
-            disabled={session.busy}
-            act={() => session.edit(`${path}/invite`)}
-          />
-          {!!invite && (
+      {owner &&
+        !confirm &&
+        (invite ? (
+          <>
+            <ShareInvite key={invite} code={invite} busy={session.busy} showCode={showCode} />
+            <Text style={styles.meta}>Replace or revoke to cancel this invite for everyone.</Text>
+            <View>
+              <ManagementAction
+                title="Replace invite"
+                busy={session.busy}
+                act={() => session.edit(`${path}/invite`)}
+              />
+              <ManagementAction
+                title="Revoke invite"
+                danger
+                busy={session.busy}
+                act={() => session.edit(`${path}/invite`, undefined, 'DELETE')}
+              />
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={styles.meta}>New invites last seven days.</Text>
             <Button
-              title="Revoke invite"
-              color={paper}
+              title="Create invite"
+              color={gold}
               disabled={session.busy}
-              act={() => session.edit(`${path}/invite`, undefined, 'DELETE')}
+              act={() => session.edit(`${path}/invite`)}
             />
-          )}
-        </>
-      )}
+          </>
+        ))}
       {confirm ? (
         <>
           <Text style={s.body}>
@@ -396,12 +462,15 @@ export function GroupEditor({
           <Button title="Stay in group" act={() => setConfirm(false)} />
         </>
       ) : (
-        <Button
-          title="Leave group"
-          disabled={session.busy}
-          color={paper}
-          act={() => setConfirm(true)}
-        />
+        <View>
+          {safety && <ManagementAction title="Group safety" busy={session.busy} act={safety} />}
+          <ManagementAction
+            title="Leave group"
+            busy={session.busy}
+            danger
+            act={() => setConfirm(true)}
+          />
+        </View>
       )}
     </>
   );

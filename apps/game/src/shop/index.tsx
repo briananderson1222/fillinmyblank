@@ -16,7 +16,7 @@ interface Props {
   playerId: string;
   token?: string;
   request: (command?: ShopCommand) => Promise<ShopView>;
-  onClose: () => void;
+  onClose?: () => void;
 }
 
 function Action({
@@ -127,7 +127,7 @@ function Counter({ request, onClose, token }: Props) {
   return (
     <View style={s.page}>
       <View style={s.row}>
-        <Action quiet label="‹ Back" act={onClose} />
+        {onClose ? <Action quiet label="‹ Back" act={onClose} /> : <View />}
         <Action quiet label="Refresh" disabled={busy} act={() => send()} />
       </View>
       <View style={[s.hero, s.row]}>

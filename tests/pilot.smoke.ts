@@ -240,7 +240,7 @@ test(
     await restored.locator('[aria-pressed]').first().click();
     await button(restored, 'Submit my entry').click();
     await expect(restored.getByText(/Entry saved/)).toBeVisible();
-    await button(restored, /Home/).click();
+    await button(restored, /All games/).click();
     await button(restored, 'Rewards & standings').click();
     await expect(restored.getByText('Level 1')).toBeVisible();
     await expect(restored.getByText(/Unlocked The Decider · Hot Off the Press/)).toBeVisible();
@@ -262,7 +262,7 @@ test(
     await back(restored);
     await button(restored, 'Badge shop').click();
     await expect(button(restored, /Mint condition/)).toBeVisible();
-    await button(restored, /Back/).click();
+    await button(restored, /All games/).click();
     await button(restored, 'Activity & reminders').click();
     await expect(restored.getByText('You picked a winner')).toBeVisible();
     await button(restored, 'Notification settings').click();

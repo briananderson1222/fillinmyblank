@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Crown } from '../crown';
 import { feedback } from '../feedback';
 import { useDismissOnBack } from '../feedback/back';
 import type { Inbox, Move } from '@fimb/contracts';
@@ -85,7 +86,9 @@ function Hand({
   sending,
   reduce,
   draft,
+  split,
 }: {
+  split: boolean;
   draft?: Draft;
   seat: Seat;
   play: (m: Move) => void;
@@ -134,88 +137,111 @@ function Hand({
   if (!choices.length || (judge && choices.length < 2)) {
     return <Text style={s.light}>No cards available yet. Refresh when you come back.</Text>;
   }
+  // Keep both panes mounted when a fold or rotation changes the layout.
+  // Changing only the direction preserves the focused card, pick and pass state.
+  const choosing = turn.kind === 'choose';
   return (
-    <>
-      <View style={[table.header, !!seat.last && { marginTop: 8 }]}>
-        <Text accessibilityRole="header" style={table.heading}>
-          {heading}
-        </Text>
-        <View style={table.face}>
-          <Reaction
-            key={sending ? 'pending' : (pick ?? 'blank')}
-            picked={!!selected && !sending}
-            reduce={reduce}
-          />
-        </View>
-      </View>
-      {seat.prompt && (
-        <View style={table.stack}>
-          <View style={table.sheet} accessibilityLiveRegion="polite" aria-atomic>
-            <Preview key={pick ?? 'blank'} prompt={seat.prompt} card={selected} reduce={reduce} />
+    <View style={[table.column, split && table.split]}>
+      <View style={[table.column, split && table.pane]}>
+        <View style={[table.header, !!seat.last && { marginTop: 8 }]}>
+          <Text accessibilityRole="header" style={table.heading}>
+            {heading}
+          </Text>
+          <View style={table.face}>
+            <Reaction
+              key={sending ? 'pending' : (pick ?? 'blank')}
+              picked={!!selected && !sending}
+              reduce={reduce}
+            />
           </View>
         </View>
-      )}
-      <View style={table.caption}>
-        <Text style={table.hint}>{hint}</Text>
-        {selected && !passing && <TableLink label="Undo" disabled={busy} act={() => preview()} />}
-      </View>
-      <View style={{ gap: 8 }}>
-        {choices.map((title, index) => (
-          <Choice
-            key={judge ? turn.answers[index].id : title}
-            title={title}
-            index={index}
-            prompt={turn.kind === 'choose'}
-            selected={pick === index}
-            reduce={reduce}
-            onPress={() => preview(pick === index ? undefined : index)}
-            onPreview={() => preview(index)}
-            disabled={busy}
-          />
-        ))}
-      </View>
-      {turn.kind === 'answer' && passing ? (
-        <View style={table.confirm}>
-          <Text accessibilityLiveRegion="polite" style={s.body}>
-            A pass is final. If fewer than two friends can answer, this blank ends without a star.
-          </Text>
-          <Button
-            title={sending ? 'Passing…' : 'Confirm pass'}
-            sending={sending}
-            disabled={busy}
-            color={gold}
-            act={() => play({ kind: 'pass', seat: id })}
-          />
-          <Button title="Keep playing" disabled={busy} act={() => setPassing(false)} />
+        {(seat.prompt || (split && choosing)) && (
+          <View style={table.stack}>
+            <View
+              style={[table.sheet, split && table.openSheet]}
+              accessibilityLiveRegion="polite"
+              aria-atomic
+            >
+              {choosing && !selected ? (
+                <View aria-hidden style={table.cardBack}>
+                  <Crown width={88} />
+                  <View style={table.blank} />
+                </View>
+              ) : (
+                <Preview
+                  key={pick ?? 'blank'}
+                  prompt={(choosing ? selected : seat.prompt) ?? '____'}
+                  card={choosing ? undefined : selected}
+                  reduce={reduce}
+                />
+              )}
+            </View>
+          </View>
+        )}
+        <View style={table.caption}>
+          <Text style={table.hint}>{hint}</Text>
+          {selected && !passing && <TableLink label="Undo" disabled={busy} act={() => preview()} />}
         </View>
-      ) : (
-        <>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || !selected}
-            aria-busy={sending}
-            onPress={send}
-            accessibilityHint={judge ? 'Confirms your verdict. This choice is final.' : undefined}
-            style={({ pressed }) => [
-              table.action,
-              judge && table.crownAction,
-              locked && table.locked,
-              pressed && table.pressed,
-            ]}
-          >
-            <Text accessibilityLiveRegion="polite" style={[s.label, locked && table.muted]}>
-              {sending ? inProgress : action}
+      </View>
+      <View style={[table.column, split && table.pane]}>
+        <View style={table.cards}>
+          {choices.map((title, index) => (
+            <Choice
+              key={judge ? turn.answers[index].id : title}
+              title={title}
+              index={index}
+              prompt={turn.kind === 'choose'}
+              selected={pick === index}
+              reduce={reduce}
+              onPress={() => preview(pick === index ? undefined : index)}
+              onPreview={() => preview(index)}
+              disabled={busy}
+            />
+          ))}
+        </View>
+        {turn.kind === 'answer' && passing ? (
+          <View style={table.confirm}>
+            <Text accessibilityLiveRegion="polite" style={s.body}>
+              A pass is final. If fewer than two friends can answer, this blank ends without a star.
             </Text>
-          </Pressable>
-          {turn.kind === 'answer' && (
-            <TableLink label="Pass this round" disabled={busy} act={() => setPassing(true)} />
-          )}
-          {judge && draft && (
-            <Text style={table.note}>You have 48 hours from the start of judging.</Text>
-          )}
-        </>
-      )}
-    </>
+            <Button
+              title={sending ? 'Passing…' : 'Confirm pass'}
+              sending={sending}
+              disabled={busy}
+              color={gold}
+              act={() => play({ kind: 'pass', seat: id })}
+            />
+            <Button title="Keep playing" disabled={busy} act={() => setPassing(false)} />
+          </View>
+        ) : (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || !selected}
+              aria-busy={sending}
+              onPress={send}
+              accessibilityHint={judge ? 'Confirms your verdict. This choice is final.' : undefined}
+              style={({ pressed }) => [
+                table.action,
+                judge && table.crownAction,
+                locked && table.locked,
+                pressed && table.pressed,
+              ]}
+            >
+              <Text accessibilityLiveRegion="polite" style={[s.label, locked && table.muted]}>
+                {sending ? inProgress : action}
+              </Text>
+            </Pressable>
+            {turn.kind === 'answer' && (
+              <TableLink label="Pass this round" disabled={busy} act={() => setPassing(true)} />
+            )}
+            {judge && draft && (
+              <Text style={table.note}>You have 48 hours from the start of judging.</Text>
+            )}
+          </>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -237,11 +263,15 @@ export function SeatPanel({
   stars?: number;
 }) {
   const { turn, mine, last } = seat;
+  // The safe area, navigation and parent panel have already taken their share.
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const split = fontScale < 1.3 && width >= 620 * Math.max(1, fontScale);
   const sending = pending === seat.id;
   const active =
     (ready && turn.kind === 'choose') || turn.kind === 'judge' || turn.kind === 'answer';
   return (
-    <View style={table.panel}>
+    <View style={table.panel} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
       <View style={table.byline}>
         <Text style={[s.kicker, table.owner]}>
           {mine
@@ -250,12 +280,17 @@ export function SeatPanel({
         </Text>
         <View style={table.rule} />
       </View>
-      <View accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'} aria-atomic>
+      <View
+        style={[table.readable, !last && { marginBottom: -12 }]}
+        accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'}
+        aria-atomic
+      >
         {last && <WinningLine key={seat.id} result={last} reduce={reduce} stars={stars} />}
       </View>
       {active ? (
         <Hand
           key={seat.id + turn.kind}
+          split={split}
           seat={seat}
           draft={draft}
           busy={!!pending}
@@ -264,7 +299,7 @@ export function SeatPanel({
           reduce={reduce}
         />
       ) : (
-        <View style={table.rest} accessibilityLiveRegion="polite">
+        <View style={[table.readable, table.rest]} accessibilityLiveRegion="polite">
           {turn.kind === 'choose' && (
             <>
               <Text style={s.h2}>Invite two friends</Text>
@@ -325,11 +360,19 @@ export function SeatPanel({
 }
 
 const table = StyleSheet.create({
-  panel: { gap: 10 },
+  panel: { gap: 12, width: '100%' },
+  column: { gap: 10 },
+  split: { flexDirection: 'row', alignItems: 'flex-start', gap: 24 },
+  pane: { flex: 1, minWidth: 0 },
+  cards: { gap: 8 },
+  readable: { width: '100%', maxWidth: 620, alignSelf: 'center' },
+  openSheet: { minHeight: 162, justifyContent: 'center', paddingHorizontal: 22 },
+  cardBack: { alignItems: 'center', gap: 12 },
+  blank: { width: 84, height: 5, borderRadius: 3, backgroundColor: ink },
   byline: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   owner: { color: mint, flexShrink: 1 },
   rule: { flex: 1, backgroundColor: '#36505e', height: 2 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 6, zIndex: 1, marginTop: -13 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 6, zIndex: 1, marginTop: -4 },
   heading: { flex: 1, color: paper, fontFamily: 'Slab', fontSize: 25, lineHeight: 34 },
   face: { marginRight: 8, marginBottom: -28 },
   stack: {
@@ -339,6 +382,7 @@ const table = StyleSheet.create({
     transform: [{ rotate: '-1deg' }],
   },
   sheet: {
+    ...(Platform.OS === 'ios' && { borderCurve: 'continuous' }),
     paddingHorizontal: 16,
     paddingVertical: 18,
     backgroundColor: paper,
@@ -355,6 +399,7 @@ const table = StyleSheet.create({
   },
   hint: { flex: 1, color: '#c4dadb', fontWeight: '700', fontSize: 14, lineHeight: 20 },
   action: {
+    ...(Platform.OS === 'ios' && { borderCurve: 'continuous' }),
     backgroundColor: mint,
     borderRadius: 14,
     borderColor: '#149b7f',
@@ -369,7 +414,7 @@ const table = StyleSheet.create({
   muted: { color: '#ccdadb' },
   pressed: { borderBottomWidth: 2, marginTop: 7, minHeight: 51 },
   link: { minWidth: 54, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-  linkText: { color: mint, fontSize: 15, fontWeight: '800', textDecorationLine: 'underline' },
+  linkText: { color: mint, fontSize: 16, fontWeight: '700', textAlign: 'center' },
   note: { fontSize: 14, lineHeight: 20, color: '#c4dadb', textAlign: 'center' },
   confirm: { padding: 14, borderRadius: 16, gap: 10, backgroundColor: paper },
   rest: { padding: 16, borderRadius: 16, gap: 12, backgroundColor: paper },

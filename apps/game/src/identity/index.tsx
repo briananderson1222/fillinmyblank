@@ -79,7 +79,7 @@ function Methods({
         {link
           ? 'Connect one account to keep your games on a new device. This replaces recovery codes and turns off push on this device.'
           : creating
-            ? 'Choose a nickname for friends to see. Already playing as a guest? Connect from Profile & invites to keep your games.'
+            ? 'Choose a nickname for friends to see. Already playing as a guest? Tap your avatar to connect to keep your games.'
             : 'Use the account you connected. Signing in ends your previous session.'}
       </Text>
       {creating && (

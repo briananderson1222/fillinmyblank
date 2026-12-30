@@ -467,7 +467,7 @@ test('earned pins stay on the player’s own Rewards page and off anonymous ball
   await button(page, 'Buy for 5 coins').click();
   await button(page, 'Equip badge').click();
   await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
-  await button(page, /Back/).click();
+  await button(page, /All games/).click();
   await button(page, 'Rewards & standings').click();
   await expect(page.getByLabel('Equipped badge, Sunny side up')).toBeVisible();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
@@ -599,6 +599,30 @@ test('one-handed navigation preserves drafts and never submits, even across matc
   await expect(button(page, 'Play next')).toBeInViewport();
   await button(page, 'Play next').click();
   await button(page, 'a marching band').click();
+  // Resize a live hand without navigating away, reloading it or submitting it.
+  const back = button(page, 'All games');
+  const pick = button(page, 'a marching band');
+  const title = page.getByRole('heading', { name: 'Pick a winner' });
+  for (const [width, height] of [
+    [466, 678],
+    [951, 669],
+    [669, 951],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(pick).toHaveAttribute('aria-pressed', 'true');
+    await expect(back).toHaveCount(1);
+    const box = await back.boundingBox();
+    expect(box && box.width >= 44 && box.width <= 60 && box.height >= 44).toBe(true);
+    await expect
+      .poll(async () => {
+        const left = await title.boundingBox();
+        const right = await pick.boundingBox();
+        return left && right && left.x + left.width < right.x;
+      })
+      .toBe(width >= 660);
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
+  }
   await button(page, /Next turn/).click();
   await expect(page.getByText(/Book club · ★/)).toBeVisible();
   await button(page, card).click();
@@ -607,7 +631,7 @@ test('one-handed navigation preserves drafts and never submits, even across matc
   await expect(button(page, card)).toHaveAttribute('aria-pressed', 'false');
   await button(page, /Next turn/).click();
   await expect(button(page, 'a marching band')).toHaveAttribute('aria-pressed', 'true');
-  await button(page, /Home/).click();
+  await button(page, /All games/).click();
   await page.setViewportSize({ width: 1100, height: 820 });
   await expect
     .poll(async () => {

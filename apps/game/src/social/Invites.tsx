@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Share, Text } from 'react-native';
+import { Linking, Platform, Pressable, Share, StyleSheet, Text } from 'react-native';
 import { Button, s } from '../home/play';
 import { gameOrigin } from './game-origin';
 import { inviteCode, inviteLink } from './invite';
@@ -63,12 +63,58 @@ export function useInvitation(disabled: boolean, top: () => void) {
   return { pending, dismiss: () => setPending(undefined) };
 }
 
-export function ShareInvite({ code, busy }: { code: string; busy: boolean }) {
+export function ShareInvite({
+  code,
+  busy,
+  showCode = false,
+}: {
+  code: string;
+  busy: boolean;
+  showCode?: boolean;
+}) {
   const url = inviteLink(code, origin);
+  const [revealed, reveal] = useState(false);
+  const web = Platform.OS === 'web';
   return (
-    <PrivateShare value={url ?? code} label={url ? 'private invite' : 'invite code'} busy={busy} />
+    <>
+      <PrivateShare
+        value={url ?? code}
+        label={url ? 'private invite' : 'invite code'}
+        busy={busy}
+      />
+      {showCode && !web && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: revealed }}
+          style={styles.toggle}
+          onPress={() => reveal(!revealed)}
+        >
+          <Text style={styles.label}>{revealed ? 'Hide invite code' : 'Show invite code'}</Text>
+        </Pressable>
+      )}
+      {showCode && (web || revealed) && (
+        <Text selectable style={styles.code}>
+          Invite code{'\n'}
+          {code}
+        </Text>
+      )}
+    </>
   );
 }
+
+const styles = StyleSheet.create({
+  toggle: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  label: { color: '#104e55', fontSize: 16, fontWeight: '600' },
+  code: {
+    backgroundColor: '#eee9dd',
+    borderRadius: 10,
+    padding: 10,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#142736',
+    fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
+  },
+});
 
 export function PrivateShare({
   value,

@@ -18,6 +18,7 @@ import { DeleteAccount } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
 import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
+import { Navigation } from './navigation';
 import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
 import { Cast } from './welcome';
 import { CardFace, Crown } from '../crown';
@@ -212,7 +213,7 @@ function Arrival({
 
 // The table owns horizontal drags on cards. Only the navigation bar
 // may recognize a swipe to the next seat.
-function TurnBar({ back, advance }: { back: () => void; advance: () => void }) {
+function TurnBar({ advance }: { advance: () => void }) {
   const swipe =
     Platform.OS === 'web'
       ? undefined
@@ -227,7 +228,6 @@ function TurnBar({ back, advance }: { back: () => void; advance: () => void }) {
   return (
     <View style={styles.bar} {...swipe?.panHandlers}>
       <View style={styles.dock}>
-        <Button title="← Home" color={paper} act={back} />
         <View style={{ flex: 1 }}>
           <Button title="Next turn →" act={advance} />
         </View>
@@ -279,6 +279,7 @@ export function Dashboard({
   top,
   frame,
   wide,
+  rail,
   avatar,
 }: {
   feed: HomeFeed;
@@ -287,7 +288,14 @@ export function Dashboard({
   reduce: boolean;
   top: () => void;
   wide: boolean;
-  frame: (content: ReactNode, dock?: ReactNode, expand?: boolean) => ReactNode;
+  rail: boolean;
+  frame: (
+    content: ReactNode,
+    dock?: ReactNode,
+    expand?: boolean,
+    header?: ReactNode,
+    side?: boolean,
+  ) => ReactNode;
   avatar: ReturnType<typeof useAvatar>;
 }) {
   const [savingAvatar, setSavingAvatar] = useState(false);
@@ -352,13 +360,19 @@ export function Dashboard({
   }, [round, top]);
   const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
+  const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
   const dock =
     place === 'home' ? (
-      <View style={styles.bar}>
-        <View style={styles.dock}>
+      <View style={rail ? styles.rail : styles.bar}>
+        <View style={[styles.dock, rail && styles.vertical]}>
           <Pressable
             accessibilityRole="button"
-            style={({ pressed }) => [styles.tab, styles.go, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.tab,
+              styles.go,
+              rail && styles.sideTab,
+              pressed && styles.pressed,
+            ]}
             disabled={!!operation}
             accessibilityLabel={next ? 'Play next' : 'Groups'}
             onPress={advance ?? (() => navigate('profile'))}
@@ -376,7 +390,11 @@ export function Dashboard({
                 accessibilityRole="button"
                 accessibilityLabel={item.title}
                 onPress={() => navigate(id)}
-                style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.tab,
+                  rail && styles.sideTab,
+                  pressed && styles.pressed,
+                ]}
               >
                 {id === 'social' ? (
                   <View style={{ flexDirection: 'row' }}>
@@ -399,13 +417,10 @@ export function Dashboard({
         </View>
       </View>
     ) : game && seat && !safety && !invites && advance ? (
-      <TurnBar back={back} advance={advance} />
+      <TurnBar advance={advance} />
     ) : undefined;
   return frame(
     <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
-      {place !== 'home' && place !== 'daily' && place !== 'shop' && (
-        <Button title="← All games" color={paper} act={back} />
-      )}
       {Screen && (
         <Screen
           initialCircle={historyGroup}
@@ -424,13 +439,8 @@ export function Dashboard({
             <Text style={s.body}>
               Share only with friends. New players can answer the next blank.
             </Text>
-            {!!game.inbox.invite && (
-              <Text selectable style={s.body}>
-                Invite code{'\n'}
-                {game.inbox.invite}
-              </Text>
-            )}
             <GroupEditor
+              showCode
               session={session}
               id={game.circleId}
               owner={game.inbox.seats[0]?.mine}
@@ -442,7 +452,6 @@ export function Dashboard({
           <GroupControls game={game} session={session} back={back} />
         ) : game && seat ? (
           <>
-            <Section title={`${game.title} · ★ ${game.inbox.stars}`} />
             <SeatPanel
               seat={seat}
               ready={game.inbox.seats.length >= 3}
@@ -514,9 +523,12 @@ export function Dashboard({
       )}
       {place === 'profile' && (
         <>
-          <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-            {feed.profile.name}
-          </Text>
+          <View style={styles.identity}>
+            <Avatar id={avatar.value} size={58} />
+            <Text accessibilityRole="header" style={[s.h2, { color: paper, flexShrink: 1 }]}>
+              {feed.profile.name}
+            </Text>
+          </View>
           <AvatarPicker
             value={avatar.value}
             choose={avatar.choose}
@@ -556,30 +568,6 @@ export function Dashboard({
       )}
       {place === 'home' && (
         <>
-          <View style={styles.row}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigate('profile')}
-              style={[styles.row, styles.profile]}
-            >
-              <Avatar id={avatar.value} size={52} />
-              <View style={styles.copy}>
-                <Text style={[styles.title, { color: paper }]}>{feed.profile.name}</Text>
-                <Text style={styles.link}>Profile & invites →</Text>
-              </View>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Refresh games"
-              disabled={busy}
-              onPress={() => refresh(true)}
-              style={styles.row}
-            >
-              <Text style={[styles.link, busy && { opacity: 0.65 }]}>
-                {operation === 'refresh' ? 'Refreshing…' : '↻ Refresh'}
-              </Text>
-            </Pressable>
-          </View>
           {avatar.failed && (
             <Text accessibilityRole="alert" style={s.light}>
               Couldn’t save this avatar. It will last for this visit.
@@ -748,16 +736,25 @@ export function Dashboard({
           </View>
         </>
       )}
-      {place !== 'home' && place !== 'delete' && !Screen && (
-        <Button
-          title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
-          disabled={busy}
-          act={() => refresh(true)}
-        />
-      )}
     </Arrival>,
     dock,
-    place === 'home',
+    expand,
+    <Navigation
+      profile={place === 'home' ? { name: feed.profile.name, avatar: avatar.value } : undefined}
+      action={place === 'home' ? () => navigate('profile') : back}
+      title={
+        place === 'profile'
+          ? 'Profile & invites'
+          : game && seat && !invites && !safety
+            ? `${game.title} · ★ ${game.inbox.stars}`
+            : undefined
+      }
+      refresh={!Screen && place !== 'delete' ? () => refresh(true) : undefined}
+      busy={!Screen && place !== 'delete' && busy}
+      refreshing={operation === 'refresh'}
+      wide={wide && expand}
+    />,
+    rail && place === 'home',
   );
 }
 
@@ -791,7 +788,17 @@ const styles = StyleSheet.create({
   go: { backgroundColor: mint, borderRadius: 16, flex: 1.25 },
   glyph: { fontSize: 23, fontWeight: '900', lineHeight: 28 },
   tabText: { fontSize: 13, fontWeight: '900', textAlign: 'center', color: ink },
-  profile: { flex: 1, minHeight: 48, justifyContent: 'center', gap: 4 },
+  identity: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+  rail: {
+    alignSelf: 'center',
+    width: 86,
+    backgroundColor: '#203746',
+    borderRadius: 26,
+    marginRight: 4,
+    overflow: 'hidden',
+  },
+  vertical: { flexDirection: 'column', paddingHorizontal: 6, gap: 4 },
+  sideTab: { flex: 0, minHeight: 62, width: '100%' },
   section: { color: gold, marginTop: 10 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 10 },
   spotlight: {

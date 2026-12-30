@@ -1,0 +1,179 @@
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { mint, paper } from '../card-motion';
+import { Avatar, type AvatarId } from './avatar';
+import { s } from './play';
+
+const ios = Platform.OS === 'ios';
+
+// A folding phone can change windows, side insets and orientation in one session.
+// Keep the same content mounted as the controls move to the trailing edge.
+export function useLayout() {
+  const bounds = useWindowDimensions();
+  const inset = useSafeAreaInsets();
+  const width = bounds.width - inset.left - inset.right;
+  const height = bounds.height - inset.top - inset.bottom;
+  const rail = ios && width > height && width >= 690 && height >= 340 && bounds.fontScale <= 1.2;
+  return { rail, wide: width - (rail ? 86 : 0) >= 650 && bounds.fontScale <= 1.25 };
+}
+
+type Props = {
+  profile?: { name: string; avatar: AvatarId };
+  action: () => void;
+  title?: string;
+  backLabel?: string;
+  refresh?: () => void;
+  busy?: boolean;
+  refreshing?: boolean;
+  wide?: boolean;
+};
+
+export function Navigation({
+  profile,
+  action,
+  title,
+  backLabel = 'All games',
+  refresh,
+  busy,
+  refreshing,
+  wide,
+}: Props) {
+  const { width } = useWindowDimensions();
+  return (
+    <View style={[n.bar, wide && { maxWidth: 960 }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={profile ? `${profile.name} Profile & invites` : backLabel}
+        onPress={action}
+        disabled={!profile && busy && !refresh}
+        style={({ pressed }) => [n.target, profile && n.avatar, pressed && n.pressed]}
+      >
+        {profile ? (
+          <Avatar id={profile.avatar} size={41} />
+        ) : (
+          <View aria-hidden style={n.arrow}>
+            <View style={n.chevron} />
+            {!ios && <View style={n.shaft} />}
+          </View>
+        )}
+      </Pressable>
+      {title ? (
+        <Text accessibilityRole="header" numberOfLines={1} style={n.title}>
+          {title}
+        </Text>
+      ) : (
+        <Text
+          accessibilityRole="header"
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          allowFontScaling={false}
+          style={[
+            s.logo,
+            n.wordmark,
+            { fontSize: Math.min(23, Math.max(13, (width - 154) / 10.5)) },
+          ]}
+        >
+          FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
+        </Text>
+      )}
+      {refresh ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh games"
+          accessibilityState={{ busy: refreshing, disabled: busy }}
+          disabled={busy}
+          onPress={refresh}
+          style={({ pressed }) => [n.target, pressed && n.pressed]}
+        >
+          {refreshing ? (
+            <ActivityIndicator color={mint} />
+          ) : (
+            <View aria-hidden style={n.refresh}>
+              <View style={n.head} />
+            </View>
+          )}
+        </Pressable>
+      ) : (
+        <View style={n.target} />
+      )}
+    </View>
+  );
+}
+
+const n = StyleSheet.create({
+  bar: {
+    width: '100%',
+    maxWidth: 490,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingTop: ios ? 2 : 6,
+    paddingBottom: 4,
+    gap: 5,
+  },
+  target: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 24,
+  },
+  avatar: { backgroundColor: '#243f50', borderWidth: 1, borderColor: '#416174' },
+  title: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: ios ? 17 : 19,
+    fontWeight: ios ? '600' : '700',
+    color: paper,
+  },
+  wordmark: { flex: 1, marginVertical: 0 },
+  arrow: { width: 22, height: 22, justifyContent: 'center', alignItems: 'center' },
+  chevron: {
+    width: ios ? 15 : 13,
+    height: ios ? 15 : 13,
+    transform: [{ rotate: '45deg' }],
+    borderLeftWidth: ios ? 3 : 2.5,
+    borderBottomWidth: ios ? 3 : 2.5,
+    borderColor: ios ? mint : paper,
+    borderRadius: 1.5,
+  },
+  shaft: {
+    position: 'absolute',
+    backgroundColor: paper,
+    height: 2.5,
+    width: 20,
+    left: 3,
+    borderRadius: 2,
+  },
+  refresh: {
+    width: 19,
+    height: 19,
+    borderWidth: 2.3,
+    borderColor: mint,
+    borderRightColor: 'transparent',
+    borderRadius: 10,
+    transform: [{ rotate: '18deg' }],
+  },
+  head: {
+    position: 'absolute',
+    top: -4,
+    right: -1,
+    width: 8,
+    height: 8,
+    borderColor: mint,
+    borderRightWidth: 2.3,
+    borderBottomWidth: 2.3,
+    borderRadius: 1,
+    transform: [{ rotate: '-10deg' }],
+  },
+  pressed: { opacity: 0.55, transform: [{ scale: 0.94 }] },
+});

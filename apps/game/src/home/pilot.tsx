@@ -24,19 +24,19 @@ import { Button, SeatPanel, s } from './play';
 
 type Props = HomeFeatureProps;
 
-export function Daily({ feed, token, back }: Props) {
+export function Daily({ feed, token, returnToRewards }: Props & { returnToRewards?: () => void }) {
   const client = useMemo(
     () => dailyClient((path, body) => request(path.slice('/v1/'.length), token, body)),
     [token],
   );
-  return <DailyScreen sessionId={feed.profile.id} client={client} onBack={back} />;
+  return <DailyScreen sessionId={feed.profile.id} client={client} onBack={returnToRewards} />;
 }
-export function Shop({ feed, token, back }: Props) {
+export function Shop({ feed, token }: Props) {
   const send = useCallback(
     (command?: ShopCommand) => request<ShopView>('shop', token, command),
     [token],
   );
-  return <ShopScreen token={token} playerId={feed.profile.id} request={send} onClose={back} />;
+  return <ShopScreen token={token} playerId={feed.profile.id} request={send} />;
 }
 export function Activity({ feed, token, openGame, refresh }: Props) {
   return (
@@ -87,8 +87,7 @@ export function Awards(props: Props) {
   if (dailyPlayer === props.feed.profile.id)
     return (
       <>
-        <Daily {...props} />
-        <Button title="Back to rewards" act={() => setDailyPlayer(undefined)} />
+        <Daily {...props} returnToRewards={() => setDailyPlayer(undefined)} />
       </>
     );
   return (

@@ -38,7 +38,7 @@ write('_headers', read('_headers'));
 // Keep the private game's disclosures in sync. This site cannot accept recovery codes.
 const policy = read('../apps/game/public/privacy.html').match(/<h1>[\s\S]*?(?=<\/main>)/)?.[0];
 const deletion = /<a class="action" href="\/\?delete=1">Delete my account<\/a>/;
-const instruction = / Or use the link above in the web tab where you play\./;
+const instruction = /\s+Or\s+use\s+the\s+link\s+above\s+in\s+the\s+web\s+tab\s+where\s+you\s+play\./;
 if (!deletion.test(policy) || !instruction.test(policy)) {
   throw new Error('Review the updated game policy and its deletion flow for this static site.');
 }

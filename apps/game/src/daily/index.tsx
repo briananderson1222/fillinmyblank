@@ -20,7 +20,7 @@ export function dailyClient(
   };
 }
 
-type Props = { sessionId: string; client: DailyClient; onBack: () => void };
+type Props = { sessionId: string; client: DailyClient; onBack?: () => void };
 export function DailyScreen(props: Props) {
   return <DailyPage key={props.sessionId} {...props} />;
 }
@@ -82,9 +82,13 @@ function DailyPage({ client, onBack }: Props) {
   return (
     <View style={s.content}>
       <View style={s.nav}>
-        <Pressable accessibilityRole="button" style={s.link} onPress={onBack}>
-          <Text style={s.linkText}>‹ Home</Text>
-        </Pressable>
+        {onBack ? (
+          <Pressable accessibilityRole="button" style={s.link} onPress={onBack}>
+            <Text style={s.linkText}>‹ Back to rewards</Text>
+          </Pressable>
+        ) : (
+          <View />
+        )}
         <Pressable
           accessibilityRole="button"
           disabled={busy}
