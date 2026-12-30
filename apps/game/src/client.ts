@@ -43,8 +43,8 @@ export async function request<T>(
   const unavailable = () =>
     new Error(
       method === 'GET'
-        ? 'Can’t reach the game. Check your connection and refresh.'
-        : 'Couldn’t confirm that change. Check your connection and refresh before trying again.',
+        ? 'Can’t reach the game right now. Check your connection and refresh.'
+        : 'Couldn’t confirm that went through. Check your connection and refresh before trying again.',
     );
   try {
     const response = await fetch(`${origin}/v1/${path}`, {
@@ -68,13 +68,18 @@ export async function request<T>(
     });
     if (response.status >= 500) report('server');
     if (response.status === 401) {
-      if (!token) throw new Error('Invalid or already used recovery code.');
+      if (!token)
+        throw new Error(
+          path === 'sessions/recover'
+            ? 'That recovery code isn’t valid or was already used.'
+            : 'Couldn’t sign you in. Try again.',
+        );
       for (const listener of expiredListeners) listener(token);
-      throw new Expired('This guest session ended.');
+      throw new Expired('You’ve been signed out. Sign in or use a recovery code to continue.');
     }
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      const message = body?.error ?? 'Unable to play. Try refreshing.';
+      const message = body?.error ?? 'Couldn’t reach that round. Try refreshing.';
       if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
       throw new Error(message);
     }

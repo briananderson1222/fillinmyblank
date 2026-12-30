@@ -32,7 +32,9 @@ export async function prepareSession() {
     return await key;
   } catch {
     key = undefined;
-    throw new Error('Allow browser storage for secure sign-in.');
+    throw new Error(
+      'Enable browser storage (cookies/IndexedDB) so we can keep your sign-in secure.',
+    );
   }
 }
 

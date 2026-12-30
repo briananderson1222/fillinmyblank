@@ -29,7 +29,11 @@ export function api(
   app.get('/health', (c) => c.json({ ok: true }));
   app.use('/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
-    if (!store) return c.json({ error: 'Game storage unavailable' }, 503);
+    if (!store)
+      return c.json(
+        { error: 'We’re having trouble connecting right now. Try again in a moment.' },
+        503,
+      );
     // Social bearers include an absolute deadline covered by the stored
     // digest. Enforce it for every service, including matching and billing.
     const expires = /^Bearer id1\.(\d+)\./i.exec(c.req.header('Authorization') ?? '')?.[1];
@@ -41,7 +45,7 @@ export function api(
     if (error instanceof SocialError) return c.json({ error: error.message }, error.status);
     if (error instanceof RuleError) return c.json({ error: error.message }, 409);
     console.error('Request failed', error.name);
-    return c.json({ error: 'Try again later' }, 500);
+    return c.json({ error: 'Something went wrong on our end. Try again in a moment.' }, 500);
   });
   if (!store) return app;
   if (!invited) app.get('/v1/identity', (c) => c.json({ providers: [] }));
@@ -49,7 +53,7 @@ export function api(
   app.route('/v1', social(store, clock, invited, botsOnly));
   app.post('/v1/sessions', async (c) => {
     const data = enter.safeParse(await json(c));
-    if (!data.success) return c.json({ error: 'Check your name and invite code' }, 400);
+    if (!data.success) return c.json({ error: 'Double-check your nickname and invite code.' }, 400);
     const { name, invite, practice, title } = data.data;
     const token = secret();
     await store.enter(
@@ -65,7 +69,8 @@ export function api(
   const play = async (c: Context) => {
     const data = move.safeParse(await json(c));
     const id = identifier.optional().safeParse(c.req.param('circleId'));
-    if (!data.success || !id.success) return c.json({ error: 'Invalid move' }, 400);
+    if (!data.success || !id.success)
+      return c.json({ error: 'Couldn’t send that move. Refresh your games and try again.' }, 400);
     const row = await store.get(
       await sessionDigest(c),
       (row, eligible) => turn(row, data.data, clock(), eligible),

@@ -136,8 +136,8 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
           if (!change) setProfile(undefined);
           setError(
             change
-              ? 'Couldn’t confirm your change. Refresh rewards to check.'
-              : 'Could not load rewards. Refresh to try again.',
+              ? 'Couldn’t save that change. Refresh rewards to check.'
+              : 'Couldn’t load your rewards. Refresh to try again.',
           );
         }
       } finally {
@@ -193,7 +193,7 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
           {error}
         </Text>
       ) : (
-        <Text style={s.light}>Checking earned rewards…</Text>
+        <Text style={s.light}>Loading your rewards…</Text>
       )}
       <Button title="Refresh rewards" disabled={pending} act={() => run()} />
     </>
@@ -230,7 +230,9 @@ function Wallet({ token }: { token: string }) {
     </>
   ) : (
     <Text style={s.body}>
-      {shop === null ? 'Balance unavailable. Refresh to try again.' : 'Checking balance…'}
+      {shop === null
+        ? 'Couldn’t load your coin balance. Refresh to try again.'
+        : 'Loading balance…'}
     </Text>
   );
 }
@@ -247,7 +249,7 @@ function Standings({
   const [scope, select] = useState('friends');
   const scopes = [
     { id: 'friends', title: 'Friends' },
-    { id: '', title: 'Anonymous top 20' },
+    { id: '', title: 'Global top 20 (anonymous)' },
     ...games.map((g) => ({ id: g.circleId, title: g.title })),
   ];
   const current = scopes.some((entry) => entry.id === scope) ? scope : 'friends';
@@ -289,10 +291,10 @@ function RankingRows({ token, current }: { token: string; current: string }) {
     <>
       {board === null ? (
         <Text accessibilityRole="alert" style={s.body}>
-          Couldn’t load standings. Refresh rewards or choose another board.
+          Couldn’t load standings right now. Refresh rewards or pick another board.
         </Text>
       ) : !board ? (
-        <Text style={s.body}>Checking scores…</Text>
+        <Text style={s.body}>Loading scores…</Text>
       ) : (
         <>
           <Text style={s.label}>
@@ -309,8 +311,9 @@ function RankingRows({ token, current }: { token: string; current: string }) {
             </Text>
           ))}
           <Text style={s.body}>
-            Win +50, judge +15, receive a reaction +5 per round. Answers stay private. Scores reset
-            on the first of the month at midnight UTC.
+            How points work: +50 for a win, +15 for judging, and +5 when someone reacts to your card
+            (once per round). Answers stay private, and boards reset on the 1st of each month at
+            midnight UTC.
           </Text>
         </>
       )}
@@ -435,8 +438,7 @@ function SessionMatches({ token, reduce, refresh }: Props) {
       {game.solo && (
         <>
           <Text accessibilityLiveRegion="polite" style={s.light}>
-            Bot level {view.solo?.level} · {view.solo?.wins} career wins · {view.solo?.rounds}{' '}
-            rounds
+            Bot Level {view.solo?.level} · {view.solo?.wins} wins · {view.solo?.rounds} rounds
           </Text>
           <BotSeats game={game} selected={botSeat} choose={choose} busy={!!pending} />
         </>
@@ -472,6 +474,7 @@ function SessionMatches({ token, reduce, refresh }: Props) {
                 key={seat.id}
                 seat={seat}
                 ready={game.mode === 'quick' || game.people >= 3}
+                players={game.people}
                 reduce={reduce}
                 pending={pending}
                 play={(move) =>
@@ -499,7 +502,7 @@ function SessionMatches({ token, reduce, refresh }: Props) {
         (reset ? (
           <>
             <Text style={s.light}>
-              Deal three new blanks and reset table scores? Your career stays.
+              Deal 3 fresh blanks and reset table scores? Your overall bot stats stay.
             </Text>
             <Button
               title="Deal rematch"

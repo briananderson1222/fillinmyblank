@@ -24,8 +24,8 @@ export function ReportOptions({
   return (
     <>
       <Text style={s.body}>
-        Choose a reason to send a private report. A reviewer can see the reported name. Reporting
-        doesn’t block the player.
+        Pick a reason to send a private report (our reviewer can see the reported name). Reporting
+        doesn’t automatically block them.
       </Text>
       {(Object.keys(reasons) as ContactReport['reason'][]).map((reason) => (
         <Button key={reason} disabled={busy} title={reasons[reason]} act={() => send(reason)} />
@@ -47,9 +47,9 @@ export function ConfirmBlock({
   return (
     <>
       <Text style={s.body}>
-        Blocking ends the friendship. You’ll leave shared groups and lose those scores. In groups
-        you own, they’ll be removed and the invite will stop working. Unblocking won’t restore
-        seats.
+        Blocking removes them as a friend and ends shared play. You’ll leave any groups you share
+        (and lose your score there). In groups you host, they’ll be removed and the invite code will
+        stop working. Unblocking later won’t add anyone back.
       </Text>
       <Button disabled={busy} title="Confirm block" color={gold} act={confirm} />
       <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
@@ -99,17 +99,17 @@ export function GroupControls({
       )}
       {step === 'title' ? (
         <>
-          <Text style={s.body}>Send this group title for private review?</Text>
+          <Text style={s.body}>Report this group name for private review?</Text>
           <Button
             disabled={busy}
-            title="Send title report"
+            title="Report group name"
             act={() => submit({ action: 'reportTitle' })}
           />
           <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
         </>
       ) : selected && !seat ? (
         <>
-          <Text style={s.body}>That round has changed. Select a player again.</Text>
+          <Text style={s.body}>The group changed. Pick the player again.</Text>
           <Button title="Show players" act={cancel} />
         </>
       ) : seat ? (
@@ -130,8 +130,9 @@ export function GroupControls({
           ) : step === 'remove' ? (
             <>
               <Text style={s.body}>
-                Remove this player and their score? This cancels the invite and prevents this
-                account from rejoining, even with a new code. Submitted cards stay anonymous.
+                Remove this player and their score from the group? This cancels the current invite
+                code and keeps them from rejoining, even with a new code. Cards they already sent
+                stay anonymous.
               </Text>
               <Button
                 disabled={busy}
@@ -157,7 +158,7 @@ export function GroupControls({
           <Text style={s.body}>
             {seats.length === 1
               ? 'You’re the only player in this group.'
-              : 'Choose a player to report or block. Only the owner can remove someone.'}
+              : 'Pick a player to report or block. Only the group host can remove someone.'}
           </Text>
           {seats
             .filter((s) => !s.mine)
@@ -172,7 +173,7 @@ export function GroupControls({
               />
             ))}
           {game.canReportTitle && !sent && (
-            <Button title="Report group title" color={paper} act={() => setStep('title')} />
+            <Button title="Report group name" color={paper} act={() => setStep('title')} />
           )}
         </>
       )}

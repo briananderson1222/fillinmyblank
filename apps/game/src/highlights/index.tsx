@@ -192,7 +192,7 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
       if ('redacted' in result) {
         if (card?.redacted !== result.redacted) setReady(false);
         else if (card.redacted)
-          warn('This line is private. Refresh highlights to check availability.');
+          warn('This line is private right now. Refresh to check if everyone opted in.');
         setCard(result);
       } else
         setRounds((items) =>
@@ -220,7 +220,7 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
           !card.redacted &&
           (checked.prompt !== card.prompt || checked.card !== card.card))
       ) {
-        warn('Permission changed. Review the private image before sharing.');
+        warn('Sharing permissions changed, so we hid the line. Check the preview before sharing.');
         return { redacted: true };
       }
       try {
@@ -231,8 +231,8 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
         if (!(error instanceof Error && error.name === 'AbortError'))
           warn(
             Platform.OS === 'web'
-              ? 'Can’t share this image here. Try Download PNG.'
-              : 'Couldn’t open sharing. Try again.',
+              ? 'This browser can’t share images. Try Download PNG.'
+              : 'Couldn’t open the share sheet. Try again.',
           );
       }
       return undefined;
@@ -249,8 +249,8 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
           onReady={() => setReady(true)}
         />
         <Text style={s.label}>
-          Nothing is sent until you choose a destination. No names or group details. Others may keep
-          a copy.
+          The image leaves out names and group details. You choose where to share it. Anyone who
+          gets it can save a copy.
         </Text>
         {!!warning && (
           <Text style={s.label} accessibilityRole="alert">
@@ -285,8 +285,8 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
   return (
     <View style={s.stack}>
       <View style={s.row}>
-        <Text style={s.title}>Highlights</Text>
-        <Button label={busy ? 'Updating…' : 'Refresh highlights'} disabled={busy} press={load} />
+        <Text style={s.title}>Winning moments</Text>
+        <Button label={busy ? 'Updating…' : 'Refresh'} disabled={busy} press={load} />
       </View>
       {!!rounds.length && (
         <Button
@@ -302,17 +302,17 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
       {!round && !busy && (
         <Text accessibilityLiveRegion="polite" style={s.label}>
           {failed
-            ? 'Highlights unavailable. Try refreshing.'
+            ? 'Couldn’t load winning moments. Try refreshing.'
             : favoritesOnly && rounds.length
               ? 'No saved moments in this group yet.'
-              : 'Winning lines appear here after a verdict.'}
+              : 'Winning lines show up here once a round has a winner.'}
         </Text>
       )}
       {round && (
         <>
           <Reveal key={round.roundId} round={round} />
           {[round.winner, ...round.others].some((r) => r.canReact) && (
-            <Text style={s.label}>One reaction per round. Pick a reply.</Text>
+            <Text style={s.label}>Drop one reaction on your favorite reply from this round.</Text>
           )}
           {feedback(round.winner)}
           {round.others.map((reply) => (
@@ -327,7 +327,7 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
           ))}
           <View style={s.row}>
             <Button
-              label={round.favorite ? '★ Remove favorite' : '☆ Favorite moment'}
+              label={round.favorite ? '★ Saved' : '☆ Save moment'}
               disabled={busy}
               press={() =>
                 run(() => client.change(round, { kind: 'favorite', saved: !round.favorite }))
@@ -340,7 +340,7 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
             />
           </View>
           <Text style={s.label}>
-            Favorites are private and stay while the round is in recent history.
+            Saved moments are just for you and stick around while this round is in recent history.
           </Text>
           {visible.length > 1 && <Text style={s.title}>Recent winners</Text>}
           {visible
@@ -358,11 +358,12 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
       {setSharing && !failed && (
         <View style={[s.quote, { backgroundColor: mint }]}>
           <Text style={s.label}>
-            Winning lines · {consent ? 'You allow sharing' : 'Private by default'}
+            Line sharing · {consent ? 'Allowed by you' : 'Private by default'}
           </Text>
           <Text style={{ fontSize: 15, color: ink }}>
-            Allow this group to share winning lines from the standard deck without names. Everyone
-            must agree at the verdict and when sharing. Turning this off can’t recall copies.
+            Let this group share winning lines from standard decks (never with names). Everyone in
+            the round must opt in at the time of the win and when sharing. Turning this off stops
+            future shares, but can’t recall images already saved.
           </Text>
           <Button
             label={consent ? 'Stop sharing lines' : 'Allow line sharing'}

@@ -8,7 +8,7 @@ import type {
 } from '@fimb/contracts';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { TextInput, Text, View, StyleSheet } from 'react-native';
-import { request } from '../client';
+import { MissingRoute, request } from '../client';
 import { ink, mint, paper, gold } from '../card-motion';
 import { Crown } from '../crown';
 import { useDismissOnBack } from '../feedback/back';
@@ -54,9 +54,9 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
       await task();
     } catch (e) {
       setError(
-        e instanceof Error && e.message !== 'Unavailable'
+        e instanceof Error && !(e instanceof MissingRoute) && e.message !== 'Unavailable'
           ? e.message
-          : 'Unavailable. Check the code or refresh friends.',
+          : 'Please double-check the code or refresh your friends list.',
       );
     } finally {
       locked.current = false;
@@ -157,7 +157,7 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
               () =>
                 run(async () => {
                   const joined = await request<GroupInfo>('groups/join', token, { offer });
-                  setNotice(`Joined ${joined.title}. Find it in All games.`);
+                  setNotice(`You’re in ${joined.title}! Head back to Home to play.`);
                   await refreshHome();
                   await read();
                 }),
@@ -197,7 +197,7 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
     <View style={s.stack}>
       <View style={s.banner}>
         <View style={{ flex: 1 }}>
-          <Text style={s.kicker}>YOUR CIRCLE</Text>
+          <Text style={s.kicker}>YOUR CREW</Text>
           <Text accessibilityRole="header" style={s.title}>
             Friends
           </Text>
@@ -245,8 +245,8 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
                 {created.title} is ready!
               </Text>
               <Text style={s.text}>
-                Invitations are in Friends. Play begins with three players. Share privately to
-                invite more.
+                Invites sent! Friends can accept in their Friends tab, and games start once 3
+                players are in. Share this code privately to add more.
               </Text>
               <Text style={s.code} selectable>
                 {created.invite}
@@ -261,8 +261,8 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
             <View style={s.card}>
               <Text style={s.title}>New game</Text>
               <Text style={s.text}>
-                Pick up to seven friends. Only people who accept join. This replaces earlier pending
-                invitations from you.
+                Pick up to 7 friends to invite (only people who accept will join). Heads up: this
+                replaces any older pending group invites you sent them.
               </Text>
               {selected.map((p) => (
                 <Button
@@ -293,7 +293,7 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
             <>
               <Text style={s.label}>Add a friend</Text>
               <Text style={s.text}>
-                Your request shows your nickname. It doesn’t add anyone to a game.
+                They’ll see your nickname. Joining a game takes a separate invite.
               </Text>
               <TextInput
                 style={s.field}
@@ -319,8 +319,8 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
                   {profile.requests ? (
                     <>
                       <Text style={s.text}>
-                        Codes last seven days. Making a new code or pausing requests cancels the old
-                        one.
+                        Your code lasts 7 days. Making a new one or pausing requests cancels the old
+                        code.
                       </Text>
                       {mine && formatted && (
                         <>
@@ -381,11 +381,11 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
           {(!adding || page?.contacts.length === 0) && (
             <>
               {page?.contacts.map(contact)}
-              {page?.nextCursor && button('Next friends', () => run(() => read(page.nextCursor)))}
-              {cursor && button('First friends', refresh)}
+              {page?.nextCursor && button('More friends →', () => run(() => read(page.nextCursor)))}
+              {cursor && button('← Back to top', refresh)}
               {!cursor && page?.contacts.length === 0 && (
                 <Text style={s.text}>
-                  No requests or friends yet. Swap codes privately to get started.
+                  No friends here yet! Swap friend codes privately to build your crew.
                 </Text>
               )}
             </>

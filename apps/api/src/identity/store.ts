@@ -44,7 +44,10 @@ export async function signOut(db: Pool, digest: string) {
   );
   if (!result.rowCount) {
     await account(db, digest);
-    throw new SocialError(403, 'Save a recovery code or connect a sign-in method first.');
+    throw new SocialError(
+      403,
+      'Before signing out, save a recovery code or connect Apple or Google so you don’t lose your games.',
+    );
   }
 }
 
@@ -91,10 +94,11 @@ export async function finish(
       )
         throw new SocialError(
           403,
-          'No linked profile. Create a profile or connect your guest from Profile & invites.',
+          'No profile is linked to that account yet. Create a new profile, or tap your avatar on your guest profile to link it.',
         );
     } else {
-      if (!player || !bearer) throw new SocialError(403, 'Start again.');
+      if (!player || !bearer)
+        throw new SocialError(403, 'Your sign-in timed out. Please try again.');
       authenticated(
         (await tx.query('SELECT id FROM players WHERE id=$1 FOR NO KEY UPDATE', [player])).rows[0],
       );

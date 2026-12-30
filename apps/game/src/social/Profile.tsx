@@ -199,7 +199,9 @@ function Account({
   return (
     <>
       <View style={styles.form}>
-        <Text style={styles.summary}>Your name changes for new groups only.</Text>
+        <Text style={styles.summary}>
+          Updating your nickname applies to new groups (current groups keep your old name).
+        </Text>
         <TextInput
           style={s.field}
           value={nickname}
@@ -346,8 +348,8 @@ function Recovery({ session, token }: Pick<Controls, 'session'> & { token: strin
   return (
     <>
       <Text style={s.light}>
-        Keep this code private. Creating one replaces any earlier code. Using it once signs this
-        session out.
+        Keep this one-time code private. Making a new one replaces any old code, and using it signs
+        out this device.
       </Text>
       {code ? (
         <View style={[s.seat, { backgroundColor: paper }]}>
@@ -421,7 +423,9 @@ export function GroupEditor({
         (invite ? (
           <>
             <ShareInvite key={invite} code={invite} busy={session.busy} showCode={showCode} />
-            <Text style={styles.meta}>Replace or revoke to cancel this invite for everyone.</Text>
+            <Text style={styles.meta}>
+              Replacing or revoking cancels this invite for anyone who hasn’t joined yet.
+            </Text>
             <View>
               <ManagementAction
                 title="Replace invite"
@@ -438,7 +442,7 @@ export function GroupEditor({
           </>
         ) : (
           <>
-            <Text style={styles.meta}>New invites last seven days.</Text>
+            <Text style={styles.meta}>Invite links last 7 days.</Text>
             <Button
               title="Create invite"
               color={gold}
@@ -450,8 +454,8 @@ export function GroupEditor({
       {confirm ? (
         <>
           <Text style={s.body}>
-            Leaving removes your seat and group score. Submitted cards stay anonymous until the
-            verdict.
+            Leaving removes you from the group and clears your score here. Any cards you already
+            sent stay anonymous until the judge picks a winner.
           </Text>
           <Button
             title="Confirm leave"

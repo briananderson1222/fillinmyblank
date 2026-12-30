@@ -31,7 +31,7 @@ export const features: Partial<
   highlights: { title: 'Winning moments', Screen: History },
   daily: { title: 'Daily Blank', Screen: Daily },
   rewards: { title: 'Rewards & standings', Screen: Awards },
-  shop: { title: 'Badge shop', Screen: Shop },
+  shop: { title: 'Shop', Screen: Shop },
   activity: { title: 'Activity & reminders', Screen: Activity },
   matching: { title: 'Quick play & parties', Screen: Matches },
 };

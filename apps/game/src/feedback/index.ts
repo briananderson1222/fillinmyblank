@@ -49,7 +49,7 @@ export function toggle(setting: keyof Preferences) {
         else await SecureStore.deleteItemAsync(key);
       } catch {
         const message =
-          'Reporting is off for this visit. Couldn’t save the change. Check Game feedback next time you open the game.';
+          'Reporting is off for this visit. Couldn’t save the change. Check Settings next time you open the game.';
         if (Platform.OS === 'web') window.alert(message);
         else Alert.alert('Diagnostics', message);
       }

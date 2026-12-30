@@ -117,7 +117,7 @@ export function Poster({ card, ref, onReady }: ImageProps) {
       )}
       {failed && (
         <Text accessibilityRole="alert">
-          Couldn’t draw the image. Close the preview and try again.
+          Couldn’t create the share card. Close this preview and try again.
         </Text>
       )}
       <Text style={{ color: ink, fontSize: 16 }}>{line}</Text>

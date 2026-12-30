@@ -198,7 +198,7 @@ test('paged groups, conflict recovery and session expiry never replay on legacy 
   await button(page, /Send my card/).click();
   await expect(page.getByRole('alert')).toContainText('Round ended');
   await button(page, 'Refresh games').click();
-  await expect(page.getByText(/no longer available/)).toBeVisible();
+  await expect(page.getByText(/wrapped up/)).toBeVisible();
   await button(page, /All games/).click();
   await button(page, /Previous groups/).click();
   await expect(button(page, /Bea · First/)).toBeVisible();
@@ -239,7 +239,7 @@ test('an invitation adds a group to the same profile, without a new session', as
   await page
     .getByPlaceholder('Paste an invite code')
     .fill(' 9188c2ba-79ae-4cf2-8a45-d0dede59f035 ');
-  await button(page, /Join another group/).click();
+  await button(page, /Join group/).click();
   await expect(button(page, /Bea · Second/)).toBeVisible();
   await expect(button(page, /Bea · First/)).toBeVisible();
   await button(page, /Profile & invites/).click();
@@ -301,14 +301,14 @@ test('a real guest judges, plays available groups and returns from practice', as
     await button(page, /Profile & invites/).click();
     await button(page, 'Join with code').click();
     await page.getByPlaceholder('Paste an invite code').fill(second.invite);
-    await button(page, /Join another group/).click();
+    await button(page, /Join group/).click();
     await expect(button(page, /Second 3 players/)).toBeVisible();
     await call('moves', secondToken, { kind: 'post', seat: second.seats[0].id, index: 0 });
     await button(page, 'Refresh games').click();
     await button(page, /Dot · Second/).click();
     await page.locator('[aria-pressed]').first().click();
     await button(page, 'Send my card').click();
-    await expect(page.getByText(/Waiting for the verdict/)).toBeVisible();
+    await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
     await button(page, /All games/).click();
     await button(page, /Pick a winner/).click();
   } else {
@@ -376,7 +376,7 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await button(page, /Pick a winner/).click();
   await button(page, 'a marching band').click();
   await button(page, /All games/).click();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await expect(setting('Card sounds')).not.toBeChecked();
   await expect(setting('Haptic taps')).not.toBeChecked();
   expect(effects).toEqual([]);
@@ -387,7 +387,7 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await setting('Always reduce motion').click();
   await page.reload();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   for (const label of ['Card sounds', 'Haptic taps', 'Always reduce motion'])
     await expect(setting(label)).toBeChecked();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
@@ -413,12 +413,12 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await expect.poll(() => effects.slice(4)).toEqual(['tap 22', 'stamp']);
   await expect(button(page, /Replay reveal/)).toHaveCount(0);
   await button(page, /All games/).click();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await setting('Always reduce motion').click();
   await button(page, /Cal won/).click();
   await button(page, /Replay reveal/).click();
   await button(page, /All games/).click();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await setting('Card sounds').click();
   await setting('Haptic taps').click();
   await button(page, /Cal won/).click();
@@ -460,7 +460,7 @@ test('earned pins stay on the player’s own Rewards page and off anonymous ball
         return route.abort();
     }
   });
-  await button(page, 'Badge shop').click();
+  await button(page, 'Shop').click();
   for (const name of ['Night owl', 'Double take', 'Sunny side up'])
     await expect(button(page, name)).toBeVisible();
   await button(page, 'Sunny side up').click();
@@ -490,7 +490,7 @@ test('diagnostics require consent and omit account data, error text and referrer
     sent.push(req.postDataJSON());
     return reply(route, {});
   });
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   const opt = page.getByRole('switch', { name: 'Share app diagnostics' });
   await expect(opt).not.toBeChecked();
   const fault = () =>
@@ -506,7 +506,7 @@ test('diagnostics require consent and omit account data, error text and referrer
   await opt.click();
   await page.evaluate(() => window.dispatchEvent(new Event('unhandledrejection')));
   await page.reload();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await expect(opt).not.toBeChecked();
   expect(sent).toEqual([
     { kind: 'started', platform: 'web', build: 0 },
@@ -568,13 +568,13 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   await expect(page.getByText('Your avatar · Miso')).toBeVisible();
   await button(page, 'Sunny avatar').click();
   expect(calls).toEqual(['GET /v1/identity', 'POST /v1/sessions', 'GET /v1/home', 'GET /v1/home']);
-  await button(page, 'Save character').click();
+  await button(page, 'Save avatar').click();
   await expect(page.getByRole('alert')).toHaveText('Character not supported.');
   await expect(page.getByText('Your avatar · Sunny')).toBeVisible();
   reject = false;
-  await button(page, 'Save character').click();
-  await expect(page.getByText('Character saved to your profile.')).toBeVisible();
-  await expect(button(page, 'Save character')).toBeDisabled();
+  await button(page, 'Save avatar').click();
+  await expect(page.getByText('Avatar saved!')).toBeVisible();
+  await expect(button(page, 'Save avatar')).toBeDisabled();
   // A saved profile beats a stale fallback and a new account inherits neither.
   await page.evaluate(() => sessionStorage.setItem('fimb.avatar.v1.player', 'miso'));
   await page.reload();
@@ -671,7 +671,7 @@ test('a short group can create an invite and a failed device save is visible', a
     };
   });
   await button(page, 'Pipkin avatar').click();
-  await expect(page.getByText(/Couldn’t save this avatar/)).toBeVisible();
+  await expect(page.getByText(/Couldn’t save your avatar/)).toBeVisible();
   await expect(page.getByText('Your avatar · Pipkin')).toBeVisible();
 });
 
@@ -695,7 +695,7 @@ test('a practice verdict offers a deliberate path into profile setup after reloa
     '',
   );
   await button(page, /Practice with/).click();
-  const cta = button(page, /End practice & set up profile/);
+  const cta = button(page, /Start a group with friends/);
   await expect(cta).toHaveCount(0);
   await page.locator('[aria-pressed]').first().click();
   await button(page, 'Post my blank').click();

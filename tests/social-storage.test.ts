@@ -33,7 +33,8 @@ async function membership(store: Store) {
   );
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 7);
   for (const r of results)
-    if (r.status === 'rejected') assert.equal(r.reason.message, 'Circle full');
+    if (r.status === 'rejected')
+      assert.equal(r.reason.message, 'This group is full (8 players max).');
   const full = await store.get(session);
   assert.equal(full.circle.players.length, 8);
   const code = secret();

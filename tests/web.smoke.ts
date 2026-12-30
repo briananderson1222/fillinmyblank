@@ -72,7 +72,7 @@ async function circle(t: TestContext) {
 test('web guest joins a private circle and resumes on reload', async (t) => {
   const { join } = await circle(t);
   const page = await join('Ari');
-  await expect(page.getByText('Invite two friends')).toBeVisible();
+  await expect(page.getByText('Invite 2 friends')).toBeVisible();
   await page.reload();
   await expect(page.getByText(/Ari.*★/)).toBeVisible();
 });
@@ -86,6 +86,7 @@ test('picks are reversible, sends wait for confirmation and only participants se
   const judge = await join('Ari');
   const invite = (await judge.getByText(/^Invite code/).innerText()).split('\n').at(-1);
   const first = await join('Bea', invite);
+  await expect(first.getByText('Invite 1 more friend')).toBeVisible();
   const second = await join('Cal', invite);
   await refresh(judge);
   await expect(choices(judge)).toHaveCount(3);
@@ -122,16 +123,16 @@ test('picks are reversible, sends wait for confirmation and only participants se
   await expect(button(first, 'Sending…')).toBeDisabled();
   await expect(button(first, 'Refresh games')).toBeDisabled();
   await expect(pick).toBeDisabled();
-  await expect(first.getByText(/Still waiting for confirmation/)).toBeVisible();
-  await expect(first.getByText(/Waiting for the verdict/)).toHaveCount(0);
+  await expect(first.getByText(/Still sending/)).toBeVisible();
+  await expect(first.getByText(/Waiting on the judge/)).toHaveCount(0);
   await expect(button(first, 'Undo')).toBeDisabled();
   finishSend();
-  await expect(first.getByText(/Waiting for the verdict/)).toBeVisible();
-  await expect(first.getByText(/Still waiting for confirmation/)).toHaveCount(0);
+  await expect(first.getByText(/Waiting on the judge/)).toBeVisible();
+  await expect(first.getByText(/Still sending/)).toHaveCount(0);
   await refresh(second);
   await choices(second).nth(3).click();
   await button(second, 'Send my card').click();
-  await expect(second.getByText(/Waiting for the verdict/)).toBeVisible();
+  await expect(second.getByText(/Waiting on the judge/)).toBeVisible();
 
   await refresh(judge);
   await button(judge, card).click();
@@ -230,7 +231,7 @@ test('long reduced-motion previews survive resume and clear on a replacement han
   );
   await send.click();
   await expect(page.getByRole('alert')).toContainText('Round ended');
-  await expect(page.getByText(/Waiting for the verdict/)).toHaveCount(0);
+  await expect(page.getByText(/Waiting on the judge/)).toHaveCount(0);
   id = 'replacement';
   await refresh(page);
   await expect(preview).toHaveCount(0);
@@ -274,7 +275,7 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   const solo = await context.newPage();
   await solo.goto('https://fillinmyblank.com/');
   await button(solo, /How to play/).click();
-  await expect(solo.getByText('One judge per blank')).toBeVisible();
+  await expect(solo.getByText('Everyone gets to judge')).toBeVisible();
   await practice(solo);
   await expect(choices(solo)).toHaveCount(3);
   const scores = button(solo, 'Practice scores');

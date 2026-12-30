@@ -196,7 +196,7 @@ for (const early of [true, false])
           const [{ to, ...payload }] = JSON.parse(String(init.body));
           assert.deepEqual(payload, {
             title: 'Fill in my Blank',
-            body: 'Open the game to see your activity.',
+            body: 'Something’s waiting for you in the game.',
             data: { screen: 'activity' },
             ttl: 900,
             channelId: 'activity',

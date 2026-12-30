@@ -81,7 +81,7 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                 {game.bots.length ? ` + ${game.bots.join(', ')}` : ''}
               </Text>
               {game.waiting ? (
-                <Text style={s.body}>Waiting for a match. Your blank is saved for 24 hours.</Text>
+                <Text style={s.body}>Looking for players! We’ll hold your blank for 24 hours.</Text>
               ) : game.mode === 'quick' && seat.prompt ? (
                 <Text style={s.body}>{seat.prompt}</Text>
               ) : null}
@@ -155,12 +155,12 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
             ) : queue === 'available' ? (
               <>
                 <Text style={s.body}>
-                  Judge one blank and answer up to {view.access ? 'three' : 'ten'} at once. You’ll
-                  play under a temporary name for seven days. Leave any time.
+                  Judge one blank and answer up to {view.access ? '3' : '10'} others at a time.
+                  You’ll play under a temporary alias for 7 days, and you can leave anytime.
                 </Text>
                 <Text style={s.body}>
-                  Allow computer replies if needed? Pip likes odd characters. Dot likes food and
-                  everyday disasters. Games with bots are unranked.
+                  Fill empty spots with bots if needed? Pip loves odd characters and Dot loves food
+                  and everyday disasters. Bot-filled games are unranked.
                 </Text>
                 <Switch
                   accessibilityLabel="Allow bot fill"
@@ -169,7 +169,7 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                   disabled={busy}
                 />
                 <Action
-                  title={botFill ? 'Join with bot fill' : 'Join people only'}
+                  title={botFill ? 'Join (bots OK)' : 'Join (humans only)'}
                   act={() => send({ kind: 'optIn', botFill })}
                   disabled={busy}
                   primary
@@ -197,7 +197,7 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
             ) : (
               <>
                 <Text style={s.body}>
-                  Up to eight people for 24 hours. Keep your party code private.
+                  Host a 24-hour party for up to 8 people. Keep your code private.
                 </Text>
                 <Action
                   title="Create party"
@@ -229,7 +229,8 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
           {!!view.blocked?.length && (
             <Panel title="Blocked players">
               <Text style={s.body}>
-                These private references keep names hidden. Unblocking won’t restore shared games.
+                We hide blocked players’ names and show a short code instead. Unblocking won’t bring
+                back old games.
               </Text>
               {view.blocked.map((block) => (
                 <Action
@@ -275,9 +276,9 @@ export function MatchSafety({
           <Text style={s.body}>
             Blocking {target.name} ends shared rounds and may remove you from this party.{' '}
             {shared
-              ? 'It also ends friendships. You leave shared groups and lose those scores. In groups you own, they leave and invites stop working. '
+              ? 'It also ends friendships. You’ll leave shared groups and lose those scores. In groups you host, they’re removed and current invites stop working. '
               : ''}
-            Reports are private and don’t block anyone.
+            Reports stay private and don’t automatically block anyone.
           </Text>
           <Action
             title={`Block ${target.name}`}
@@ -287,7 +288,13 @@ export function MatchSafety({
           {(['harassment', 'cheating', 'unsafe'] as const).map((reason) => (
             <Action
               key={reason}
-              title={`Report ${reason} behavior`}
+              title={
+                {
+                  harassment: 'Report harassment',
+                  cheating: 'Report cheating',
+                  unsafe: 'Report unsafe behavior',
+                }[reason]
+              }
               disabled={busy}
               act={() => {
                 send({ kind: 'report', circleId: game.circleId, member: target.member, reason });

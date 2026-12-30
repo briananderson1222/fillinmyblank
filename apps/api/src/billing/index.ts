@@ -26,7 +26,7 @@ export function routes(
   const refs = references(pool, key);
   app.onError((error, c) =>
     c.json(
-      { error: 'Store purchase unavailable' },
+      { error: 'Purchases aren’t available right now. Try again in a bit.' },
       error instanceof ShopError ? error.status : 503,
     ),
   );
@@ -116,7 +116,10 @@ export function routes(
     const player = session.id;
     if (players && !players.includes(player)) return c.notFound();
     if (store.mode === 'live' && (!session.provider || !providers.includes(session.provider)))
-      return c.json({ error: 'Linked login required' }, 403);
+      return c.json(
+        { error: 'Connect Apple or Google in Account & privacy to make purchases.' },
+        403,
+      );
     c.set('player', player);
     c.set('store', store);
     c.set('binding', await refs.bind(player, store));

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Linking, Pressable, Platform, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, Text, TextInput, View } from 'react-native';
+import { gameOrigin } from './game-origin';
 import { linked, Pending } from '../identity';
 import { paper } from '../card-motion';
 import { Button, s } from '../home/play';
@@ -7,10 +8,7 @@ import type { useSession } from '../home/use-session';
 
 export function PrivacyLink({ compact = false }: { compact?: boolean }) {
   const [failed, setFailed] = useState(false);
-  const origin =
-    Platform.OS === 'web'
-      ? window.location.origin
-      : (process.env.EXPO_PUBLIC_API_URL ?? 'https://fillinmyblank.com');
+  const origin = gameOrigin(process.env.EXPO_PUBLIC_API_URL);
   const policy = `${origin.replace(/\/$/, '')}/privacy.html`;
   const open = () => {
     Linking.openURL(policy).catch(() => setFailed(true));
@@ -56,12 +54,13 @@ export function DeleteAccount({
           Delete {name}’s account?
         </Text>
         <Text style={s.body}>
-          This permanently removes your profile, friendships, group seats, daily entries, activity
-          and rewards. You’ll lose coins and badges. All sessions and recovery codes stop working.
+          This permanently deletes your profile, friendships, group memberships, Daily Blank
+          entries, activity and rewards, including your Laugh Coins and badges. All active sessions
+          and recovery codes will stop working.
         </Text>
         <Text style={s.body}>
-          Friends can finish rounds with anonymous cards. Aggregate results and transaction records
-          can remain. You can’t undo this.
+          Friends can still finish rounds already in progress (your cards stay anonymous), and
+          aggregate results or purchase records may remain. This can’t be undone.
         </Text>
         {provider && (
           <Text style={s.body}>

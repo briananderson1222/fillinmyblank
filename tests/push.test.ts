@@ -264,7 +264,7 @@ test(
           {
             to: device.token,
             title: 'Fill in my Blank',
-            body: 'Open the game to see your activity.',
+            body: 'Something’s waiting for you in the game.',
             data: { screen: 'activity' },
             channelId: 'activity',
             ttl: 900,

@@ -178,7 +178,7 @@ export function matchRoutes(run: ReturnType<typeof matchingService>) {
     if (error instanceof Denied || error instanceof SocialError)
       return c.json({ error: error.message }, error.status);
     if (error instanceof RuleError) return c.json({ error: error.message }, 409);
-    return c.json({ error: 'Try again later.' }, 500);
+    return c.json({ error: 'Something went wrong on our end. Try again in a moment.' }, 500);
   });
   app.on(['GET', 'POST'], '/', async (c) => {
     const token = /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];

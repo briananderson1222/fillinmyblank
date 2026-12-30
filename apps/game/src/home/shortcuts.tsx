@@ -49,7 +49,7 @@ export function QuickPlay({ bots, open }: { bots: boolean; open: () => void }) {
 
 const links = [
   ['highlights', 'Winning moments', 'Moments'],
-  ['shop', 'Badge shop', 'Shop'],
+  ['shop', 'Shop', 'Shop'],
   ['activity', 'Activity & reminders', 'Activity'],
 ] as const;
 

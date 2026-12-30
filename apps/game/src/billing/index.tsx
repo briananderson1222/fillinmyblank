@@ -15,9 +15,9 @@ type Props = {
   run: (action: (current: () => boolean) => Promise<string>) => void;
 };
 const names = {
-  'detour-pack': 'Scenic detour pack',
-  'winter-pass': 'Winter pass',
-  club: 'Club subscription',
+  'detour-pack': 'Scenic Detour pack',
+  'winter-pass': 'Winter Pass',
+  club: 'Club membership',
 };
 
 export function Billing({ token, mode, owned, disabled, run }: Props) {
@@ -61,7 +61,7 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
           before.sku !== after.sku ||
           before.endsAt !== after.endsAt
         )
-          return 'Store settings changed. Reopen the shop to review.';
+          return 'Prices may have changed. Reopen the shop to check.';
       }
       if (store === 'stripe' && product) {
         await hosted(product, send, current);
@@ -69,7 +69,7 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
       }
       if (product === 'manage') {
         await manage();
-        return 'Check your store subscription settings.';
+        return 'Manage your membership in your app store settings.';
       }
       let failed = false;
       if (!product) {
@@ -98,8 +98,8 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
         );
       }
       return failed
-        ? 'Some purchases couldn’t be checked. Try restoring again.'
-        : 'Checked purchases. Active packs are shown below.';
+        ? 'Couldn’t verify every purchase. Try tapping Restore again.'
+        : 'All caught up! Any active packs are shown below.';
     });
   }
   function button(label: string, product?: BillingProduct | 'manage') {
@@ -140,7 +140,7 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
           ? store === 'play'
             ? 'Restore existing Google Play test purchases.'
             : 'Use test payments only.'
-          : 'Everyone in your group can play these themes. The base game stays free. Purchases never change the score.'}
+          : 'If anyone in a group owns a pack, everyone at the table gets to play it. The base game stays free, and packs never affect scores.'}
       </Text>
       {!(store === 'play' && test) &&
         options.offers.map(({ product, sku, endsAt }) => {
@@ -155,10 +155,10 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
                   <Text style={s.name}>{names[product]}</Text>
                   <Text style={s.detail}>
                     {club
-                      ? 'Scenic detour and Snow day. Renews monthly until canceled. Manage in the store where you subscribed.'
+                      ? 'Includes Scenic Detour & Snow Day packs. Renews monthly until you cancel in the store where you subscribed.'
                       : endsAt
-                        ? `Snow day until ${new Date(endsAt).toLocaleString()}. One payment, no renewal.`
-                        : 'Road trip mishaps and roadside stops. One payment, yours to keep.'}
+                        ? `Play Snow Day through ${new Date(endsAt).toLocaleString()}. One-time purchase. Doesn’t renew.`
+                        : 'Road trip mishaps and roadside oddities. One-time purchase, yours to keep.'}
                   </Text>
                 </View>
               </View>
@@ -167,10 +167,10 @@ export function Billing({ token, mode, owned, disabled, run }: Props) {
               ) : !club && owned.includes('club') ? (
                 <Text style={s.label}>Included with Club</Text>
               ) : store !== 'stripe' && !price ? (
-                <Text style={s.detail}>Price unavailable. Reopen the shop to retry.</Text>
+                <Text style={s.detail}>Couldn’t load the price. Reopen the shop to try again.</Text>
               ) : (
                 button(
-                  `${test ? 'Test' : 'Review'} ${names[product]}${price ? ` · ${price}${club ? ' / month' : ''}` : ''}`,
+                  `${test ? 'Test' : 'Get'} ${names[product]}${price ? ` · ${price}${club ? ' / month' : ''}` : ''}`,
                   product,
                 )
               )}

@@ -16,8 +16,8 @@ export class CrashBoundary extends Component<{ children: ReactNode }> {
     return (
       <View style={[s.screen, { justifyContent: 'center', padding: 24, gap: 16 }]}>
         <Text accessibilityRole="alert" style={s.light}>
-          We couldn’t display this screen. Reopen your games to check the last turn before sending
-          again.
+          Something tripped up this screen. Reopen your games to check your last turn before sending
+          anything again.
         </Text>
         <Button title="Reopen my games" act={() => this.setState({ failed: false })} />
       </View>

@@ -66,9 +66,9 @@ export function join(
   eligible: readonly string[] = [],
 ) {
   if (state.bots) throw new RuleError('Practice is solo');
-  if (state.players.length >= 8) throw new RuleError('Circle full');
+  if (state.players.length >= 8) throw new RuleError('This group is full (8 players max).');
   if (state.players.some((p) => p.id === id || p.name.toLowerCase() === name.toLowerCase()))
-    throw new RuleError('Name already in use');
+    throw new RuleError('That nickname is taken in this group. Try another.');
   state.players.push({ id, name, stars: 0 });
   state.seats.push(fresh(id, random, eligible));
 }
@@ -103,7 +103,7 @@ export function advance(
   eligible: readonly string[] = [],
 ) {
   const seat = state.seats.find((s) => s.id === move.seat);
-  if (!seat) throw new RuleError('Round ended. Refresh your inbox.');
+  if (!seat) throw new RuleError('That round already wrapped up. Refresh your games to catch up.');
   const stage = phase(seat, now);
   if (move.kind === 'renew' && stage === 'expired' && actor === seat.owner) {
     state.seats[state.seats.indexOf(seat)] = fresh(actor, random, eligible, seat.prompt);
@@ -123,10 +123,10 @@ export function advance(
     scheduleBallot(seat, now);
     return;
   }
-  if (actor !== seat.owner) throw new RuleError('Only the judge can do that');
+  if (actor !== seat.owner) throw new RuleError('Only this blank’s judge can do that.');
   if (move.kind === 'post') {
     if (state.players.length < 3 || seat.prompt || !seat.prompts[move.index])
-      throw new RuleError('Cannot post this blank');
+      throw new RuleError('Can’t post this blank right now. Refresh your games to check.');
     seat.prompt = seat.prompts[move.index];
     seat.postedAt = now;
     const others = state.players.filter((p) => p.id !== actor);
@@ -141,7 +141,7 @@ export function advance(
   const player = state.players.find((p) => p.id === winning?.player);
   const winner = winning?.departed ?? player?.name;
   if (stage !== 'judge' || !seat.prompt || !winning?.answer || !winner)
-    throw new RuleError('Verdict unavailable');
+    throw new RuleError('Can’t crown a winner yet. Refresh your games to check.');
   if (player && !winning.departed) player.stars++;
   const last = { winner, prompt: seat.prompt, card: winning.answer.card };
   const lastAudience = [

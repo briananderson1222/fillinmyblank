@@ -122,13 +122,13 @@ function summary(seat: Seat, game: HomeGame) {
     case 'judge':
       return 'Pick a winner';
     case 'choose':
-      return game.inbox.seats.length >= 3 ? 'Pick your next blank' : 'Invite friends';
+      return game.inbox.seats.length >= 3 ? 'Pick your next blank' : 'Waiting for friends';
     case 'expired':
       return 'Deal fresh blanks';
     case 'collect':
       return `${turn.count} of ${turn.total} replies in`;
     case 'sent':
-      return 'Waiting for the verdict';
+      return 'Waiting on the judge';
     case 'passed':
       return 'You passed';
     case 'answer':
@@ -296,11 +296,11 @@ function JoinGroup({
       />
       {!!invite.trim() && !pastedInvite(invite) && (
         <Text accessibilityLiveRegion="polite" style={s.light}>
-          Paste a valid invite link or code.
+          That doesn’t look like a valid invite link or code.
         </Text>
       )}
       <Button
-        title={session.operation === 'join' ? 'Joining…' : 'Join another group →'}
+        title={session.operation === 'join' ? 'Joining…' : 'Join group →'}
         disabled={session.busy || !pastedInvite(invite)}
         act={() => session.join(pastedInvite(invite), joined)}
       />
@@ -481,7 +481,7 @@ export function Dashboard({
           <View style={[s.seat, { backgroundColor: paper }]}>
             <Text style={s.h2}>{game.title}</Text>
             <Text style={s.body}>
-              Share only with friends. New players can answer the next blank.
+              Share privately with friends. Anyone who joins jumps in on the next blank.
             </Text>
             <GroupEditor
               showCode
@@ -499,6 +499,7 @@ export function Dashboard({
             <SeatPanel
               seat={seat}
               ready={game.inbox.seats.length >= 3}
+              players={game.inbox.seats.length}
               stars={game.inbox.stars}
               reduce={reduce}
               draft={{
@@ -562,7 +563,7 @@ export function Dashboard({
           </>
         ) : (
           <Text accessibilityLiveRegion="polite" style={s.light}>
-            This round is no longer available. Choose another game.
+            This round wrapped up. Pick another game from your list.
           </Text>
         ))}
       {place === 'delete' && (
@@ -588,13 +589,13 @@ export function Dashboard({
           />
           <Text style={s.light} accessibilityLiveRegion="polite">
             {avatar.failed
-              ? 'Couldn’t save this avatar. It will last for this visit.'
+              ? 'Couldn’t save your avatar. You’ll still see it this visit.'
               : avatar.serverId === avatar.value
-                ? 'Character saved to your profile.'
-                : 'Save to use this avatar on your other devices.'}
+                ? 'Avatar saved!'
+                : 'Tap save to keep this avatar across your devices.'}
           </Text>
           <Button
-            title={savingAvatar ? 'Saving character…' : 'Save character'}
+            title={savingAvatar ? 'Saving avatar…' : 'Save avatar'}
             disabled={busy || avatar.serverId === avatar.value}
             act={async () => {
               setSavingAvatar(true);
@@ -621,7 +622,7 @@ export function Dashboard({
         <>
           {avatar.failed && (
             <Text accessibilityRole="alert" style={s.light}>
-              Couldn’t save this avatar. It will last for this visit.
+              Couldn’t save your avatar. You’ll still see it this visit.
             </Text>
           )}
           <View style={wide ? styles.columns : styles.stack}>
@@ -663,16 +664,16 @@ export function Dashboard({
                         ? 'Save them a seat'
                         : setup
                           ? 'Almost ready'
-                          : 'All caught up.'}
+                          : 'All caught up'}
                   </Text>
                   <Text style={s.body}>
                     {!feed.games.length
-                      ? 'Start a group or join with a friend’s code.'
+                      ? 'Start a group with friends or paste an invite code.'
                       : short
                         ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}.`
                         : setup
-                          ? 'Ask your host to invite friends. Play starts with three.'
-                          : 'Refresh when you’re back for new turns.'}
+                          ? 'Ask the host to invite friends. Play starts with 3 people.'
+                          : 'You’re caught up. Refresh when you come back.'}
                   </Text>
                   {!feed.games.length && (
                     <Button
@@ -730,7 +731,7 @@ export function Dashboard({
                   act={() => navigate({ circleId: short.circleId, invites: true })}
                 />
               )}
-              <Stack items={feed.games} limit={3} label="groups here">
+              <Stack items={feed.games} limit={3} label="groups">
                 {(game) => (
                   <Row
                     quiet

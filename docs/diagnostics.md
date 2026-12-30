@@ -1,6 +1,6 @@
 # Pilot reliability and activity
 
-**Game feedback → Share app diagnostics** starts off. It applies to this installation or browser profile across players. Switch it off to stop new reports. If updating the preferences fails, the app attempts to remove the stored switches to clear consent. If both operations fail, it warns the player. Existing service logs rotate separately.
+**Settings → Share app diagnostics** starts off. It applies to this installation or browser profile across players. Switch it off to stop new reports. If updating the preferences fails, the app attempts to remove the stored switches to clear consent. If both operations fail, it warns the player. Existing service logs rotate separately.
 
 The game sends one signal when sharing starts and at most one signal per failure category per launch. A render failure shows a recovery screen. The native JavaScript hook still forwards the original error to the platform. Requests time out after three seconds with no retry or offline queue. An immediate crash, offline device or startup failure can prevent delivery.
 

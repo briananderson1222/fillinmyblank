@@ -29,10 +29,10 @@ export class SocialError extends Error {
   }
 }
 export function checkLabel(value: string) {
-  if (!safeLabel(value)) throw new SocialError(400, 'Choose a different name or group title.');
+  if (!safeLabel(value)) throw new SocialError(400, 'Try a different nickname or group name.');
 }
 export function missing(): never {
-  throw new SocialError(404, 'Unavailable');
+  throw new SocialError(404, 'Couldn’t find that invite or code. Double-check it and try again.');
 }
 export function authenticated<T>(row: T | undefined): T {
   if (!row) throw new SocialError(401, 'Session not found');
@@ -131,7 +131,7 @@ export function changeGroup(row: Membership, action: GroupAction, now: number) {
   }
   if (action === 'rotate' || action === 'revoke') {
     if (row.mode !== 'friends' || !info(row, row.player, now).owner)
-      throw new SocialError(403, 'Owner required');
+      throw new SocialError(403, 'Only the group host can do that.');
     row.invite = action === 'rotate' ? random.id() : null;
     row.expires = row.invite ? now + week : null;
   }
@@ -216,12 +216,13 @@ export function transition(
   if (blocked(current)) return missing();
   if (action === 'request') {
     if (!target.requests) return missing();
-    if (current) throw new RuleError('Already connected or pending');
+    if (current) throw new RuleError('You’re already friends or have a request pending.');
     return { actor: id, status: 'pending' };
   }
   if (!current) return missing();
   if (action === 'remove') return;
-  if (current.status !== 'pending' || mine) throw new RuleError('No incoming request');
+  if (current.status !== 'pending' || mine)
+    throw new RuleError('That friend request isn’t waiting anymore. Refresh your list.');
   return { actor: id, status: 'friends' };
 }
 export function contacts(

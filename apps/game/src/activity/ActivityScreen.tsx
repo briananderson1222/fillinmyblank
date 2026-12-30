@@ -6,13 +6,13 @@ import { Crown } from '../crown';
 import { gold, ink, mint, paper } from '../card-motion';
 
 const labels: Record<ActivityItem['kind'], string> = {
-  verdict: 'Your round has a winner',
+  verdict: 'A winner was crowned',
   answered: 'You sent a card',
   judged: 'You picked a winner',
   won: 'Your card won!',
   reaction_received: 'Someone reacted to your card',
-  daily_completed: 'You finished the daily challenge',
-  turn_ready: 'A turn opened up',
+  daily_completed: 'You entered the Daily Blank',
+  turn_ready: 'It’s your turn',
 };
 
 type Props = {
@@ -143,7 +143,7 @@ function Panel({ token, request, onOpen }: Props) {
         if (!active) return;
         setFeed(undefined);
         setDraft(undefined);
-        setStatus('Could not load activity. Please refresh.');
+        setStatus('Couldn’t load your activity. Hit refresh to try again.');
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -167,15 +167,15 @@ function Panel({ token, request, onOpen }: Props) {
   async function register() {
     if (!draft || !offer || busy || !canEnable) return;
     setBusy(true);
-    setStatus('Checking device permission…');
+    setStatus('Checking notification permission…');
     try {
       const ok = await enablePush(offer, token, draft.revision, () => mounted.current);
       if (ok) {
         setFeed((f) => f && { ...f, push: { ...offer, registered: true } });
-        setStatus('Notifications enabled on this device for 28 days.');
-      } else setStatus('Allow notifications in device settings to enable alerts.');
+        setStatus('Alerts are on for this device (good for 28 days).');
+      } else setStatus('Turn on notifications in your device settings to get alerts.');
     } catch {
-      setStatus('Could not enable notifications. Refresh and try again.');
+      setStatus('Couldn’t turn on alerts. Refresh and try again.');
     } finally {
       setBusy(false);
     }
@@ -206,9 +206,9 @@ function Panel({ token, request, onOpen }: Props) {
           },
       );
       setDraft(saved);
-      setStatus(unsubscribe ? 'Unsubscribed from all notifications.' : 'Preferences saved.');
+      setStatus(unsubscribe ? 'All notifications turned off.' : 'Settings saved.');
     } catch {
-      setStatus('Could not save. Refresh to check your settings.');
+      setStatus('Couldn’t save your changes. Refresh to check your settings.');
     } finally {
       setBusy(false);
     }
@@ -249,15 +249,15 @@ function Panel({ token, request, onOpen }: Props) {
           </Text>
           <Text style={s.body}>
             {offer
-              ? 'Save your choices, then enable one device for 28 days. Expo sends up to four alerts a day. Names and cards stay in the game.'
-              : 'Manage your alerts here. Enable a device in the iOS or Android app when available.'}
+              ? 'Save your choices, then enable alerts for 28 days. You’ll get up to 4 a day, with no names or cards.'
+              : 'Pick what you want to hear about here. You can turn on push alerts in the iOS or Android app.'}
           </Text>
           {(
             [
-              ['turns', 'New cards to play or judge'],
-              ['verdicts', 'Results for cards I played'],
-              ['reminders', 'Remind me after two hours'],
-              ['digest', '9 am recap of wins, reactions and daily challenges'],
+              ['turns', 'New blanks to answer or judge'],
+              ['verdicts', 'Results for rounds I played'],
+              ['reminders', 'Nudge me after 2 hours'],
+              ['digest', '9 AM daily recap (wins, reactions & Daily Blank)'],
               ['muted', 'Mute all notifications'],
             ] as const
           ).map(([key, label]) => (
@@ -290,20 +290,23 @@ function Panel({ token, request, onOpen }: Props) {
           <Text style={s.body}>
             {draft.quietStart === draft.quietEnd
               ? 'Quiet hours are off.'
-              : `Alerts wait until ${hourLabel(draft.quietEnd)}. Set both times alike to turn quiet hours off.`}
+              : `Alerts pause until ${hourLabel(draft.quietEnd)}. Match both times to turn quiet hours off.`}
           </Text>
           <Button label="Save settings" primary disabled={busy} act={() => save()} />
           {feed?.push?.registered && (
             <Text style={s.body}>
-              One device is registered.{' '}
-              {offer ? 'Renewing here replaces it.' : 'Unsubscribe to remove it.'}
+              Alerts are active on one device.{' '}
+              {offer
+                ? 'Renewing here replaces that device.'
+                : 'Tap Unsubscribe below to turn them off.'}
             </Text>
           )}
           {offer && (
             <>
               {!canEnable && (
                 <Text style={s.body}>
-                  Save at least one alert with mute off to enable this device.
+                  Turn on at least one alert (with Mute off) and hit Save before enabling this
+                  device.
                 </Text>
               )}
               <Button
@@ -325,15 +328,13 @@ function Panel({ token, request, onOpen }: Props) {
               </Text>
               <Text style={s.body}>Wins · {feed.recap.wins}</Text>
               <Text style={s.body}>Reactions · {feed.recap.reactions}</Text>
-              <Text style={s.body}>Daily challenges · {feed.recap.challenges}</Text>
+              <Text style={s.body}>Daily Blank · {feed.recap.challenges}</Text>
             </View>
           )}
           <Text accessibilityRole="header" style={s.title}>
             Last two weeks
           </Text>
-          {!feed.items.length && (
-            <Text style={s.body}>No activity yet. Your turns and results will appear here.</Text>
-          )}
+          {!feed.items.length && <Text style={s.body}>Your turns and wins will appear here.</Text>}
           {feed.items.map(({ kind, circleId, occurredAt }, i) => {
             const content = (
               <>

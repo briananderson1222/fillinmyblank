@@ -173,7 +173,7 @@ export function ProfileAwards({
             onPress={() => save({ kind: 'dismiss', xp })}
             style={({ pressed }) => [s.action, pressed && s.pressed]}
           >
-            <Text style={s.bold}>Got it</Text>
+            <Text style={s.bold}>Nice!</Text>
           </Pressable>
         </View>
       )}
@@ -201,8 +201,8 @@ export function ProfileAwards({
             {wallet}
             {xp === 0 && (
               <Text style={s.bold}>
-                Earn your first ribbon! Answer a friend, crown a winner or enter the Daily Blank to
-                get started.
+                Ready for your first ribbon? Answer a friend’s blank, crown a winner, or jump into
+                the Daily Blank.
               </Text>
             )}
             <Pressable
@@ -229,13 +229,14 @@ export function ProfileAwards({
               </View>
             ))}
             <Text style={s.note}>
-              Days start at midnight UTC. Weeks start Monday. Spend coins in the badge shop.
+              Daily goals reset at midnight UTC and weekly goals on Monday. Spend Laugh Coins in the
+              Shop.
             </Text>
             <View style={s.divider} />
             {stats && (
               <>
                 <Text accessibilityRole="header" style={s.label}>
-                  Your scoring plays
+                  Your stats
                 </Text>
                 {Object.entries({
                   'Answers sent': stats.answers,
@@ -250,12 +251,13 @@ export function ProfileAwards({
                   </View>
                 ))}
                 <Text style={s.note}>
-                  Only plays that earn XP count. Daily limits apply. Practice stays separate.
+                  Counts XP-earning plays (daily caps apply; bot practice stays separate).
                 </Text>
               </>
             )}
             <Text style={s.note}>
-              Answer, judge or enter Daily to build your streak. One missed day is free.
+              Answer a blank, judge a round, or play the Daily Blank to keep your streak going. Miss
+              a day? We give you one free pass.
             </Text>
           </>
         )}
@@ -264,7 +266,9 @@ export function ProfileAwards({
             <Text accessibilityRole="header" style={s.label}>
               Your collection · {achievements.length}
             </Text>
-            <Text style={s.note}>Wear a title here in Rewards. Only you see it.</Text>
+            <Text style={s.note}>
+              Pin a favorite ribbon to the top of your Rewards page (just for you).
+            </Text>
             {achievements.map((ribbon) => {
               const selected = featured === ribbon.id;
               return (

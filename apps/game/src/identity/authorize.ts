@@ -9,7 +9,7 @@ export async function authorize(
   signal: AbortSignal,
 ): Promise<IdentityFinish> {
   const popup = window.open('about:blank', '_blank', 'popup,width=500,height=700');
-  if (!popup) throw new Error('Allow a pop-up for sign-in, then try again.');
+  if (!popup) throw new Error('Allow pop-ups for this site and try signing in again.');
   try {
     popup.opener = null;
     popup.sessionStorage.clear();

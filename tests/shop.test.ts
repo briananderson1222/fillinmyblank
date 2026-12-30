@@ -82,7 +82,7 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
     ['robot', bot],
   ]) {
     assert.equal((await send(token)).status, 403);
-    await assert.rejects(service.award(player, 10, 'practice'), /Player required/);
+    await assert.rejects(service.award(player, 10, 'practice'), /Set up a profile to use the shop/);
     assert.equal((await store.wallet(player)).balance, 0);
   }
   const initial = await view();

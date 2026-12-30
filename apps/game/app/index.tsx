@@ -174,16 +174,16 @@ export default function Home() {
                 {!deleting && pending !== undefined && (
                   <View style={[s.seat, { backgroundColor: paper }]}>
                     <Text accessibilityRole="header" style={s.h2}>
-                      {pending ? 'Private invitation' : 'Invalid invite link'}
+                      {pending ? 'You’re invited!' : 'That invite link didn’t work'}
                     </Text>
                     <Text style={s.body}>
                       {!pending
-                        ? 'Ask the owner for a fresh link.'
+                        ? 'Ask the host for a fresh invite link.'
                         : guest?.solo
-                          ? 'Exit practice to join your friends.'
+                          ? 'Exit practice first to join your friends.'
                           : guest
-                            ? 'Join only if you know the sender. Group members will see your nickname.'
-                            : 'Join only if you know the sender.'}
+                            ? 'Only join if you know who sent this. Everyone in the group will see your nickname.'
+                            : 'Only join if you know who sent this.'}
                     </Text>
                     {!!pending && guest && view && 'games' in view && (
                       <Button
@@ -198,7 +198,7 @@ export default function Home() {
                         }
                       />
                     )}
-                    <Button title="Dismiss invite" act={dismiss} disabled={busy} />
+                    <Button title="Not now" act={dismiss} disabled={busy} />
                   </View>
                 )}
                 {session.deleted && (
@@ -212,12 +212,13 @@ export default function Home() {
                       Delete your account
                     </Text>
                     <Text style={s.light}>
-                      Sign in or recover your profile first. This signs out your old session. You’ll
-                      review the account before deleting it.
+                      Sign in or enter your recovery code first (this signs out your old session).
+                      You’ll review your account before anything is deleted.
                     </Text>
                     <Text style={s.light}>
-                      Still signed in elsewhere? Tap your avatar there to delete directly or create
-                      a recovery code. Without either, see the privacy policy for help.
+                      Still signed in on another device? Tap your avatar there to delete your
+                      account or create a recovery code. If you’ve lost access, see the privacy
+                      policy for help.
                     </Text>
                     <Button title="Back to the game" act={cancel} disabled={busy} />
                   </>
@@ -265,7 +266,7 @@ export default function Home() {
             {intro && (
               <>
                 <Text style={[s.light, { textAlign: 'center' }]}>
-                  Play a card. Crown a winner. Take turns anytime.
+                  Fill in your friends’ blanks. Pick the funniest answer to yours.
                 </Text>
                 <Button
                   title="Play with friends →"
@@ -287,8 +288,8 @@ export default function Home() {
                 </Text>
                 <Text style={s.light}>
                   {pending
-                    ? 'Your group will see your nickname.'
-                    : 'Invite 2–7 friends or enter a code to join them.'}
+                    ? 'Choose a nickname your group will see.'
+                    : 'Start a group for 3–8 friends, or paste an invite code to join one.'}
                 </Text>
                 <AvatarPicker value={choice} choose={choose} reduce={reduce} disabled={busy} />
                 <TextInput
@@ -319,7 +320,7 @@ export default function Home() {
                   />
                 )}
                 {!pending && !!invite.trim() && !joining && (
-                  <Text style={s.light}>Paste a valid invite link or code.</Text>
+                  <Text style={s.light}>That doesn’t look like a valid invite link or code.</Text>
                 )}
                 <Button
                   title={joining ? 'Join friends →' : 'Start a game →'}
@@ -361,7 +362,7 @@ export default function Home() {
                 style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
               >
                 <Text style={[s.light, { color: mint, fontWeight: '700' }]}>
-                  Use a recovery code
+                  Have a recovery code?
                 </Text>
               </Pressable>
             )}
@@ -381,7 +382,7 @@ export default function Home() {
         />
       )}
       {deleting && guest?.solo && (
-        <Text style={s.light}>Exit practice first to manage your separate account.</Text>
+        <Text style={s.light}>Exit practice first to manage your main account.</Text>
       )}
       {box && (
         <>
@@ -409,6 +410,7 @@ export default function Home() {
                     : seat
                 }
                 ready={box.seats.length >= 3}
+                players={box.seats.length}
                 stars={box.stars}
                 pending={operation}
                 reduce={reduce}
@@ -431,12 +433,10 @@ export default function Home() {
           )}
           {box.practice && !deleting && fromStart && box.seats.some((seat) => seat.last) && (
             <View style={[s.seat, { backgroundColor: paper }]}>
-              <Text style={s.h2}>Bring your friends</Text>
-              <Text style={s.body}>
-                This deletes your practice game and score. Pick a nickname to start a private group.
-              </Text>
+              <Text style={s.h2}>Want to play with friends?</Text>
+              <Text style={s.body}>Starting a group ends practice and clears your score.</Text>
               <Button
-                title="End practice & set up profile →"
+                title="Start a group with friends →"
                 color={gold}
                 disabled={busy}
                 act={() => {

@@ -96,7 +96,7 @@ async function layout(page) {
   const issues = await page.evaluate(() => {
     const problems = [];
     if (document.documentElement.scrollWidth > innerWidth) problems.push('horizontal scroll');
-    for (const el of document.querySelectorAll('button:not([hidden]),.cta,footer a')) {
+    for (const el of document.querySelectorAll('button:not([hidden]),.cta,.play,footer a')) {
       const box = el.getBoundingClientRect();
       if (box.width && (box.height < 44 || box.left < 0 || box.right > innerWidth))
         problems.push(el.textContent);
@@ -104,7 +104,7 @@ async function layout(page) {
     if (document.querySelector('.card')) {
       const box = (selector) => document.querySelector(selector).getBoundingClientRect();
       const crown = box('.character');
-      for (const other of ['.trial', '.copy a', '.copy p']) {
+      for (const other of ['.play', '.copy a', '.copy p']) {
         const rect = box(other);
         if (
           rect.right > crown.left &&
@@ -178,7 +178,20 @@ try {
     await page.goto(origin + path);
     await expect(page.locator('h1')).toHaveCount(1);
     await expect(page.locator('form,input,textarea,iframe,[contenteditable]')).toHaveCount(0);
+    const game = 'https://fillinmyblank.com/';
+    await expect(page.locator('header .play')).toHaveAttribute('href', game);
+    if (path === '/privacy/')
+      await expect(page.getByRole('link', { name: 'Delete my account' })).toHaveAttribute(
+        'href',
+        game + '?delete=1',
+      );
     for (const href of await page.locator('a').evaluateAll((links) => links.map((a) => a.href))) {
+      if (
+        href === game ||
+        (path === '/privacy/' && href === game + '?delete=1') ||
+        (['/support/', '/privacy/'].includes(path) && href === 'mailto:hello@kontourai.io')
+      )
+        continue;
       const url = new URL(href);
       assert.ok(url.origin === origin && !url.search && files.has(url.pathname), href);
       if (url.hash) assert.ok(read(url.pathname).includes('id="' + url.hash.slice(1) + '"'));
@@ -220,7 +233,7 @@ try {
   await expect(fallback.locator('#go')).toBeHidden();
   await fallback.locator('.copy a').click();
   await expect(fallback).toHaveURL(origin + '/#how');
-  await fallback.getByRole('link', { name: 'Playtest support' }).click();
+  await fallback.getByRole('link', { name: 'Game help' }).click();
   await fallback.getByRole('link', { name: /full privacy policy/ }).click();
   await expect(fallback.getByRole('heading', { name: 'How to delete your account' })).toBeVisible();
   assert.deepEqual(errors, []);

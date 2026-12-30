@@ -1,6 +1,6 @@
 # Fill in my Blank promo
 
-Static site for `https://fillinmyblank.app`. The three sample ballots run in page memory. The page has no account, form, tracking, persistent storage, game connection or sign-up flow. The playtest organizer is the support contact.
+Static site for `https://fillinmyblank.app`. The three sample ballots run in page memory. The page has no account, form, tracking, persistent storage, game connection or sign-up flow. Play now opens the separate game at https://fillinmyblank.com/.
 
 ## Build and verify
 
@@ -16,7 +16,7 @@ The build recreates `site/dist/` using local files. No browser or network is nee
 
 The build uses the original crown in `docs/design/crown.svg` and the locked Alfa Slab One font with its OFL notice. To refresh the checked-in PNGs after a branding change, run `node site/art.mjs` with Chrome stable, inspect the output and rerun the check. The launcher artwork comes from `apps/game/assets/icon.png`. Rasterization can vary by platform.
 
-The support summary links to `/privacy/`. Its disclosures come from the canonical game policy in `apps/game/public/privacy.html`. The build adds a website notice and removes the game-only deletion link, its accompanying instruction and the store contact reference. The in-game deletion steps remain. Review policy changes together, especially if the deletion flow changes. Account actions require the separate private game.
+The support summary links to `/privacy/`. Its disclosures come from the canonical game policy in `apps/game/public/privacy.html`. The build adds a website notice and points deletion at the game, where players can use an active session or recovery code. The in-game deletion steps remain. Review policy changes together, especially if the deletion flow changes. Account actions require the separate game.
 
 ## Static hosting handoff
 

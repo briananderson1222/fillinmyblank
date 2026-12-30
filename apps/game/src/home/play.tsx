@@ -75,7 +75,7 @@ function PendingNotice() {
   }, []);
   return slow ? (
     <Text accessibilityLiveRegion="polite" style={s.light}>
-      Still waiting for confirmation. No need to send again.
+      Still sending…
     </Text>
   ) : null;
 }
@@ -149,9 +149,9 @@ function Hand({
       ? 'Tap or slide a card to try it'
       : turn.kind === 'choose'
         ? 'Ready to post'
-        : 'Only you see this hand';
+        : 'Only you can see your cards';
   if (!choices.length || (judge && choices.length < 2)) {
-    return <Text style={s.light}>No cards available yet. Refresh when you come back.</Text>;
+    return <Text style={s.light}>No cards ready yet. Refresh in a bit to check!</Text>;
   }
   // Keep both panes mounted when a fold or rotation changes the layout.
   // Changing only the direction preserves the focused card, pick and pass state.
@@ -218,7 +218,7 @@ function Hand({
         {turn.kind === 'answer' && passing ? (
           <View style={table.confirm}>
             <Text accessibilityLiveRegion="polite" style={s.body}>
-              A pass is final. If fewer than two friends can answer, this blank ends without a star.
+              Passing is final. If fewer than two friends reply, this round wraps up with no star.
             </Text>
             <Button
               title={sending ? 'Passing…' : 'Confirm pass'}
@@ -236,7 +236,7 @@ function Hand({
               disabled={busy || !selected}
               aria-busy={sending}
               onPress={send}
-              accessibilityHint={judge ? 'Confirms your verdict. This choice is final.' : undefined}
+              accessibilityHint={judge ? 'Crowns the winner. This pick is final.' : undefined}
               style={({ pressed }) => [
                 table.action,
                 judge && table.crownAction,
@@ -252,7 +252,7 @@ function Hand({
               <TableLink label="Pass this round" disabled={busy} act={() => setPassing(true)} />
             )}
             {judge && draft && (
-              <Text style={table.note}>You have 48 hours from the start of judging.</Text>
+              <Text style={table.note}>Judging closes 48 hours after it starts.</Text>
             )}
           </>
         )}
@@ -264,6 +264,7 @@ function Hand({
 export function SeatPanel({
   seat,
   ready,
+  players,
   play,
   pending,
   reduce,
@@ -275,6 +276,7 @@ export function SeatPanel({
   draft?: Draft;
   seat: Seat;
   ready: boolean;
+  players?: number;
   play: (m: Move) => void;
   pending?: string;
   reduce: boolean;
@@ -324,17 +326,26 @@ export function SeatPanel({
         <View style={[table.readable, table.rest]} accessibilityLiveRegion="polite">
           {turn.kind === 'choose' && (
             <>
-              <Text style={s.h2}>Invite two friends</Text>
-              <Text style={s.body}>You can post a blank once three people have joined.</Text>
+              <Text style={s.h2}>
+                {players === 1
+                  ? 'Invite 2 friends'
+                  : players === 2
+                    ? 'Invite 1 more friend'
+                    : 'Waiting for 3 players'}
+              </Text>
+              <Text style={s.body}>
+                You can post your first blank as soon as 3 people are in the group.
+              </Text>
             </>
           )}
-          {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
+          {turn.kind === 'idle' && <Text style={s.body}>Waiting on them to post a new blank.</Text>}
           {turn.kind === 'passed' && <Text style={s.body}>You passed this round.</Text>}
           {turn.kind === 'expired' && (
             <>
               <Text style={s.h2}>Round closed</Text>
               <Text style={s.body}>
-                Time ran out or too few cards were left. This blank ended without a star.
+                Time ran out (or too few cards came in), so no star was awarded. Ready for a fresh
+                batch?
               </Text>
               <Button
                 title={sending ? 'Dealing…' : 'Deal fresh blanks'}
@@ -360,8 +371,8 @@ export function SeatPanel({
                 {turn.count} of {turn.total} replies in
               </Text>
               <Text style={s.body}>
-                Judge when everyone responds or after 24 hours with two cards. Short a card? Friends
-                get one extra day.
+                You can judge when everyone has played or passed. After 24 hours, two replies are
+                enough. Fewer than two? Friends get another day.
               </Text>
             </>
           )}
@@ -370,7 +381,7 @@ export function SeatPanel({
               <Text style={s.kicker}>CARD SENT</Text>
               <Preview prompt={seat.prompt ?? '____'} card={turn.card} reduce />
               <Text style={s.body}>
-                Waiting for the verdict. Your name stays hidden during judging.
+                Waiting on the judge. Your name stays hidden until a winner is crowned.
               </Text>
             </>
           )}

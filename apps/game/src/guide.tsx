@@ -20,10 +20,10 @@ export function FeedbackSettings() {
   return (
     <View style={s.panel}>
       <Text accessibilityRole="header" style={s.title}>
-        Game feedback
+        Sound &amp; settings
       </Text>
       <Text style={s.copy}>
-        These settings apply to this device. We always respect your system’s reduced motion setting.
+        Saved on this device only. We’ll also follow your device’s Reduce Motion setting.
       </Text>
       {controls.map(([key, label]) => (
         <Pressable
@@ -41,10 +41,13 @@ export function FeedbackSettings() {
         </Pressable>
       ))}
       <Text style={s.copy}>
-        Optional diagnostics send launch and error categories with platform and build to the game
-        service. No names, cards or error text. Switch off to stop.
+        Optional diagnostics send basic app launch and error types (plus device type and app
+        version) so we can fix bugs. Never includes names, cards, or error details. Turn off
+        anytime.
       </Text>
-      <Text style={s.copy}>Haptics depend on your device. Turn on a sound or tap to try it.</Text>
+      <Text style={s.copy}>
+        Haptics depend on your device. Toggle sounds or taps on to test them out.
+      </Text>
     </View>
   );
 }
@@ -71,34 +74,30 @@ export function Guide() {
           onPress={() => show(settings ? undefined : 'settings')}
           style={s.help}
         >
-          <Text style={s.link}>{settings ? 'Hide feedback ↑' : 'Game feedback ↓'}</Text>
+          <Text style={s.link}>{settings ? 'Hide settings ↑' : 'Settings ↓'}</Text>
         </Pressable>
       </View>
       {settings && <FeedbackSettings />}
       {open && (
         <View style={s.panel}>
-          <Text style={s.title}>One judge per blank</Text>
+          <Text style={s.title}>Everyone gets to judge</Text>
           <Text style={s.copy}>
-            1. Post one of three sentences. Everyone else gets four different cards. You can play
-            their blanks while you wait.
+            1. Pick a blank to share with 2–7 friends. You can answer theirs while you wait.
           </Text>
           <Text style={s.copy}>
-            2. Tap a card to see the whole joke. Change your pick as often as you like, then send it
-            or pass.
+            2. Tap a card to try it in the sentence. Send your favorite or pass.
           </Text>
           <Text style={s.copy}>
-            3. On your blank, pick the funniest answer without seeing who sent it. The winner earns
-            a star and you get fresh blanks.
+            3. Read the replies to your blank without names. Crown the funniest one. The winner gets
+            a star and you get three new blanks to choose from.
           </Text>
           <Text style={s.copy}>
-            With friends, share the invite code privately with 2–7 people. Take turns on your own
-            schedules. Refresh games when you return. New arrivals play the next blank. Use Next
-            turn or swipe left on the bottom bar to switch between ready games. Only the send button
-            commits your card.
+            Tap Next turn or swipe left on the bottom bar to switch games. New friends join on the
+            next blank.
           </Text>
           <Text style={s.copy}>
-            After 24 hours, two replies are enough to judge. Short a reply? You get one extra day.
-            Judges have 48 hours to pick. A missed round costs no stars.
+            After 24 hours, two replies are enough to judge. Otherwise, friends get another day.
+            Judging lasts up to 48 hours.
           </Text>
         </View>
       )}
@@ -130,7 +129,7 @@ export function PracticeGuide({
     <View style={s.practice}>
       <View style={s.row}>
         <Text accessibilityRole="header" style={s.eyebrow}>
-          OTHER GAMES
+          OTHER BLANKS
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -161,7 +160,7 @@ export function PracticeGuide({
       <View style={s.row}>
         {players.map((player, i) => {
           if (i === index) return null;
-          const label = player.bot ? `Play ${player.name.split(' ·')[0]}` : 'My blank';
+          const label = player.bot ? `${player.name.split(' ·')[0]}’s blank` : 'My blank';
           return (
             <Pressable
               key={player.name}

@@ -29,7 +29,8 @@ export function sessionDigest(c: Context) {
   return hash(auth.slice(7));
 }
 export const json = (c: Context) => c.req.json().catch(() => null);
-const invalid = (c: Context) => c.json({ error: 'Check your input' }, 400);
+const invalid = (c: Context) =>
+  c.json({ error: 'Double-check what you entered and try again.' }, 400);
 
 export function social(store: Store, clock: Clock, invited?: readonly string[], botsOnly = false) {
   const app = new Hono();

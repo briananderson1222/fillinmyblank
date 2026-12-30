@@ -45,7 +45,8 @@ function validId(value: string) {
 
 export function shopService(store: ShopStore, access: ShopAccess, clock = Date.now) {
   async function requirePlayer(id: string) {
-    if (!validId(id) || !(await access.isPlayer(id))) throw new ShopError('Player required', 403);
+    if (!validId(id) || !(await access.isPlayer(id)))
+      throw new ShopError('Set up a profile to use the shop.', 403);
   }
 
   async function packs(players: string[]): Promise<GroupPacks> {
@@ -70,7 +71,8 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
       await requirePlayer(playerId);
       if (!command) return view(playerId);
       const item = badges.find((b) => b.id === command.itemId);
-      if (command.itemId !== null && !item) throw new ShopError('Unknown item', 400);
+      if (command.itemId !== null && !item)
+        throw new ShopError('That item isn’t in the shop anymore.', 400);
       if (command.kind === 'buy') {
         if (!item || item.price !== command.expectedPrice)
           throw new ShopError('Price changed. Refresh the shop.');
@@ -80,7 +82,8 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         return result;
       }
       const slot = command.slot ?? item?.slot ?? 'equipped';
-      if (item && (item.slot ?? 'equipped') !== slot) throw new ShopError('Wrong slot', 400);
+      if (item && (item.slot ?? 'equipped') !== slot)
+        throw new ShopError('Couldn’t equip that item. Refresh the shop and try again.', 400);
       if (!(await store.equip(playerId, command.itemId, slot)))
         throw new ShopError('Unlock that item first.');
       return view(playerId);

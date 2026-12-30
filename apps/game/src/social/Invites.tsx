@@ -140,11 +140,11 @@ export function PrivateShare({
         await navigator.share(value.startsWith('https://') ? { url: value } : { text: value });
       else {
         await navigator.clipboard.writeText(value);
-        setStatus('Copied. Share only with someone you trust.');
+        setStatus('Copied! Send it only to people you want in the group.');
       }
     } catch (e) {
       if (!(e instanceof Error && e.name === 'AbortError'))
-        setStatus('Couldn’t share. Select and copy the code instead.');
+        setStatus('Couldn’t open sharing. Select and copy the code instead.');
     } finally {
       setSharing(false);
     }

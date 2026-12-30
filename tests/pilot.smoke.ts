@@ -71,7 +71,7 @@ test(
     await expect(cards).toHaveCount(4);
     await cards.first().click();
     await button(page, 'Send my card').click();
-    await expect(page.getByText(/career wins · 2 rounds/)).toBeVisible();
+    await expect(page.getByText(/wins · 2 rounds/)).toBeVisible();
     await page.reload();
     await button(page, 'Play with bots').click();
     await expect(button(page, 'Create party')).toHaveCount(0);
@@ -79,11 +79,11 @@ test(
     await button(page, 'Rematch bots').click();
     await button(page, 'Deal rematch').click();
     await expect(button(page, 'End bot table')).toBeVisible();
-    await expect(page.getByText(/career wins · 2 rounds/)).toBeVisible();
+    await expect(page.getByText(/wins · 2 rounds/)).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
     await button(page, 'End bot table').click();
     await expect(button(page, 'Play with 2 bots')).toBeVisible();
-    await expect(button(page, 'Join people only')).toHaveCount(0);
+    await expect(button(page, 'Join (humans only)')).toHaveCount(0);
   },
 );
 
@@ -120,7 +120,7 @@ test(
     await button(guest, 'Friends & requests').click();
     await guest.getByPlaceholder('Friend code').fill(previous);
     await button(guest, 'Send request').click();
-    await expect(guest.getByRole('alert')).toContainText('Check the code');
+    await expect(guest.getByRole('alert')).toContainText('double-check the code');
     await guest.getByPlaceholder('Friend code').fill(friendCode);
     await button(guest, 'Send request').click();
     await expect(guest.getByText('Friend request sent.', { exact: true })).toBeVisible();
@@ -137,13 +137,13 @@ test(
     await button(guest, 'Refresh friends').click();
     await expect(guest.getByText('You’re invited to Rematch')).toBeVisible();
     await button(guest, 'Join as Sky').click();
-    await expect(guest.getByText(/Joined Rematch/)).toBeVisible();
+    await expect(guest.getByText(/You’re in Rematch/)).toBeVisible();
     await expect(guest.getByText('You’re invited to Rematch')).toHaveCount(0);
     await button(peer, 'Block').click();
     await button(peer, 'Confirm block').click();
     await expect(button(peer, 'Unblock')).toBeVisible();
     await button(peer, 'Unblock').click();
-    await expect(peer.getByText(/No requests/)).toBeVisible();
+    await expect(peer.getByText(/No friends here yet/)).toBeVisible();
     await back(guest);
     await button(guest, /Profile & invites/).click();
     await button(guest, 'Account & privacy').click();
@@ -167,7 +167,7 @@ test(
     await button(guest, 'Create recovery code').click();
     const code = await guest.getByText(/^[a-f0-9-]{72}$/).innerText();
     const restored = await open();
-    await button(restored, 'Use a recovery code').click();
+    await button(restored, 'Have a recovery code?').click();
     await restored.getByPlaceholder('One-time recovery code').fill(code);
     await button(restored, 'Recover profile').click();
     await expect(button(restored, /Cloud Profile/)).toBeVisible();
@@ -219,10 +219,10 @@ test(
     await button(restored, /React hilarious/)
       .first()
       .click();
-    await button(restored, /Favorite moment/).click();
-    await expect(button(restored, /Remove favorite/)).toBeVisible();
+    await button(restored, /Save moment/).click();
+    await expect(button(restored, /★ Saved/)).toBeVisible();
     await button(restored, 'Preview share card').click();
-    await expect(restored.getByText(/Nothing is sent/)).toBeVisible();
+    await expect(restored.getByText(/Nothing leaves the app/)).toBeVisible();
     await expect(restored.locator('img[src^="blob:"]')).toBeVisible();
     await expect(button(restored, 'Include winning line')).toHaveCount(0);
     const [download] = await Promise.all([
@@ -238,14 +238,14 @@ test(
     await back(restored);
     await button(restored, 'Daily Blank').click();
     await restored.locator('[aria-pressed]').first().click();
-    await button(restored, 'Submit my entry').click();
-    await expect(restored.getByText(/Entry saved/)).toBeVisible();
+    await button(restored, 'Lock in my pick').click();
+    await expect(restored.getByText(/You’re in!/)).toBeVisible();
     await button(restored, /All games/).click();
     await button(restored, 'Rewards & standings').click();
     await expect(restored.getByText('Level 1')).toBeVisible();
     await expect(restored.getByText(/Unlocked The Decider · Hot Off the Press/)).toBeVisible();
-    await button(restored, 'Got it').click();
-    await expect(button(restored, 'Got it')).toHaveCount(0);
+    await button(restored, 'Nice!').click();
+    await expect(button(restored, 'Nice!')).toHaveCount(0);
     await button(restored, 'Ribbons').click();
     await button(restored, /Wear The Decider/).click();
     await expect(restored.getByText('Wearing The Decider')).toBeVisible();
@@ -253,27 +253,27 @@ test(
     await expect.poll(() => restored.evaluate(() => document.body.scrollWidth)).toBe(320);
     await button(restored, 'Ranks').click();
     await expect(restored.getByText(/You · 15 points/)).toBeVisible();
-    await button(restored, 'Anonymous top 20').click();
+    await button(restored, 'Global top 20 (anonymous)').click();
     await expect(restored.getByText(/· Season/)).toBeVisible();
     await back(restored);
     await button(restored, 'Rewards & standings').click();
     await expect(restored.getByText('Wearing The Decider')).toBeVisible();
-    await expect(button(restored, 'Got it')).toHaveCount(0);
+    await expect(button(restored, 'Nice!')).toHaveCount(0);
     await back(restored);
-    await button(restored, 'Badge shop').click();
+    await button(restored, 'Shop').click();
     await expect(button(restored, /Mint condition/)).toBeVisible();
     await button(restored, /All games/).click();
     await button(restored, 'Activity & reminders').click();
     await expect(restored.getByText('You picked a winner')).toBeVisible();
     await button(restored, 'Notification settings').click();
-    await restored.getByRole('switch', { name: 'Remind me after two hours' }).click();
+    await restored.getByRole('switch', { name: 'Nudge me after 2 hours' }).click();
     await button(restored, 'Save settings').click();
-    await expect(restored.getByText('Preferences saved.')).toBeVisible();
+    await expect(restored.getByText('Settings saved.')).toBeVisible();
     await back(restored);
     app = pilot(pool, { MATCHING_PLAYERS: feed.profile.id, MATCHING_QUEUE: 'available' });
     await button(restored, 'Refresh games').click();
     await button(restored, 'Quick play & parties').click();
-    await button(restored, 'Join people only').click();
+    await button(restored, 'Join (humans only)').click();
     await button(restored, 'Pick a blank').click();
     await restored.locator('[aria-pressed]').first().click();
     await button(restored, 'Post my blank').click();
@@ -417,9 +417,9 @@ test(
       if (r.postData()?.includes(code)) leaks.push(new URL(r.url()).pathname);
     });
     await p.goto(link);
-    await expect(button(p, 'Dismiss invite')).toBeVisible();
+    await expect(button(p, 'Not now')).toBeVisible();
     await expect(p).toHaveURL(origin);
-    await button(p, 'Dismiss invite').click();
+    await button(p, 'Not now').click();
     await p.getByRole('button', { name: /Play with friends/ }).click();
     await p.getByPlaceholder('Your nickname').fill('Buddy');
     await button(p, /Start a game/).click();
@@ -430,18 +430,18 @@ test(
     await expect(button(p, 'Join as Buddy')).toBeVisible();
     expect(leaks).toEqual([]);
     await button(p, 'Join as Buddy').click();
-    await expect(button(p, 'Dismiss invite')).toHaveCount(0);
+    await expect(button(p, 'Not now')).toHaveCount(0);
     expect(leaks).toEqual(['/v1/groups/join']);
     const fresh = await context.newPage();
     await fresh.goto(link);
     await fresh.getByPlaceholder('Your nickname').fill('Guest');
     await button(fresh, /Join friends/).click();
     await expect(button(fresh, /Profile & invites/)).toBeVisible();
-    await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
+    await expect(button(fresh, 'Not now')).toHaveCount(0);
     await fresh.goto(`${origin}?delete=1#join=${code}`);
     await expect(fresh).toHaveURL(`${origin}?delete=1`);
     await expect(button(fresh, 'Keep my account')).toBeEnabled();
-    await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
+    await expect(button(fresh, 'Not now')).toHaveCount(0);
   },
 );
 
@@ -459,11 +459,11 @@ test(
     await page.getByPlaceholder('Your nickname').fill('Sky');
     await button(page, /Start a game/).click();
     await button(page, 'Rewards & standings').click();
-    await expect(page.getByText(/Earn your first ribbon/)).toBeVisible();
+    await expect(page.getByText(/Ready for your first ribbon/)).toBeVisible();
     await button(page, 'Open Daily Blank →').click();
     await page.locator('[aria-pressed]').first().click();
-    await button(page, 'Submit my entry').click();
-    await expect(page.getByText(/Entry saved/)).toBeVisible();
+    await button(page, 'Lock in my pick').click();
+    await expect(page.getByText(/You’re in!/)).toBeVisible();
     await button(page, 'Back to rewards').click();
     await expect(page.getByText(/Unlocked Hot Off the Press/)).toBeVisible();
     await button(page, 'Ribbons').click();
@@ -472,7 +472,7 @@ test(
       return route.fallback();
     });
     await button(page, /Wear Hot Off the Press/).click();
-    await expect(page.getByText(/Couldn’t confirm your change/)).toBeVisible();
+    await expect(page.getByText(/Couldn’t save that change/)).toBeVisible();
     await expect(page.getByText('Wearing Hot Off the Press')).toHaveCount(0);
     await page.unroute('**/v1/rewards/display');
     await button(page, 'Refresh rewards').click();

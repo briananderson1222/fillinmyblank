@@ -336,7 +336,9 @@ export function match(
             if (
               p.circle.players.some((x) => x.id !== actor && (counts.get(x.id) ?? 0) >= answerLimit)
             )
-              throw new RuleError('A player has ten games. Try again after a verdict.');
+              throw new RuleError(
+                'Someone in this party already has 10 open rounds. Try again once one wraps up.',
+              );
           }
           advance(room.circle, actor, move, random, now);
           if (q && move.kind === 'crown') {

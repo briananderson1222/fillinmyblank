@@ -76,7 +76,9 @@ export function useSession() {
     () =>
       onExpired((token) => {
         if (current.current?.token === token && !exclusive.current && !moves.current.size)
-          void fail(new Expired('This guest session ended.'));
+          void fail(
+            new Expired('You’ve been signed out. Sign in or use a recovery code to continue.'),
+          );
       }),
     [fail],
   );

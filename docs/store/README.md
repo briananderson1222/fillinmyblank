@@ -1,6 +1,6 @@
 # Fill in my Blank • mobile store kit
 
-English (US) drafts for the private preview. Resolve the [privacy and account gaps](privacy.md#before-public-submission) and verify the actual release build and service before submitting. Use only the quoted fields as listing copy.
+English (US) store drafts. Resolve the [privacy and account gaps](privacy.md#before-public-submission) and verify the actual release build and service before submitting. Use only the quoted fields as listing copy.
 
 ## App Store
 
@@ -32,9 +32,9 @@ English (US) drafts for the private preview. Resolve the [privacy and account ga
 >
 > Playing someone else’s blank? Try each of your four cards in the sentence. Change your mind as often as you like before you send, or pass on this one.
 >
-> Come back and refresh your games to see whose answer won. You can play in several groups with one nickname.
+> Play in several groups at once. Check back anytime to see who won.
 >
-> Try both sides first with Pip and Dot, the two practice bots. Practice has its own score and needs no invite.
+> Want to try it solo first? Play a few rounds with Pip and Dot, our two practice bots. No invite needed.
 >
 > Internet access is required, including for practice.
 
@@ -66,23 +66,23 @@ English (US) drafts for the private preview. Resolve the [privacy and account ga
 >
 > Keep a few games going
 >
-> Join several groups with the same guest profile. Refresh your games when you come back to see which blanks are ready.
+> Use one profile to play in several groups. Check back whenever you have a minute to see which blanks are ready.
 >
 > Try a practice round
 >
-> Pip and Dot are computer players. They’ll answer your blank and judge your cards in a separate practice game. You can start without an invite or nickname.
+> Meet Pip and Dot, our two practice bots. They’ll answer your blanks and judge your cards in a separate solo game so you can try both sides right away. No invite or nickname needed.
 >
 > All modes require an internet connection.
 
 ## Artwork
 
-| File | Use |
-| --- | --- |
-| [icon.png](../../apps/game/assets/icon.png) | Expo and App Store source, 1024 × 1024 RGB, full bleed |
+| File                                                | Use                                                                                           |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [icon.png](../../apps/game/assets/icon.png)         | Expo and App Store source, 1024 × 1024 RGB, full bleed                                        |
 | [adaptive.png](../../apps/game/assets/adaptive.png) | Android foreground, 1024 × 1024 RGBA, centered inside the 66 dp safe circle on a 108 dp layer |
-| [splash.png](../../apps/game/assets/splash.png) | Centered launch artwork, 1024 × 1024 RGBA |
-| [play-icon.png](play-icon.png) | Play listing icon, 512 × 512 RGBA with opaque pixels |
-| [play-feature.png](play-feature.png) | Play feature graphic, 1024 × 500 RGB |
+| [splash.png](../../apps/game/assets/splash.png)     | Centered launch artwork, 1024 × 1024 RGBA                                                     |
+| [play-icon.png](play-icon.png)                      | Play listing icon, 512 × 512 RGBA with opaque pixels                                          |
+| [play-feature.png](play-feature.png)                | Play feature graphic, 1024 × 500 RGB                                                          |
 
 Use mint `#63EBC1` for the adaptive and splash backgrounds. Keep the splash square and contained. Check the launch mask and launcher crops on the target devices. The stores apply their own icon masks. See [Play asset guidance](https://support.google.com/googleplay/android-developer/answer/9866151).
 

@@ -60,23 +60,25 @@ test('activity and notification settings on a narrow screen', async (t) => {
   await page.getByText('Open game →').click({ timeout: 5000 });
   await expect(page).toHaveTitle('group');
   await page.getByText('Notification settings').click();
-  const reminders = page.getByRole('switch', { name: 'Remind me after two hours' });
-  const turns = page.getByRole('switch', { name: 'New cards to play or judge' });
-  const results = page.getByRole('switch', { name: 'Results for cards I played' });
+  const reminders = page.getByRole('switch', { name: 'Nudge me after 2 hours' });
+  const turns = page.getByRole('switch', { name: 'New blanks to answer or judge' });
+  const results = page.getByRole('switch', { name: 'Results for rounds I played' });
   await expect(turns).not.toBeChecked();
   await expect(results).not.toBeChecked();
   await turns.click();
   await page.getByText('Save settings').click();
-  await expect(page.getByText('Could not save. Refresh to check your settings.')).toBeVisible();
+  await expect(
+    page.getByText('Couldn’t save your changes. Refresh to check your settings.'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(turns).not.toBeChecked();
   await turns.click();
   await results.click();
   await reminders.click();
-  await page.getByRole('switch', { name: /9 am recap/ }).click();
+  await page.getByRole('switch', { name: /9 AM daily recap/ }).click();
   await page.getByLabel('From one hour later').click();
   await page.getByText('Save settings').click();
-  await expect(page.getByText('Preferences saved.')).toBeVisible();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
   await page.getByText('Refresh').click();
   await expect(page.getByText('From 23:00')).toBeVisible();
   await expect(reminders).toBeChecked();

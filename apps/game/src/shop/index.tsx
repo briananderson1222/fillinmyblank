@@ -78,7 +78,7 @@ function Counter({ request, onClose, token }: Props) {
         if (feedback) setMessage(feedback);
         if (command) {
           const name = next.badges.find((b) => b.id === command.itemId)?.name;
-          if (command.kind === 'buy') setMessage(`${name} unlocked. Ready to equip!`);
+          if (command.kind === 'buy') setMessage(`Unlocked ${name}! Ready to equip.`);
           else {
             setSelected(undefined);
             setMessage(
@@ -133,7 +133,7 @@ function Counter({ request, onClose, token }: Props) {
       <View style={[s.hero, s.row]}>
         <View style={s.copy}>
           <Text accessibilityRole="header" style={s.title}>
-            Badge shop
+            Shop
           </Text>
           <Text style={s.balance}>
             {view ? `${view.balance} Laugh Coin${view.balance === 1 ? '' : 's'}` : 'Laugh Coins'}
@@ -142,8 +142,8 @@ function Counter({ request, onClose, token }: Props) {
         <Crown width={78} />
       </View>
       <Text style={s.light}>
-        Earn Laugh Coins in challenges with friends. Mix and match one of each. Your answers stay
-        anonymous.
+        Spend Laugh Coins on pins, avatars and card backs for your Rewards page. These won’t change
+        your profile picture or the cards in your hand.
       </Text>
       <View style={s.row}>
         {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
@@ -261,7 +261,7 @@ function Counter({ request, onClose, token }: Props) {
           )}
           {view.packs.length > 0 && (
             <>
-              <Text style={s.section}>PACKS YOU SHARE WITH FRIENDS</Text>
+              <Text style={s.section}>YOUR CARD PACKS (SHARED WITH GROUPS)</Text>
               {view.packs.map((pack) => (
                 <Text key={pack.id} style={s.light}>
                   {pack.name}

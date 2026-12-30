@@ -85,10 +85,10 @@ function Methods({
       </Text>
       <Text style={s.light}>
         {link
-          ? 'Connect one account to keep your games on a new device. This replaces recovery codes and turns off push on this device.'
+          ? 'Connect Apple or Google to take your games to a new device. This replaces guest recovery codes and resets push alerts on this device.'
           : creating
-            ? 'Choose a nickname for friends to see. Already playing as a guest? Tap your avatar to link your current games.'
-            : 'Use the account you connected. Signing in ends your previous session.'}
+            ? 'Pick a nickname for friends to see. Already playing as a guest? Go back, tap your avatar, and link your account to keep those games.'
+            : 'Sign in with the Apple or Google account you linked. This signs out your previous session.'}
       </Text>
       {creating && (
         <TextInput
@@ -184,8 +184,8 @@ export function Connections({ session }: Props) {
       ) : confirm === 'disconnect' && provider ? (
         <>
           <Text style={s.light}>
-            Verify with {labels[provider]} to revoke access. Your games stay here as a guest. Save a
-            new recovery code before leaving.
+            Confirm with {labels[provider]} to disconnect. Your games stay right here as a guest
+            profile. Save a new recovery code before you leave.
           </Text>
           <Button
             title="Verify and disconnect"
@@ -200,7 +200,7 @@ export function Connections({ session }: Props) {
           <Text style={s.light}>
             {provider
               ? 'Sign in again to get back to your games.'
-              : 'Save a recovery code before signing out. Without it, you’ll lose access.'}
+              : 'Save a recovery code before signing out. You’ll need it to get back in.'}
           </Text>
           <Button
             title="Confirm sign out"
