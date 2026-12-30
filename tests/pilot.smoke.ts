@@ -71,9 +71,13 @@ test(
     await button(guest, 'Send request').click();
     await expect(guest.getByText('Request sent')).toBeVisible();
     await button(peer, 'Refresh friends').click();
+    await button(peer, 'Report player').click();
+    await button(peer, 'Spam').click();
+    await expect(peer.getByText('Report sent for private review.')).toBeVisible();
     await button(peer, 'Accept').click();
     await expect(button(peer, 'Remove friend')).toBeVisible();
     await button(peer, 'Block').click();
+    await button(peer, 'Confirm block').click();
     await expect(button(peer, 'Unblock')).toBeVisible();
     await button(peer, 'Unblock').click();
     await expect(peer.getByText(/No requests/)).toBeVisible();
@@ -230,6 +234,48 @@ test(
     await expect(web.getByPlaceholder('Your nickname')).toBeVisible();
     await expect(web.getByText(/Spruce/)).toHaveCount(0);
     expect((await pool.query('SELECT FROM players')).rowCount).toBe(0);
+  },
+);
+
+test(
+  'report then remove a member from group safety on a narrow screen',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool);
+    const { context, button } = await pilotBrowser(t, () => app);
+    const start = async (name: string, invite?: string) => {
+      const res = await app.request('/v1/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, invite }),
+      });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as Session).token;
+    };
+    const token = await start('Owner');
+    const headers = { authorization: `Bearer ${token}` };
+    const feed = (await (await app.request('/v1/home', { headers })).json()) as HomeFeed;
+    await start('Friend', feed.games[0].inbox.invite);
+    const page = await context.newPage();
+    await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), token);
+    await page.goto('https://fillinmyblank.com/');
+    await button(page, /Profile & invites/).click();
+    await button(page, 'Group safety').click();
+    await button(page, 'Friend').click();
+    await button(page, 'Report player').click();
+    await button(page, 'Harassment').click();
+    await expect(page.getByText('Report sent for private review.')).toBeVisible();
+    await button(page, 'Remove from group').click();
+    await button(page, 'Cancel').click();
+    await button(page, 'Friend').click();
+    await button(page, 'Remove from group').click();
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await button(page, 'Confirm removal').click();
+    await button(page, /Profile & invites/).click();
+    await expect(button(page, 'Create invite')).toBeVisible();
+    expect((await pool.query('SELECT FROM safety_reports')).rowCount).toBe(1);
+    expect((await pool.query('SELECT FROM safety_removals')).rowCount).toBe(1);
   },
 );
 

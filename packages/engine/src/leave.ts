@@ -31,7 +31,12 @@ export function leave(state: Circle, id: string, now: number) {
 
 // The shuffled answer and its opaque ballot ID must stay exactly where they
 // were. No hand, player key, score or subsequent win event survives erasure.
-export function erasePlayer(state: Circle, id: string, now: number) {
+export function erasePlayer(
+  state: Circle,
+  id: string,
+  now: number,
+  label: 'Deleted player' | 'Removed player' = 'Deleted player',
+) {
   leave(state, id, now);
   for (const seat of state.seats) {
     seat.lastAudience = seat.lastAudience?.filter((p) => p !== id);
@@ -39,15 +44,18 @@ export function erasePlayer(state: Circle, id: string, now: number) {
       seat.last &&
       !seat.lastWinner &&
       !state.players.some((p) => p.name === seat.last?.winner && seat.lastAudience?.includes(p.id));
-    if (seat.lastWinner === id || orphaned) {
-      if (seat.last) seat.last.winner = 'Deleted player';
+    if (
+      seat.lastWinner === id ||
+      (orphaned && label === 'Deleted player' && seat.last?.winner !== 'Removed player')
+    ) {
+      if (seat.last) seat.last.winner = label;
       delete seat.lastWinner;
     }
     for (const entry of seat.entries) {
       if (entry.player !== id) continue;
       entry.player = '';
       entry.cards = [];
-      entry.departed = 'Deleted player';
+      entry.departed = label;
     }
   }
 }

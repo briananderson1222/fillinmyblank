@@ -1,3 +1,4 @@
+import { GroupControls } from '../safety';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Animated, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
@@ -12,7 +13,8 @@ import { features, type Feature } from './features';
 import { type Seat, type Target, turns } from './feed';
 import type { useSession } from './use-session';
 
-type Place = 'home' | 'profile' | 'delete' | Feature | { circleId: string; seatId?: string };
+type Place =
+  'home' | 'profile' | 'delete' | Feature | { circleId: string; seatId?: string; safety?: true };
 
 function Section({ title }: { title: string }) {
   return (
@@ -193,7 +195,9 @@ export function Dashboard({
     typeof place === 'string' && place !== 'home' && place !== 'profile' && place !== 'delete'
       ? features[place]?.Screen
       : undefined;
-  const key = typeof place === 'string' ? place : JSON.stringify([place.circleId, seat?.id]);
+  const safety = typeof place === 'object' && place.safety;
+  const key =
+    typeof place === 'string' ? place : JSON.stringify([place.circleId, safety || seat?.id]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();
@@ -215,7 +219,9 @@ export function Dashboard({
         />
       )}
       {typeof place === 'object' &&
-        (game && seat ? (
+        (game && safety ? (
+          <GroupControls game={game} session={session} back={back} />
+        ) : game && seat ? (
           <>
             <Section title={`${game.title} · ★ ${game.inbox.stars}`} />
             <SeatPanel
@@ -250,6 +256,13 @@ export function Dashboard({
                   setHistoryGroup(game.circleId);
                   navigate('highlights');
                 }}
+              />
+            )}
+            {game.mode === 'friends' && (
+              <Button
+                title="Group safety"
+                color={paper}
+                act={() => navigate({ circleId: game.circleId, safety: true })}
               />
             )}
             {!!game.inbox.invite && (
@@ -289,7 +302,7 @@ export function Dashboard({
             act={() => navigate('delete')}
           />
           {!!feed.games.length && <Section title="GROUPS & INVITATIONS" />}
-          {feed.games.map(({ circleId, title, inbox }) => (
+          {feed.games.map(({ circleId, title, inbox, mode }) => (
             <View style={[s.seat, { backgroundColor: paper }]} key={circleId}>
               <Text style={s.h2}>{title}</Text>
               <Text style={s.body}>
@@ -303,6 +316,13 @@ export function Dashboard({
                 </Text>
               )}
               <Button title="Open group →" act={() => openGame(circleId)} />
+              {mode === 'friends' && (
+                <Button
+                  title="Group safety"
+                  color={paper}
+                  act={() => navigate({ circleId, safety: true })}
+                />
+              )}
               <GroupEditor
                 session={session}
                 id={circleId}
