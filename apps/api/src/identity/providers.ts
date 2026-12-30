@@ -1,11 +1,15 @@
 import { createHash, createPrivateKey } from 'node:crypto';
 import type { Challenge, IdentityStart, Provider } from '@fimb/contracts';
 import { createLocalJWKSet, jwtVerify, SignJWT, type JSONWebKeySet } from 'jose';
+import { emailConfig } from './email.ts';
 import { SocialError } from '../social/model.ts';
 
 export interface IdentitySettings {
   IDENTITY_API_ORIGIN?: string;
   IDENTITY_WEB_ORIGIN?: string;
+  IDENTITY_EMAIL_KEY?: string;
+  IDENTITY_EMAIL_FROM?: string;
+  RESEND_API_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   APPLE_TEAM_ID?: string;
@@ -35,6 +39,7 @@ export function enabled(settings: IdentitySettings): Provider[] {
     settings.GOOGLE_CLIENT_SECRET
   )
     providers.push('google');
+  if (emailConfig(settings)) providers.push('email');
   return providers;
 }
 
@@ -53,7 +58,7 @@ function config(settings: IdentitySettings, start: IdentityStart) {
     : nativeApple(start)
       ? 'com.fillinmyblank.game'
       : settings.APPLE_SERVICE_ID;
-  if (!client || !enabled(settings).includes(start.provider))
+  if (start.provider === 'email' || !client || !enabled(settings).includes(start.provider))
     throw new SocialError(403, 'This sign-in method is unavailable.');
   const redirect = `${settings.IDENTITY_API_ORIGIN}/v1/identity/callback/${start.provider}`;
   return { isGoogle, client, redirect };

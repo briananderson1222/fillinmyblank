@@ -17,6 +17,9 @@ const app = pool
       {
         IDENTITY_API_ORIGIN: process.env.IDENTITY_API_ORIGIN,
         IDENTITY_WEB_ORIGIN: process.env.IDENTITY_WEB_ORIGIN,
+        IDENTITY_EMAIL_KEY: process.env.IDENTITY_EMAIL_KEY,
+        IDENTITY_EMAIL_FROM: process.env.IDENTITY_EMAIL_FROM,
+        RESEND_API_KEY: process.env.RESEND_API_KEY,
         GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
         APPLE_SERVICE_ID: process.env.APPLE_SERVICE_ID,

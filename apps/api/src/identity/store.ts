@@ -46,7 +46,7 @@ export async function signOut(db: Pool, digest: string) {
     await account(db, digest);
     throw new SocialError(
       403,
-      'Before signing out, save a recovery code or connect Apple or Google so you don’t lose your games.',
+      'Before signing out, save a recovery code or connect a sign-in method so you don’t lose your games.',
     );
   }
 }
