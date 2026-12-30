@@ -256,3 +256,17 @@ export function playTurn(state: Circle, actor: string, move: Move, random: Rando
   advance(state, actor, move, random, state.bots ? 0 : now);
   if (state.bots) playBots(state, random);
 }
+
+export { editorialDeck, previewPack, cardKey } from './daily/deck.ts';
+export {
+  dailyStart,
+  dayMs,
+  dailyLimit,
+  openDaily,
+  dailyView,
+  playDaily,
+  DailyConflict,
+  type DailyDeck,
+  type DailyEntry,
+  type DailyState,
+} from './daily/competition.ts';

@@ -39,3 +39,13 @@ export interface Session {
   token: string;
 }
 export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+export {
+  dailyCalendar,
+  type DailyPack,
+  dailyMove,
+  type DailyMove,
+  type DailyFeed,
+  type DailyRound,
+  type DailyTurn,
+  type DailyCard,
+} from './daily/index';
