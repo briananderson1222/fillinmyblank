@@ -53,6 +53,10 @@ else
   if [[ -n ${FIMB_ADS_MODE:-} ]]; then
     patch -F 0 Podfile.lock < "$scripts/rewarded-pods.patch"
   fi
+  if [[ ${FIMB_GAME_CENTER:-} == 1 ]]; then
+    [[ $(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.game-center' FillinmyBlank/FillinmyBlank.entitlements) == true ]]
+    patch -F 0 Podfile.lock < "$scripts/game-center-pods.patch"
+  fi
   pod install --deployment
   xcodebuild -workspace FillinmyBlank.xcworkspace -scheme FillinmyBlank -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$dest/derived" \

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import configure from '../../apps/game/src/game-services/config.js';
@@ -60,5 +61,29 @@ test('Expo stages only the selected SDK and removes prior modules on opt-out', a
     } else assert.ok(existsSync(join(moduleDir, 'ios/FimbGameCenter.podspec')));
     await prebuild({});
     assert.ok(!existsSync(moduleDir));
+  }
+});
+
+test('Game Center lock applies with or without rewarded ads', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fimb-game-lock-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'Podfile.lock');
+  const base = readFileSync('scripts/mobile/Podfile.lock', 'utf8');
+  const apply = (name, ...args) =>
+    execFileSync('patch', ['-F', '0', ...args, 'Podfile.lock'], {
+      cwd: dir,
+      input: readFileSync(`scripts/mobile/${name}-pods.patch`),
+    });
+  for (const ads of [false, true]) {
+    writeFileSync(file, base);
+    if (ads) apply('rewarded');
+    const before = readFileSync(file, 'utf8');
+    assert.ok(!before.includes('FimbGameCenter'));
+    apply('game-center');
+    const after = readFileSync(file, 'utf8');
+    assert.match(after, /FimbGameCenter \(from `fimb-modules\/game-services\/ios`\)/);
+    assert.equal(after.includes('Google-Mobile-Ads-SDK'), ads);
+    apply('game-center', '-R');
+    assert.equal(readFileSync(file, 'utf8'), before);
   }
 });
