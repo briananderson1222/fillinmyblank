@@ -39,3 +39,4 @@ export interface Session {
   token: string;
 }
 export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+export * from './highlights/index';

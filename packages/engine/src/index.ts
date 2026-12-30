@@ -256,3 +256,4 @@ export function playTurn(state: Circle, actor: string, move: Move, random: Rando
   advance(state, actor, move, random, state.bots ? 0 : now);
   if (state.bots) playBots(state, random);
 }
+export * from './highlights/index.ts';
