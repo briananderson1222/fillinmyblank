@@ -295,6 +295,39 @@ export function useSession(onInvite: (code: string) => void) {
     pending,
     busy: !!operation || pending.size > 0,
     identity,
+    clearError: () => setError(''),
+    sendEmail: (
+      email: string,
+      intent: IdentityStart['intent'],
+      sent: (challenge: Challenge) => void,
+    ) =>
+      run(async () => {
+        if (guest?.solo || guest?.token !== current.current?.token) return;
+        const platform =
+          Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+        const start: IdentityStart = { provider: 'email', email, intent, platform };
+        sent(await request<Challenge>('identity/start', guest?.token, start));
+      }, 'send-email'),
+    verifyEmail: (
+      challenge: Challenge,
+      code: string,
+      intent: IdentityStart['intent'],
+      returnOnly?: boolean,
+    ) =>
+      run(async () => {
+        if (guest?.solo || guest?.token !== current.current?.token) return;
+        const { state, verifier } = challenge;
+        await finish(
+          {
+            state,
+            verifier,
+            code,
+            createIfMissing: intent === 'signIn' && !returnOnly ? true : undefined,
+            confirm: intent === 'erase' ? 'DELETE' : undefined,
+          },
+          guest?.token,
+        );
+      }, 'identity-finish'),
     initialized,
     cancelIdentity: () => authorization.current?.abort(),
     signOut: () =>

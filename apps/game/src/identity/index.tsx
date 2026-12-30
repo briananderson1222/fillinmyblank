@@ -6,11 +6,12 @@ import { MissingRoute, request } from '../client';
 import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
 import { InlineAction } from '../social/InlineAction';
+import { Email } from './Email';
 import { Apple } from './Apple';
 import { Google } from './ProviderButton';
 
 type Props = { session: ReturnType<typeof useSession> };
-const labels = { apple: 'Apple', google: 'Google' };
+const labels = { apple: 'Apple', google: 'Google', email: 'email' };
 
 export function linked(session: Props['session']) {
   const view = session.guest?.view;
@@ -79,6 +80,7 @@ function Methods({
   returnOnly = false,
   invite,
 }: Entry & IdentityOptions & { link?: boolean }) {
+  const [email, setEmail] = useState(false);
   const act = (provider: Provider) =>
     link
       ? session.identity(provider, 'link')
@@ -102,21 +104,57 @@ function Methods({
       )}
       <View style={{ alignItems: 'center', gap: 8 }}>
         {!link && <Text style={[s.light, { fontWeight: '700' }]}>Sign in</Text>}
-        <View style={[s.actionRow, { columnGap: 12 }]}>
-          {providers.includes('apple') && (
-            <Apple act={() => act('apple')} disabled={session.busy} />
-          )}
-          {providers.includes('google') && (
-            <Google act={() => act('google')} disabled={session.busy} />
-          )}
-        </View>
+        {email ? (
+          <Email
+            session={session}
+            intent={link ? 'link' : 'signIn'}
+            returnOnly={returnOnly}
+            cancel={link ? undefined : () => setEmail(false)}
+          />
+        ) : (
+          <View style={[s.actionRow, { columnGap: 12 }]}>
+            {providers.includes('apple') && (
+              <Apple act={() => act('apple')} disabled={session.busy} />
+            )}
+            {providers.includes('google') && (
+              <Google act={() => act('google')} disabled={session.busy} />
+            )}
+            {providers.includes('email') && (
+              <Pressable
+                accessibilityLabel={link ? 'Connect with email' : 'Sign in with email'}
+                accessibilityRole="button"
+                disabled={session.busy}
+                onPress={() => setEmail(true)}
+                style={({ pressed }) => ({
+                  minHeight: 48,
+                  minWidth: 48,
+                  justifyContent: 'center',
+                  opacity: pressed || session.busy ? 0.6 : 1,
+                })}
+              >
+                <View
+                  style={{
+                    backgroundColor: '#fff',
+                    minHeight: 44,
+                    paddingHorizontal: 12,
+                    borderRadius: 4,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 16, color: '#142736' }}>Email</Text>
+                </View>
+              </Pressable>
+            )}
+          </View>
+        )}
         {!link && !returnOnly && (
           <Text style={[s.light, { textAlign: 'center', color: '#c4dadb', fontSize: 14 }]}>
             New here? We’ll create your profile.
           </Text>
         )}
       </View>
-      <Pending session={session} />
+      {!email && <Pending session={session} />}
     </>
   );
 }
@@ -148,13 +186,19 @@ export function Connections({ session }: Props) {
             Confirm with {labels[provider]} to disconnect. Your games stay right here as a guest
             profile. Save a new recovery code before you leave.
           </Text>
-          <Button
-            title="Verify and disconnect"
-            disabled={session.busy}
-            color={gold}
-            act={() => session.identity(provider, 'disconnect')}
-          />
-          <Pending session={session} />
+          {provider === 'email' ? (
+            <Email session={session} intent="disconnect" />
+          ) : (
+            <>
+              <Button
+                title="Verify and disconnect"
+                disabled={session.busy}
+                color={gold}
+                act={() => session.identity(provider, 'disconnect')}
+              />
+              <Pending session={session} />
+            </>
+          )}
         </>
       ) : confirm === 'out' ? (
         <>
@@ -181,7 +225,9 @@ export function Connections({ session }: Props) {
                 title={
                   provider
                     ? `Disconnect ${labels[provider]}`
-                    : `Connect ${providers.map((p) => labels[p]).join(' or ')}`
+                    : providers.includes('email')
+                      ? 'Connect an account'
+                      : `Connect ${providers.map((p) => labels[p]).join(' or ')}`
                 }
                 disabled={session.busy}
                 act={() => setConfirm(provider ? 'disconnect' : 'link')}

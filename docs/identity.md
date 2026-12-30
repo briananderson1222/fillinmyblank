@@ -2,11 +2,17 @@
 
 PostgreSQL backs both API runtimes. Guest creation, recovery codes and practice remain available without provider settings. Guest recovery lives under **Settings → Recover guest profile**. Sign-in begins only on a player action. Choose **Sign in with Apple** or **Sign in with Google** directly on the welcome screen. One verified grant opens the existing profile or creates a new one with an editable game nickname. Change it under **Profile & invites → Account & privacy** before joining a group. The game never copies the provider’s name or email. A new profile starts without groups. The welcome screen explicitly requests creation if missing. The account deletion page only looks up existing profiles. Join a pending invitation or use **Profile & invites** to create a group.
 
-A guest chooses **Profile & invites → Account & privacy → Connect Apple or Google** to keep their existing games. This invalidates guest recovery codes. One provider can be connected at a time. Existing links cannot be overwritten, combined or inferred from email. To switch, first disconnect, save a fresh guest recovery code and then connect the new provider.
+A guest chooses **Profile & invites → Account & privacy → Connect an account** (or **Connect Apple or Google** when email is disabled) to keep their existing games. This invalidates guest recovery codes. One provider can be connected at a time. Existing links cannot be overwritten, combined or inferred from email. To switch, first disconnect, save a fresh guest recovery code and then connect the new provider.
 
 Returning players choose the same provider. Each player has one live bearer. A new login replaces it on all devices and clears the previous push registration. The same applies to linking and disconnecting. Sign-out rotates the digest to an unknown value. Guests must have a recovery code before signing out. Linked sessions expire after 30 days. Keep independently authorized push consent within the existing 28-day limit.
 
 **Disconnect** and **Delete account** both require a fresh grant with the linked subject. Disconnect revokes provider access and returns the same player to guest mode. Deletion also requires typing DELETE. See [erasure](privacy.md). If the grant cannot be verified or revoked, the database change is refused. If local commit fails after provider revocation, sign in again and retry. Lost access to the provider needs a verified support process. Revoking access only in external provider settings does not automatically delete a game profile or immediately invalidate an existing game session. No external security event subscriptions are configured.
+
+## Email codes
+
+After migration 190, grant the API role SELECT, INSERT, UPDATE and DELETE on identity_email_limits and retain those permissions on identity_attempts. Configure the same HTTPS origins, a verified plain sender mailbox in IDENTITY_EMAIL_FROM, a domain-restricted sending key in RESEND_API_KEY and a stable random 32-byte base64url IDENTITY_EMAIL_KEY backed up separately. Losing or changing the lookup key prevents profile recovery. Never include server settings in a mobile build.
+
+The Email action appears only when configured. A code works for the requesting client and action for five minutes, with five attempts. A fresh code replaces the previous one. The database limits sends to one per minute and five per hour per address and 90 total per 24-hour window, including failed sends. Check the shared provider quota before expanding access. Keep logs free of addresses, codes and bodies. Changing a provider always requires an explicit disconnect and relink. A verified address never links a matching Apple or Google profile automatically.
 
 ## Provisioning
 

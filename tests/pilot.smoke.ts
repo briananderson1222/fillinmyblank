@@ -2,6 +2,10 @@ import { test, type TestContext } from 'node:test';
 import { chromium, expect, type Page } from '@playwright/test';
 import { resolve, sep } from 'node:path';
 import type { HomeFeed, Session } from '@fimb/contracts';
+import { randomBytes } from 'node:crypto';
+import { api } from '../apps/api/src/http.ts';
+import { postgres } from '../apps/api/src/postgres.ts';
+import { identityRouter } from '../apps/api/src/identity/index.ts';
 import { pilot } from '../apps/api/src/pilot.ts';
 import { pilotDatabase } from './pilot-fixture.ts';
 
@@ -488,5 +492,86 @@ test(
     await button(page, /Remove Hot Off the Press/).click();
     await expect(page.getByText('Wearing Hot Off the Press')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  },
+);
+
+test(
+  'email codes restore the same player and require fresh verification for deletion',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    let now = Date.now();
+    const clock = () => now;
+    const app = api(postgres(pool), false, clock, []);
+    const settings = {
+      IDENTITY_API_ORIGIN: 'https://api.fillinmyblank.com',
+      IDENTITY_WEB_ORIGIN: 'https://fillinmyblank.com',
+      IDENTITY_EMAIL_KEY: randomBytes(32).toString('base64url'),
+      IDENTITY_EMAIL_FROM: 'game@example.invalid',
+      RESEND_API_KEY: 're_synthetic_delivery_fixture',
+      GOOGLE_CLIENT_ID: 'game.apps.googleusercontent.com',
+      GOOGLE_CLIENT_SECRET: 'synthetic',
+      APPLE_SERVICE_ID: 'com.example.game',
+      APPLE_KEY_ID: 'fixture',
+      APPLE_TEAM_ID: 'fixture',
+      APPLE_PRIVATE_KEY: 'fixture',
+    };
+    let delivered = '';
+    app.route(
+      '/v1/identity',
+      identityRouter(pool, settings, clock, async (url, init) => {
+        expect(url).toBe('https://api.resend.com/emails');
+        const message = JSON.parse(String(init.body));
+        expect(message.to).toEqual(['player@example.invalid']);
+        delivered = message.text.match(/\b\d{8}\b/)?.[0] ?? '';
+        return Response.json({ id: 'test' });
+      }),
+    );
+    const { context, button } = await pilotBrowser(t, () => app);
+    const page = await context.newPage();
+    await page.goto(settings.IDENTITY_WEB_ORIGIN);
+    const click = (name: string | RegExp) => button(page, name).click();
+    const code = page.getByLabel('Email verification code');
+    async function send() {
+      now += 61000;
+      await page.getByLabel('Email address').fill('Player@example.invalid');
+      await click('Send code');
+      await expect(code).toBeVisible();
+      expect(delivered).toHaveLength(8);
+      await code.fill(delivered);
+    }
+    const email = button(page, 'Sign in with email');
+    await expect(email).toBeVisible();
+    const box = await email.boundingBox();
+    expect(box?.width).toBeLessThan(120);
+    expect(box?.y).toEqual((await button(page, 'Sign in with Google').boundingBox())?.y);
+    await email.click();
+    await send();
+    await code.fill(delivered === '00000000' ? '11111111' : '00000000');
+    await click('Sign in');
+    await expect(page.getByRole('alert')).toContainText('Check your code');
+    await code.fill(delivered);
+    await click('Sign in');
+    const profile = button(page, /Profile & invites/);
+    await expect(profile).toBeVisible();
+    const name = await profile.getAttribute('aria-label');
+    await profile.click();
+    await click('Account & privacy');
+    await expect(button(page, 'Disconnect email')).toBeVisible();
+    await click('Sign out');
+    await click('Confirm sign out');
+    await email.click();
+    await send();
+    await click('Sign in');
+    await expect(profile).toHaveAttribute('aria-label', name ?? '');
+    await profile.click();
+    await click('Account & privacy');
+    await click('Delete account');
+    await expect(button(page, 'Send code')).toHaveCount(0);
+    await page.getByLabel('Type DELETE to confirm').fill('DELETE');
+    await send();
+    await click('Delete account');
+    await expect(page.getByText('Account permanently deleted.')).toBeVisible();
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
   },
 );

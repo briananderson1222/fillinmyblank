@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import type { Challenge, IdentityStart, HomeFeed, Session, Provider } from '@fimb/contracts';
 import { finish as finishVerified } from '../apps/api/src/identity/store.ts';
@@ -396,11 +396,19 @@ test(
 );
 
 test(
-  'bundled Worker exchanges a native Apple grant using only intercepted provider HTTP',
+  'bundled Worker handles native Apple and email with provider HTTP intercepted',
   db,
   async (t) => {
     const { fixture, settings, transport } = await signedProviders();
     fixture.subject = crypto.randomUUID();
+    const email = `${fixture.subject}@example.invalid`;
+    let emailCode: string | undefined;
+    const bindings = {
+      ...settings,
+      IDENTITY_EMAIL_KEY: randomBytes(32).toString('base64url'),
+      IDENTITY_EMAIL_FROM: 'codes@example.invalid',
+      RESEND_API_KEY: 're_synthetic_delivery_fixture',
+    };
     const { Miniflare, Response: LocalResponse } = await import('miniflare');
     const { readFileSync } = await import('node:fs');
     const { connect } = await import('../apps/api/src/pool.ts');
@@ -428,7 +436,7 @@ test(
             },
             env: {
               ...Object.fromEntries(
-                Object.entries(settings).map(([name, value]) => [
+                Object.entries(bindings).map(([name, value]) => [
                   name,
                   { type: 'text' as const, value },
                 ]),
@@ -440,6 +448,12 @@ test(
             outboundService: {
               type: 'fetcher',
               handler: async (req) => {
+                if (req.url === 'https://api.resend.com/emails') {
+                  const message = (await req.json()) as { to: string[]; text: string };
+                  assert.deepEqual(message.to, [email]);
+                  emailCode = message.text.match(/\b[0-9]{8}\b/)?.[0];
+                  return new LocalResponse('{}');
+                }
                 const result = await transport(req.url, {
                   body: await req.text(),
                   redirect: 'manual',
@@ -484,5 +498,23 @@ test(
     assert.equal(created, true);
     assert.equal((await apple('erase', token)).status, 204);
     assert.deepEqual(fixture.revoked, ['https://appleid.apple.com/auth/revoke']);
+    const challenge = await post('start', {
+      provider: 'email',
+      email,
+      platform: 'android',
+      intent: 'signIn',
+    });
+    assert.equal(challenge.status, 200);
+    assert.ok(emailCode);
+    const { state, verifier } = (await challenge.json()) as Challenge;
+    const proof = { state, verifier, code: emailCode, createIfMissing: true };
+    const account = await post('finish', proof);
+    assert.equal(account.status, 201);
+    const session = (await account.json()) as Session & { created?: true };
+    assert.equal(session.created, true);
+    assert.equal((await post('finish', proof)).status, 403);
+    await pool.query('DELETE FROM players WHERE id=(SELECT player FROM sessions WHERE digest=$1)', [
+      await hash(session.token),
+    ]);
   },
 );

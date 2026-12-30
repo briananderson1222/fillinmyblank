@@ -12,6 +12,7 @@ import {
   type IdentitySettings,
   type Transport,
 } from './providers.ts';
+import { emailConfig, emailProof, startEmail } from './email.ts';
 import { account, type Attempt, checkOwner, finish, signOut } from './store.ts';
 
 const random = () => randomBytes(32).toString('base64url');
@@ -48,6 +49,7 @@ export function identityRouter(
 ) {
   const app = new Hono();
   const options: IdentityOptions = { providers: enabled(settings) };
+  const email = options.providers.includes('email') ? emailConfig(settings) : undefined;
   app.get('/', (c) => c.json(options));
   app.post('/sign-out', async (c) => {
     await signOut(pool, await sessionDigest(c));
@@ -59,13 +61,20 @@ export function identityRouter(
     const action = input.data;
     const { provider, platform, intent } = action;
     const flow = { state: random(), nonce: random(), verifier: random() };
-    const url = authorization(settings, action, flow);
+    if (!options.providers.includes(provider))
+      throw new SocialError(403, 'This sign-in method is unavailable.');
     const anonymous = intent === 'signIn' || intent === 'create';
     if (anonymous && c.req.header('Authorization')) throw invalid();
     const digest = anonymous ? null : await sessionDigest(c);
     const actor = digest ? await account(pool, digest) : undefined;
     if (actor) checkOwner(actor, action);
     const now = clock();
+    if (provider === 'email') {
+      if (!email) throw expired();
+      await startEmail(pool, email, action, flow, now, actor?.id, digest, transport);
+      return c.json(flow);
+    }
+    const url = authorization(settings, action, flow);
     await pool.query(
       `WITH cleanup AS (
         DELETE FROM identity_attempts WHERE state IN (
@@ -126,14 +135,29 @@ export function identityRouter(
     const bearer = c.req.header('Authorization') ? await sessionDigest(c) : null;
     // Consume before any network call. Neither a callback URL nor the initiating
     // verifier is sufficient, and a different guest cannot redeem the attempt.
-    const { rows } = await pool.query<Attempt>(
-      `DELETE FROM identity_attempts WHERE state=$1 AND proof=$2 AND expires>$3
+    const mac =
+      email && !ticket && input.data.code && /^[0-9]{8}$/.test(input.data.code)
+        ? emailProof(email, state, verifier, input.data.code)
+        : null;
+    // The two predicates are disjoint. Each wrong code costs one of five
+    // guesses, and only the transaction deleting the proof can sign in.
+    const { rows } = await pool.query<Attempt & { email_subject: string | null }>(
+      `WITH miss AS (
+         UPDATE identity_attempts SET guesses=guesses-1
+         WHERE state=$1 AND proof=$2 AND expires>$3 AND bearer IS NOT DISTINCT FROM $4
+           AND provider='email' AND guesses>0 AND sealed IS DISTINCT FROM $5
+       )
+       DELETE FROM identity_attempts WHERE state=$1 AND proof=$2 AND expires>$3
         AND bearer IS NOT DISTINCT FROM $4
-        RETURNING player,bearer,provider,platform,intent,nonce,sealed,expires`,
-      [await hash(state), await hash(verifier), clock(), bearer],
+        AND (provider<>'email' OR (guesses>0 AND sealed=$5))
+        RETURNING player,bearer,provider,platform,intent,nonce,sealed,expires,email_subject`,
+      [await hash(state), await hash(verifier), clock(), bearer, mac],
     );
     const flow = rows[0];
-    if (!flow) throw expired();
+    if (!flow) {
+      if (mac) throw new SocialError(403, 'Check your code or request a new one.');
+      throw expired();
+    }
     if (
       (flow.intent === 'create') !== !!name ||
       (flow.intent === 'erase') !== !!confirm ||
@@ -141,6 +165,11 @@ export function identityRouter(
     )
       throw invalid();
     if (name) checkLabel(name);
+    if (flow.provider === 'email') {
+      if (!mac || !flow.email_subject) throw expired();
+      const result = await finish(pool, flow, flow.email_subject, clock, { name, createIfMissing });
+      return result ? c.json(result, 201) : c.body(null, 204);
+    }
     const code =
       nativeApple(flow) && !ticket
         ? input.data.code

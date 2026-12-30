@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { InlineAction } from './InlineAction';
 import { gameOrigin } from './game-origin';
+import { Email } from '../identity/Email';
 import { linked, Pending } from '../identity';
 import { paper } from '../card-motion';
 import { Button, s } from '../home/play';
@@ -83,21 +84,25 @@ export function DeleteAccount({
           autoCapitalize="characters"
         />
         <InlineAction title="Keep my account" act={cancel} disabled={session.busy} />
-        <Button
-          title={
-            sending
-              ? 'Deleting…'
-              : provider
-                ? 'Verify and permanently delete account'
-                : 'Permanently delete account'
-          }
-          color="#ffac97"
-          act={provider ? () => session.identity(provider, 'erase') : session.deleteAccount}
-          sending={sending}
-          disabled={session.busy || confirmation !== 'DELETE'}
-        />
+        {provider === 'email' ? (
+          confirmation === 'DELETE' && <Email session={session} intent="erase" />
+        ) : (
+          <Button
+            title={
+              sending
+                ? 'Deleting…'
+                : provider
+                  ? 'Verify and permanently delete account'
+                  : 'Permanently delete account'
+            }
+            color="#ffac97"
+            act={provider ? () => session.identity(provider, 'erase') : session.deleteAccount}
+            sending={sending}
+            disabled={session.busy || confirmation !== 'DELETE'}
+          />
+        )}
       </View>
-      <Pending session={session} />
+      {provider !== 'email' && <Pending session={session} />}
       <PrivacyLink />
     </>
   );
