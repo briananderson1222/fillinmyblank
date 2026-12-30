@@ -1,0 +1,8 @@
+{
+  "year": 2027,
+  "phasedata": [
+    { "year": 2027, "month": 1, "day": 7, "phase": "New Moon", "time": "20:24" },
+    { "year": 2027, "month": 1, "day": 15, "phase": "First Quarter" },
+    { "year": 2027, "month": 1, "day": 22, "phase": "Full Moon", "time": "12:17" }
+  ]
+}
