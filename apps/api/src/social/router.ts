@@ -1,4 +1,6 @@
 import {
+  contactReport,
+  groupSafety,
   deleteProfile,
   friendEdit,
   groupCreate,
@@ -10,7 +12,7 @@ import {
 } from '@fimb/contracts';
 import { Hono, type Context } from 'hono';
 import type { Store } from '../store.ts';
-import { type Clock, random, SocialError } from './model.ts';
+import { checkLabel, type Clock, random, SocialError } from './model.ts';
 
 export function secret() {
   return random.id() + random.id();
@@ -41,7 +43,12 @@ export function social(store: Store, clock: Clock, invited?: readonly string[]) 
   app.patch('/profile', async (c) => {
     const input = profileEdit.safeParse(await json(c));
     if (!input.success) return invalid(c);
-    return c.json(await store.profile(await sessionDigest(c), input.data));
+    const digest = await sessionDigest(c);
+    if (input.data.name) {
+      await store.throttle(digest, 'names', clock());
+      checkLabel(input.data.name);
+    }
+    return c.json(await store.profile(digest, input.data));
   });
   app.delete('/profile', async (c) => {
     const digest = await sessionDigest(c);
@@ -70,24 +77,46 @@ export function social(store: Store, clock: Clock, invited?: readonly string[]) 
   app.post('/friends', async (c) => {
     const input = friendEdit.safeParse(await json(c));
     if (!input.success) return invalid(c);
-    await store.friend(await sessionDigest(c), input.data);
+    const digest = await sessionDigest(c);
+    if (input.data.action === 'request') await store.throttle(digest, 'requests', clock());
+    await store.friend(digest, input.data, clock);
+    return c.body(null, 204);
+  });
+  app.post('/friends/report', async (c) => {
+    const input = contactReport.safeParse(await json(c));
+    if (!input.success) return invalid(c);
+    const digest = await sessionDigest(c);
+    await store.throttle(digest, 'reports', clock());
+    await store.safety(digest, input.data, clock);
+    return c.body(null, 204);
+  });
+  app.post('/groups/:id/safety', async (c) => {
+    const id = identifier.safeParse(c.req.param('id'));
+    const input = groupSafety.safeParse(await json(c));
+    if (!id.success || !input.success) return invalid(c);
+    const digest = await sessionDigest(c);
+    if (input.data.action !== 'block')
+      await store.throttle(
+        digest,
+        input.data.action === 'remove' ? 'removals' : 'reports',
+        clock(),
+      );
+    await store.safety(digest, { ...input.data, circleId: id.data }, clock);
     return c.body(null, 204);
   });
   app.post('/groups', async (c) => {
     const input = groupCreate.safeParse(await json(c));
     if (!input.success) return invalid(c);
-    return c.json(
-      await store.enter({ session: await sessionDigest(c), ...input.data }, clock),
-      201,
-    );
+    const session = await sessionDigest(c);
+    await store.throttle(session, 'groups', clock());
+    return c.json(await store.enter({ session, ...input.data }, clock), 201);
   });
   app.post('/groups/join', async (c) => {
     const input = groupJoin.safeParse(await json(c));
     if (!input.success) return invalid(c);
-    return c.json(
-      await store.enter({ session: await sessionDigest(c), ...input.data }, clock),
-      201,
-    );
+    const session = await sessionDigest(c);
+    await store.throttle(session, 'groups', clock());
+    return c.json(await store.enter({ session, ...input.data }, clock), 201);
   });
   for (const [method, path, action] of [
     ['GET', '/groups/:id', 'read'],
@@ -98,7 +127,9 @@ export function social(store: Store, clock: Clock, invited?: readonly string[]) 
     app.on(method, path, async (c) => {
       const id = identifier.safeParse(c.req.param('id'));
       if (!id.success) return invalid(c);
-      const result = await store.group(await sessionDigest(c), id.data, action, clock);
+      const digest = await sessionDigest(c);
+      if (action === 'rotate') await store.throttle(digest, 'invites', clock());
+      const result = await store.group(digest, id.data, action, clock);
       return action === 'leave' ? c.body(null, 204) : c.json(result);
     });
   }

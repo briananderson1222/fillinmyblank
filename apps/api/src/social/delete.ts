@@ -39,7 +39,7 @@ export async function deleteProfile(
     : `NOT state ? 'bots' AND (state::text LIKE $1 OR EXISTS (
        SELECT FROM jsonb_array_elements(state->'seats') seat
        WHERE seat ? 'last' AND NOT seat ? 'lastWinner'
-       AND seat->'last'->>'winner' <> 'Deleted player'
+       AND seat->'last'->>'winner' NOT IN ('Deleted player','Removed player')
        AND NOT EXISTS (SELECT FROM jsonb_array_elements(state->'players') p
          WHERE p->>'name'=seat->'last'->>'winner' AND seat->'lastAudience' ? (p->>'id'))
      ))`;

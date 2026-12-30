@@ -1,3 +1,14 @@
+import type { ContactReport, FriendEdit } from '@fimb/contracts';
+import {
+  bucket,
+  contactCase,
+  groupCase,
+  limited,
+  quotas,
+  memberTarget,
+  type Moderation,
+} from './safety/model.ts';
+import { ban, confirmSeat, fileReport, recheck, shared, splitGroups } from './safety/postgres.ts';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { deleteProfile } from './social/delete.ts';
 import { activityBatch } from './activity/events.ts';
@@ -5,6 +16,7 @@ import type { GameEvent } from './events.ts';
 import type { Store } from './store.ts';
 import {
   type Actor,
+  type Clock,
   type Group,
   type Membership,
   type Relation,
@@ -73,6 +85,59 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
     }
     return row;
   }
+  async function relationship(
+    tx: PoolClient,
+    digest: string,
+    edit: FriendEdit | ContactReport,
+    clock: Clock,
+    command?: Moderation,
+  ) {
+    // Lock endpoints in the same order even for simultaneous opposite requests.
+    const rows = await query<Actor & { me: boolean }>(
+      tx,
+      `
+          SELECT p.id,p.name,p.practice,p.requests,p.id=s.player AS me FROM sessions s
+          JOIN players p ON p.id IN (s.player,$2) WHERE s.digest=$1 ORDER BY p.id FOR NO KEY UPDATE OF p`,
+      [digest, edit.playerId],
+    );
+    const me = human(rows.find((p) => p.me));
+    const target = rows.find((p) => !p.me);
+    const ids = [me.id, edit.playerId].sort();
+    const [current] = await query<Relation>(
+      tx,
+      'SELECT actor,status FROM friendships WHERE low_id=$1 AND high_id=$2',
+      ids,
+    );
+    if ('reason' in edit) {
+      await recheck(tx, digest, me.id);
+      return fileReport(tx, contactCase(me.id, target, current, edit.reason, clock()));
+    }
+    const next =
+      command?.action === 'remove' ? undefined : transition(me.id, target, edit.action, current);
+    if (edit.action === 'block' || command) {
+      const groups = await shared(
+        tx,
+        me.id,
+        edit.playerId,
+        command?.action === 'remove' ? command.circleId : undefined,
+      );
+      await recheck(tx, digest, me.id);
+      const now = clock();
+      if (command) {
+        const group = confirmSeat(groups, me.id, command, edit.playerId);
+        if (command.action === 'remove') return ban(tx, group, edit.playerId, now);
+      }
+      await splitGroups(tx, groups, me.id, edit.playerId, now);
+    }
+    if (next)
+      await query(
+        tx,
+        `INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$3,$4)
+          ON CONFLICT (low_id,high_id) DO UPDATE SET actor=$3,status=$4`,
+        [...ids, next.actor, next.status],
+      );
+    else await query(tx, 'DELETE FROM friendships WHERE low_id=$1 AND high_id=$2', ids);
+  }
   return {
     async enter(entry, clock) {
       return transaction(async (tx) => {
@@ -95,8 +160,8 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
             tx,
             `SELECT 1 FROM friendships
             WHERE ((low_id=$1 AND high_id=ANY($2::uuid[])) OR (high_id=$1 AND low_id=ANY($2::uuid[])))
-              AND status IN ('blocked','mutual') LIMIT 1`,
-            [player.id, ids],
+              AND status IN ('blocked','mutual') UNION ALL SELECT 1 FROM safety_removals WHERE player=$1 AND circle=$3 LIMIT 1`,
+            [player.id, ids, existing.id],
           );
           if (conflict) return missing();
         }
@@ -239,33 +304,43 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       );
       return contacts(id, rows, page);
     },
-    async friend(digest, edit) {
-      await transaction(async (tx) => {
-        // Lock endpoints in the same order even for simultaneous opposite requests.
-        const rows = await query<Actor & { me: boolean }>(
-          tx,
-          `
-          SELECT p.id,p.name,p.practice,p.requests,p.id=s.player AS me FROM sessions s
-          JOIN players p ON p.id IN (s.player,$2) WHERE s.digest=$1 ORDER BY p.id FOR NO KEY UPDATE OF p`,
-          [digest, edit.playerId],
-        );
-        const me = human(rows.find((p) => p.me));
-        const target = rows.find((p) => !p.me);
-        const ids = [me.id, edit.playerId].sort();
-        const [current] = await query<Relation>(
-          tx,
-          'SELECT actor,status FROM friendships WHERE low_id=$1 AND high_id=$2',
-          ids,
-        );
-        const next = transition(me.id, target, edit.action, current);
-        if (next)
-          await query(
+    async throttle(digest, category, now) {
+      const [result] = await query<{ practice: boolean; allowed: boolean }>(
+        pool,
+        `WITH actor AS (
+          SELECT p.id,p.practice FROM sessions s JOIN players p ON p.id=s.player
+          WHERE s.digest=$1 FOR KEY SHARE OF p
+        ), counted AS (
+          INSERT INTO safety_limits AS l(player,category,bucket,attempts)
+          SELECT id,$2,$3,1 FROM actor WHERE NOT practice
+          ON CONFLICT(player,category) DO UPDATE SET bucket=$3,
+            attempts=CASE WHEN l.bucket=$3 THEN l.attempts+1 ELSE 1 END
+          WHERE l.bucket<>$3 OR l.attempts<$4 RETURNING 1
+        ) SELECT practice,EXISTS(SELECT FROM counted) AS allowed FROM actor`,
+        [digest, category, bucket(now), quotas[category]],
+      );
+      if (!human(result).allowed) limited();
+    },
+    friend(digest, edit, clock) {
+      return transaction((tx) => relationship(tx, digest, edit, clock));
+    },
+    safety(digest, command, clock) {
+      return transaction(async (tx) => {
+        if (!('circleId' in command)) return relationship(tx, digest, command, clock);
+        if (command.action === 'block' || command.action === 'remove') {
+          const row = await lookup(tx, digest, command.circleId);
+          const subject = memberTarget(row, command).id;
+          return relationship(
             tx,
-            `INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$3,$4)
-          ON CONFLICT (low_id,high_id) DO UPDATE SET actor=$3,status=$4`,
-            [...ids, next.actor, next.status],
+            digest,
+            { action: command.action, playerId: subject },
+            clock,
+            command,
           );
-        else await query(tx, 'DELETE FROM friendships WHERE low_id=$1 AND high_id=$2', ids);
+        }
+        const row = await lookup(tx, digest, command.circleId, true);
+        await recheck(tx, digest, row.player);
+        await fileReport(tx, groupCase(row, command, clock()));
       });
     },
     deleteProfile(digest, practice, clock) {
