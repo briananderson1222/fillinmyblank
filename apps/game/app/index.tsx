@@ -1,5 +1,13 @@
 import { type ComponentRef, useCallback, useEffect, useState, useRef } from 'react';
-import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import {
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StatusBar,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DeleteAccount, PrivacyLink } from '../src/social/Privacy';
 import { Guide, PracticeGuide } from '../src/guide';
@@ -48,7 +56,27 @@ export default function Home() {
   const start = () => session.start(name.trim(), joining || undefined, dismiss);
   return (
     <SafeAreaView style={s.screen}>
-      <ScrollView ref={scroll} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+      <StatusBar barStyle="light-content" />
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={s.page}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets
+        indicatorStyle="white"
+        refreshControl={
+          Platform.OS !== 'web' && guest && !guest.solo && !deleting ? (
+            <RefreshControl
+              refreshing={operation === 'refresh'}
+              enabled={!busy}
+              onRefresh={() => refresh(true)}
+              tintColor={mint}
+              colors={[mint, gold]}
+              progressBackgroundColor="#142736"
+            />
+          ) : undefined
+        }
+      >
         <Text style={s.logo}>
           FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
         </Text>
@@ -129,6 +157,9 @@ export default function Home() {
             <TextInput
               style={s.field}
               placeholder="Your nickname"
+              autoCorrect={false}
+              autoCapitalize="words"
+              returnKeyType="done"
               accessibilityLabel="Nickname"
               maxLength={20}
               value={name}

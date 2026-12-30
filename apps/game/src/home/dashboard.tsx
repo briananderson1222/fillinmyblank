@@ -1,6 +1,17 @@
 import { GroupControls } from '../safety';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Animated, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Animated,
+  BackHandler,
+  Keyboard,
+  PanResponder,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
 import { DeleteAccount, PrivacyLink } from '../social/Privacy';
@@ -101,11 +112,44 @@ function Spotlight({ target, act }: { target: Target; act: () => void }) {
   );
 }
 
-function Arrival({ reduce, children }: { reduce: boolean; children: ReactNode }) {
+function Arrival({
+  reduce,
+  children,
+  onBack,
+}: {
+  reduce: boolean;
+  children: ReactNode;
+  onBack?: () => void;
+}) {
+  const [drag] = useState(() => new Animated.Value(0));
+  function reset() {
+    Animated.spring(drag, { toValue: 0, speed: 24, bounciness: 0, useNativeDriver: true }).start();
+  }
+  // Keep the system's left-edge convention. Never intercept vertical scrolling
+  // or commit the action under the finger when a page is dismissed.
+  const edge =
+    Platform.OS === 'ios' && onBack
+      ? PanResponder.create({
+          onMoveShouldSetPanResponderCapture: (_, g) =>
+            g.numberActiveTouches === 1 && g.x0 <= 28 && g.dx > 12 && g.dx > Math.abs(g.dy) * 2,
+          onPanResponderMove: (_, g) => {
+            if (!reduce) drag.setValue(Math.max(0, g.dx));
+          },
+          onPanResponderRelease: (_, g) => {
+            if (g.dx >= 100 || (g.dx > 36 && g.vx > 0.55)) onBack();
+            else reset();
+          },
+          onPanResponderTerminate: reset,
+        })
+      : undefined;
   const progress = useEntrance(!reduce, 180);
   const translateY = progress.interpolate({ inputRange: [0, 0.7, 1], outputRange: [10, -1, 0] });
   return (
-    <Animated.View style={[styles.stack, !reduce && { transform: [{ translateY }] }]}>
+    <Animated.View
+      {...edge?.panHandlers}
+      onAccessibilityEscape={onBack}
+      style={[styles.stack, !reduce && { transform: [{ translateY }, { translateX: drag }] }]}
+    >
       {children}
     </Animated.View>
   );
@@ -163,6 +207,7 @@ export function Dashboard({
   }, [drafts, feed]);
   const { pending, operation, busy, play, refresh } = session;
   function navigate(next: Place) {
+    if (Platform.OS !== 'web') Keyboard.dismiss();
     if (next !== 'highlights') setHistoryGroup(undefined);
     setPlace(next);
     top();
@@ -205,7 +250,7 @@ export function Dashboard({
     if (round) top();
   }, [round, top]);
   return (
-    <Arrival key={key} reduce={reduce}>
+    <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
       {place !== 'home' && place !== 'daily' && place !== 'shop' && (
         <Button title="← All games" color={paper} act={back} />
       )}

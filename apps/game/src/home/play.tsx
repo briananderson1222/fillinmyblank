@@ -24,10 +24,12 @@ export function Button({
       disabled={disabled}
       aria-busy={sending}
       onPress={act}
+      android_ripple={{ color: '#1427361a' }}
       style={({ pressed }) => [
         s.button,
         {
           backgroundColor: color,
+          ...(pressed && !disabled ? { borderBottomWidth: 2, marginTop: 3 } : {}),
           opacity: disabled && !sending ? 0.55 : pressed ? 0.8 : 1,
         },
       ]}
