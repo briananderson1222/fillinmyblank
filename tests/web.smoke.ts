@@ -55,7 +55,7 @@ async function circle(t: TestContext) {
     await expect(page.getByText(/^Invite code/)).toBeVisible();
     return page;
   }
-  return { join, pauseMove };
+  return { join, pauseMove, context };
 }
 
 test('web guest joins a private circle and resumes on reload', async (t) => {
@@ -244,4 +244,43 @@ test('players can reconsider a pass and the judge can renew an unscored blank', 
   await button(judge, 'Deal fresh blanks').click();
   await expect(choices(judge)).toHaveCount(3);
   await expect(judge.getByText(/won!/)).toHaveCount(0);
+});
+
+test('solo tutorial plays both roles, survives reload, and returns to a real guest safely', async (t) => {
+  const { join, context } = await circle(t);
+  const practice = async (p: Page) => {
+    await button(p, /Practice with 2 bots/).click();
+    await expect(p.getByText(/SOLO PRACTICE/)).toBeVisible();
+    await expect(p.getByText(/^Invite code/)).toHaveCount(0);
+  };
+  const solo = await context.newPage();
+  await solo.goto('https://fillinmyblank.com/');
+  await button(solo, /How to play/).click();
+  await expect(solo.getByText('One judge per blank')).toBeVisible();
+  await practice(solo);
+  await expect(choices(solo)).toHaveCount(3);
+  await choices(solo).first().click();
+  await button(solo, 'Post my blank').click();
+  await expect(choices(solo)).toHaveCount(2);
+  await solo.reload();
+  await expect(choices(solo)).toHaveCount(2);
+  await choices(solo).first().click();
+  await button(solo, 'Crown a winner').click();
+  await expect(solo.getByText(/BOT won!/)).toBeVisible();
+  await button(solo, /Answer Pip/).click();
+  await expect(choices(solo)).toHaveCount(4);
+  await choices(solo).last().click();
+  await button(solo, 'Send my card').click();
+  await expect(solo.getByText(/won!/)).toBeVisible();
+  await button(solo, /Play Dot/).click();
+  await expect(choices(solo)).toHaveCount(4);
+  await button(solo, 'Exit practice').click();
+  await expect(solo.getByPlaceholder('Your nickname')).toBeVisible();
+  const friend = await join('Friend');
+  const before = await friend.getByText(/^Invite code/).innerText();
+  await practice(friend);
+  await friend.reload();
+  await button(friend, 'Exit practice').click();
+  await expect(friend.getByText(/^Invite code/)).toHaveText(before);
+  await expect(friend.getByText(/Friend ★ 0/)).toBeVisible();
 });

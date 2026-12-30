@@ -1,5 +1,5 @@
 import { createInboxCache } from '../src/inbox-cache';
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { type ComponentRef, useCallback, useEffect, useState, useRef } from 'react';
 import {
   AppState,
   Platform,
@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Inbox, Move } from '@fimb/contracts';
-import { enter, load, submit, readGuest, saveGuest, Expired } from '../src/client';
+import { Guide, PracticeGuide } from '../src/guide';
+import { practice, enter, load, submit, readGuest, saveGuest, Expired } from '../src/client';
 import { Crown } from '../src/crown';
 import {
   Choice,
@@ -169,7 +170,11 @@ function SeatPanel({
   return (
     <View style={[s.seat, { backgroundColor: mine ? mint : paper }]}>
       <View>
-        <Text style={s.kicker}>{mine ? '★   YOUR BLANK' : `${seat.owner}’s blank`}</Text>
+        <Text style={s.kicker}>
+          {mine
+            ? '★   YOUR BLANK'
+            : `${seat.owner.replace(' · BOT', '')}’s blank${seat.owner.includes(' · BOT') ? '   /   BOT' : ''}`}
+        </Text>
         <View accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'} aria-atomic>
           {last && <WinningLine key={seat.id} result={last} reduce={reduce} />}
         </View>
@@ -220,6 +225,9 @@ function SeatPanel({
 }
 
 export default function Home() {
+  const [game, setGame] = useState(0);
+  const inPractice = useRef(false);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [token, setToken] = useState<string | null>(null);
   const [box, setBox] = useState<Inbox>();
   const [name, setName] = useState(''),
@@ -244,7 +252,8 @@ export default function Home() {
           cache.clear();
           setToken(null);
           setBox(undefined);
-          await saveGuest(null);
+          await saveGuest(null, inPractice.current);
+          inPractice.current = false;
         }
         setError(e instanceof Error ? e.message : 'Please try again.');
       } finally {
@@ -257,7 +266,9 @@ export default function Home() {
   const refresh = useCallback(
     (force = false) =>
       run(async () => {
-        const guest = await readGuest();
+        const solo = await readGuest(true);
+        inPractice.current = !!solo;
+        const guest = solo ?? (await readGuest());
         if (guest) {
           setToken(guest);
           const next = await cache.read(guest, () => load(guest), force);
@@ -273,6 +284,29 @@ export default function Home() {
     });
     return () => subscription.remove();
   }, [refresh]);
+  const soloGame = () =>
+    run(async () => {
+      const session = await practice();
+      const next = await cache.read(session.token, () => load(session.token));
+      await saveGuest(session.token, true);
+      inPractice.current = true;
+      setGame(0);
+      setToken(session.token);
+      setBox(next);
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    }, 'practice');
+  const exitPractice = () =>
+    run(async () => {
+      await saveGuest(null, true);
+      inPractice.current = false;
+      cache.clear();
+      setGame(0);
+      setBox(undefined);
+      const guest = await readGuest();
+      setToken(guest);
+      if (guest) setBox(await cache.read(guest, () => load(guest)));
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    });
   const start = () =>
     run(async () => {
       const session = await enter(name.trim(), invite.trim() || undefined);
@@ -282,7 +316,7 @@ export default function Home() {
     });
   return (
     <SafeAreaView style={s.screen}>
-      <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scroll} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
         <Text style={s.logo}>
           FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
         </Text>
@@ -299,9 +333,16 @@ export default function Home() {
               </Text>
               <Crown />
             </View>
-            <Text style={s.light}>
-              Start a private game or paste an invite. You’ll need at least three players.
+            <Button
+              title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+              act={soloGame}
+              disabled={busy}
+            />
+            <Text style={[s.light, { textAlign: 'center' }]}>
+              No signup. Take a turn as judge and play both bots’ blanks.
             </Text>
+            <Guide />
+            <Text style={[s.kicker, { color: gold }]}>PLAY WITH FRIENDS / 3–8 PLAYERS</Text>
             <TextInput
               style={s.field}
               placeholder="Your nickname"
@@ -336,7 +377,7 @@ export default function Home() {
             {error}
           </Text>
         ) : null}
-        {token && (
+        {token && !box?.practice && (
           <Button
             title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
             act={() => refresh(true)}
@@ -345,19 +386,35 @@ export default function Home() {
         )}
         {box && (
           <>
-            <Text style={s.light}>
-              {box.name} ★ {box.stars} · {box.seats.length} players
-            </Text>
-            <Text selectable style={s.light}>
-              Invite code{'\n'}
-              {box.invite}
-            </Text>
-            {[...box.seats]
+            {box.practice ? (
+              <PracticeGuide box={box} index={game} select={setGame} />
+            ) : (
+              <>
+                <Text style={s.light}>
+                  {box.name} ★ {box.stars} · {box.seats.length} players
+                </Text>
+                <Text selectable style={s.light}>
+                  Invite code{'\n'}
+                  {box.invite}
+                </Text>
+                <Button
+                  title="Practice with 2 bots →"
+                  act={soloGame}
+                  disabled={busy}
+                  color={gold}
+                />
+              </>
+            )}
+            {(box.practice ? [box.seats[game]] : [...box.seats])
               .sort((a, b) => Number(b.mine) - Number(a.mine))
               .map((seat) => (
                 <SeatPanel
                   key={seat.owner}
-                  seat={seat}
+                  seat={
+                    box.practice && seat.last?.winner === box.name
+                      ? { ...seat, last: { ...seat.last, winner: 'You' } }
+                      : seat
+                  }
                   ready={box.seats.length >= 3}
                   pending={operation}
                   reduce={reduce}
@@ -368,6 +425,7 @@ export default function Home() {
                         const result = await submit(token, m);
                         await cache.accept(token, result);
                         setBox(result);
+                        if (result.practice) scroll.current?.scrollTo({ y: 0, animated: !reduce });
                       } catch (e) {
                         cache.clear();
                         throw e;
@@ -376,6 +434,10 @@ export default function Home() {
                   }
                 />
               ))}
+            <Guide />
+            {box.practice && (
+              <Button title="Exit practice" act={exitPractice} disabled={busy} color={paper} />
+            )}
           </>
         )}
       </ScrollView>

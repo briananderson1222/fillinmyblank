@@ -6,7 +6,9 @@ const name = z
   .min(1)
   .max(20)
   .regex(/^[\p{L}\p{M}\p{N} .'-]+$/u);
-export const enter = z.strictObject({ name, invite: z.uuid().optional() });
+export const enter = z
+  .strictObject({ name, invite: z.uuid().optional(), practice: z.literal(true).optional() })
+  .refine((input) => !(input.practice && input.invite));
 export const move = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('post'), seat: z.uuid(), index: z.int().min(0).max(2) }),
   z.strictObject({ kind: z.literal('play'), seat: z.uuid(), index: z.int().min(0).max(3) }),
@@ -27,6 +29,7 @@ export type Turn =
   | { kind: 'idle' };
 
 export interface Inbox {
+  practice?: { scores: { name: string; stars: number; bot: boolean }[] };
   invite: string;
   name: string;
   stars: number;

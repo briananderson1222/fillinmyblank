@@ -22,6 +22,7 @@ type Seat = {
 };
 export type Circle = {
   version: 1;
+  bots?: [string, string];
   players: { id: string; name: string; stars: number }[];
   seats: Seat[];
 };
@@ -50,6 +51,7 @@ function fresh(owner: string, random: Random, previous?: string): Seat {
   };
 }
 export function join(state: Circle, id: string, name: string, random: Random) {
+  if (state.bots) throw new RuleError('Practice is solo');
   if (state.players.length >= 8) throw new RuleError('Circle full');
   if (state.players.some((p) => p.id === id || p.name.toLowerCase() === name.toLowerCase()))
     throw new RuleError('Name already in use');
@@ -153,14 +155,104 @@ export function inbox(state: Circle, actor: string, invite: string, now: number)
   return {
     name: me.name,
     stars: me.stars,
-    invite,
+    invite: state.bots ? '' : invite,
+    practice: state.bots
+      ? {
+          scores: state.players.map(({ id, name, stars }) => ({
+            name,
+            stars,
+            bot: state.bots?.includes(id) ?? false,
+          })),
+        }
+      : undefined,
     seats: state.seats.map((s) => ({
       id: s.id,
       owner: state.players.find((p) => p.id === s.owner)?.name ?? '',
       mine: s.owner === actor,
       prompt: s.prompt,
       last: s.lastAudience?.includes(actor) ? s.last : undefined,
-      turn: turn(s, actor, now),
+      turn: turn(s, actor, state.bots ? 0 : now),
     })),
   };
+}
+
+// A practice circle has one human and two named, sessionless computer players.
+// Freeze its clock so a learner can leave midway through a turn.
+export function startPractice(state: Circle, random: Random) {
+  if (state.players.length !== 1) throw new RuleError('Practice requires a new game');
+  const bots: [string, string] = [random.id(), random.id()];
+  join(state, bots[0], 'Pip · BOT', random);
+  join(state, bots[1], 'Dot · BOT', random);
+  state.bots = bots;
+  playBots(state, random);
+}
+
+// Pip likes absurd characters. Dot likes food and everyday disasters.
+// Ranking sees only the available text. A ballot never carries author information.
+function favorite(cards: string[], persona: number, random: Random) {
+  const taste =
+    persona === 0
+      ? /pigeon|goose|dog|horse|dads|raccoon|santa|alien|fairy|mayor|mom|ghost/i
+      : /cake|cheese|gravy|fry|food|lasagna|olive|ravioli|egg|snack|hotel|fridge|kitchen|haircut/i;
+  const weights = cards.map((card) => 1 + random.index(5) + (taste.test(card) ? 4 : 0));
+  const best = Math.max(...weights);
+  const ties = weights.flatMap((weight, i) => (weight === best ? [i] : []));
+  return ties[random.index(ties.length)];
+}
+
+function playBots(state: Circle, random: Random) {
+  const bots = state.bots;
+  if (!bots) return;
+  // Finish the current ballot, deal a new prompt, then submit each bot hand once.
+  // No recursive turns, fake sessions, extra queries, or background jobs.
+  for (const [persona, bot] of bots.entries()) {
+    const seat = state.seats.find((s) => s.owner === bot);
+    if (!seat) throw new RuleError('Missing practice seat');
+    const view = turn(seat, bot, 0);
+    if (view.kind === 'judge') {
+      const index = favorite(
+        view.answers.map((a) => a.card),
+        persona,
+        random,
+      );
+      advance(
+        state,
+        bot,
+        { kind: 'crown', seat: seat.id, answer: view.answers[index].id },
+        random,
+        0,
+      );
+    } else if (view.kind === 'expired') {
+      advance(state, bot, { kind: 'renew', seat: seat.id }, random, 0);
+    }
+  }
+  for (const [persona, bot] of bots.entries()) {
+    const seat = state.seats.find((s) => s.owner === bot);
+    if (seat && !seat.prompt)
+      advance(
+        state,
+        bot,
+        { kind: 'post', seat: seat.id, index: favorite(seat.prompts, persona, random) },
+        random,
+        0,
+      );
+  }
+  for (const [persona, bot] of bots.entries()) {
+    for (const seat of state.seats) {
+      const view = turn(seat, bot, 0);
+      if (view.kind === 'answer')
+        advance(
+          state,
+          bot,
+          { kind: 'play', seat: seat.id, index: favorite(view.cards, persona, random) },
+          random,
+          0,
+        );
+    }
+  }
+}
+
+export function playTurn(state: Circle, actor: string, move: Move, random: Random, now: number) {
+  advance(state, actor, move, random, state.bots ? 0 : now);
+  if (state.bots) playBots(state, random);
 }

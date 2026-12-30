@@ -37,11 +37,47 @@ async function round(dispatch: Dispatch) {
   }
   assert.equal((await request('inbox')).status, 401);
   assert.equal((await request('sessions', undefined, { name: ' ' })).status, 400);
+  const practice = await request('sessions', undefined, { name: 'Player', practice: true });
+  assert.equal(practice.status, 201);
+  const solo = ((await practice.json()) as Session).token;
+  const opening = await read(solo);
+  assert.equal(opening.invite, '');
+  assert.deepEqual(
+    opening.practice?.scores.map((s) => s.bot),
+    [false, true, true],
+  );
+  const own = opening.seats[0];
+  const postSolo = { kind: 'post', seat: own.id, index: 0 };
+  assert.equal((await request('moves', solo, postSolo)).status, 200);
+  const ballot = (await read(solo)).seats[0].turn;
+  assert.ok(ballot.kind === 'judge');
+  assert.equal(ballot.answers.length, 2);
+  for (const answer of ballot.answers) assert.deepEqual(Object.keys(answer).sort(), ['card', 'id']);
+  const botSeat = opening.seats[1].id;
+  const answerBot = { kind: 'play', seat: botSeat, index: 2 };
+  const races = await Promise.all([
+    request('moves', solo, answerBot),
+    request('moves', solo, answerBot),
+  ]);
+  assert.deepEqual(races.map((r) => r.status).sort(), [200, 409]);
+  const played = await read(solo);
+  assert.equal(
+    played.practice?.scores.reduce((n, s) => n + s.stars, 0),
+    1,
+  );
+  assert.equal(played.seats[1].turn.kind, 'answer');
+  assert.notEqual(played.seats[1].id, botSeat);
+  assert.deepEqual(played.seats[0].turn, ballot);
   const owner = await create('Ari');
   const {
     invite,
     seats: [{ id: seat }],
   } = await read(owner);
+  assert.equal(
+    (await request('sessions', undefined, { name: 'Fake', practice: true, invite })).status,
+    400,
+  );
+  assert.equal((await read(owner)).practice, undefined);
   const post = { kind: 'post', seat, index: 0 };
   assert.equal((await request('moves', owner, post)).status, 409);
   const [b, c] = await Promise.all([create('Bea', invite), create('Cal', invite)]);
