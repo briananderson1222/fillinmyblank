@@ -23,9 +23,14 @@ export async function saveGuest(token: string | null, practice = false) {
 }
 export class Expired extends Error {}
 class MissingRoute extends Error {}
-async function request<T>(path: string, token?: string, payload?: unknown): Promise<T> {
+export async function request<T>(
+  path: string,
+  token?: string,
+  payload?: unknown,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = payload === undefined ? 'GET' : 'POST',
+): Promise<T> {
   const response = await fetch(`${origin}/v1/${path}`, {
-    method: payload ? 'POST' : 'GET',
+    method,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(payload ? { 'Content-Type': 'application/json' } : {}),
@@ -39,7 +44,7 @@ async function request<T>(path: string, token?: string, payload?: unknown): Prom
     if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
     throw new Error(message);
   }
-  return response.json();
+  return response.status === 204 ? (undefined as T) : response.json();
 }
 export const enter = (name: string, invite?: string) =>
   request<Session>('sessions', undefined, { name, invite });

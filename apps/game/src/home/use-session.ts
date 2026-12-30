@@ -10,6 +10,7 @@ import {
   loadHome,
   practice,
   readGuest,
+  request,
   saveGuest,
   submit,
 } from '../client';
@@ -173,6 +174,24 @@ export function useSession() {
     operation,
     pending,
     busy: !!operation || pending.size > 0,
+    recover: (code: string) =>
+      run(async () => {
+        const { token } = await request<{ token: string }>('sessions/recover', undefined, { code });
+        await saveGuest(token);
+        await restore(true, []);
+      }, 'recover'),
+    edit: (
+      path: string,
+      body?: unknown,
+      method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
+      done?: () => void,
+    ) =>
+      run(async () => {
+        if (!guest || guest.solo || guest.token !== current.current?.token) return;
+        await request(path, guest.token, body, method);
+        done?.();
+        await restore(true, []);
+      }, 'edit'),
     start,
     join,
     soloGame,

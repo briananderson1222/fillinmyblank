@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Animated, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
+import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { Crown } from '../crown';
 import { Guide } from '../guide';
 import { Button, SeatPanel, s } from './play';
@@ -247,7 +248,15 @@ export function Dashboard({
       {place === 'profile' && (
         <>
           <Text style={[s.h2, { color: paper }]}>{feed.profile.name}</Text>
+          <Button title="Friends & requests" act={() => navigate('social')} />
           <JoinGroup session={session} joined={back} />
+          <ProfileEditor
+            key={feed.profile.name}
+            session={session}
+            token={token}
+            name={feed.profile.name}
+            back={back}
+          />
           {!!feed.games.length && <Section title="GROUPS & INVITATIONS" />}
           {feed.games.map(({ circleId, title, inbox }) => (
             <View style={[s.seat, { backgroundColor: paper }]} key={circleId}>
@@ -262,6 +271,13 @@ export function Dashboard({
                 </Text>
               )}
               <Button title="Open group →" act={() => openGame(circleId)} />
+              <GroupEditor
+                session={session}
+                id={circleId}
+                owner={inbox.seats[0]?.mine}
+                invite={inbox.invite}
+                back={back}
+              />
             </View>
           ))}
           {feed.games.some((g) => g.inbox.invite) && (

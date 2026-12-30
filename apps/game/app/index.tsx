@@ -9,6 +9,7 @@ import { Dashboard } from '../src/home/dashboard';
 import { useSession } from '../src/home/use-session';
 
 export default function Home() {
+  const [code, setCode] = useState('');
   const [game, setGame] = useState(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const session = useSession();
@@ -22,6 +23,7 @@ export default function Home() {
   useEffect(() => {
     if (!guest?.solo) setGame(0);
     if (guest?.solo === false) {
+      setCode('');
       setName('');
       setInvite('');
     }
@@ -82,8 +84,24 @@ export default function Home() {
               color={gold}
             />
             <Text style={s.light}>
-              Guest preview · Keep this tab open. A lost guest session can’t be recovered.
+              Save a private recovery code from Profile &amp; invites to return on another device.
             </Text>
+            <TextInput
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={code}
+              onChangeText={setCode}
+              placeholder="One-time recovery code"
+              accessibilityLabel="One-time recovery code"
+              style={s.field}
+            />
+            <Button
+              color={paper}
+              disabled={busy || !code.trim()}
+              title="Recover profile"
+              act={() => session.recover(code.trim())}
+            />
           </>
         )}
         {error ? (

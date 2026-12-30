@@ -1,3 +1,4 @@
+import { Friends } from '../social/Friends';
 import type { ComponentType } from 'react';
 import type { HomeFeed } from '@fimb/contracts';
 
@@ -23,4 +24,4 @@ export const features: Partial<
       Screen: ComponentType<HomeFeatureProps>;
     }
   >
-> = {};
+> = { social: { title: 'Friends & requests', Screen: Friends } };

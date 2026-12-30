@@ -15,18 +15,18 @@ test(
   { skip: !connectionString },
   async (t) => {
     if (!connectionString) throw new Error('Test database required');
-    const schema = 'old_' + randomUUID().replaceAll('-', '');
-    const pool = new Pool({ connectionString, options: '-c search_path=' + schema, max: 2 });
+    const schema = `old_${randomUUID().replaceAll('-', '')}`;
+    const pool = new Pool({ connectionString, options: `-c search_path=${schema}`, max: 2 });
     t.after(async () => {
       try {
-        await pool.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+        await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
       } finally {
         await pool.end();
       }
     });
-    await pool.query('CREATE SCHEMA ' + schema);
+    await pool.query(`CREATE SCHEMA ${schema}`);
     const name = '001_circles.sql';
-    const sql = await readFile(new URL('../apps/api/migrations/' + name, import.meta.url), 'utf8');
+    const sql = await readFile(new URL(`../apps/api/migrations/${name}`, import.meta.url), 'utf8');
     const digest = (s: string) => createHash('sha256').update(s).digest('hex');
     await pool.query(
       'CREATE TABLE schema_migrations (name text PRIMARY KEY, digest text NOT NULL)',
@@ -68,7 +68,7 @@ test(
     await migrate(pool);
     const app = api(postgres(pool), false, () => now);
     async function get<T>(path: string, token: string) {
-      const r = await app.request('/v1/' + path, { headers: { authorization: 'Bearer ' + token } });
+      const r = await app.request(`/v1/${path}`, { headers: { authorization: `Bearer ${token}` } });
       assert.equal(r.status, 200);
       assert.equal(r.headers.get('cache-control'), 'no-store');
       return (await r.json()) as T;

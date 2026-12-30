@@ -11,11 +11,11 @@ import { bundledWorker, type Dispatch } from './pilot-fixture.ts';
 async function journey(dispatch: Dispatch) {
   async function call<T>(token: string, path: string, body?: unknown, status = 200) {
     const response = await dispatch(
-      new Request('http://localhost/v1/' + path, {
+      new Request(`http://localhost/v1/${path}`, {
         method: body === undefined ? 'GET' : 'POST',
         headers: {
           'content-type': 'application/json',
-          ...(token ? { authorization: 'Bearer ' + token } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(body),
       }),
@@ -27,8 +27,7 @@ async function journey(dispatch: Dispatch) {
   const enter = async (name: string, invite?: string) =>
     (await call<Session>('', 'sessions', { name, invite }, 201)).token;
   const home = (token: string) => call<HomeFeed>(token, 'home');
-  const move = (token: string, id: string, m: Move) =>
-    call<Inbox>(token, 'games/' + id + '/moves', m);
+  const move = (token: string, id: string, m: Move) => call<Inbox>(token, `games/${id}/moves`, m);
   function find(feed: HomeFeed, id: string) {
     const g = feed.games.find((g) => g.circleId === id);
     assert.ok(g);
@@ -84,7 +83,7 @@ async function journey(dispatch: Dispatch) {
   assert.equal(next.last?.winner, 'Blue');
   assert.equal(next.turn.kind, 'choose');
   assert.notEqual(next.id, left);
-  await call(owner, 'games/' + a.circleId + '/moves', verdict, 409);
+  await call(owner, `games/${a.circleId}/moves`, verdict, 409);
   assert.equal(find(await home(first), a.circleId).stars, 1);
   assert.equal((await home(host)).games.length, 1);
   assert.equal(find(await home(owner), b.circleId).stars, 0);
