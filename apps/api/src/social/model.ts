@@ -164,7 +164,11 @@ export function feed(
     inbox: view({ ...group, player: profile.id }, now),
   }));
   return {
-    profile: { id: profile.id, name: profile.name },
+    profile: {
+      id: profile.id,
+      name: profile.name,
+      ...(profile.avatar && { avatar: profile.avatar }),
+    },
     games,
     nextCursor: rows.length > limit ? games.at(-1)?.circleId : undefined,
   };

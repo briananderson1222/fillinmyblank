@@ -140,6 +140,15 @@ async function journey(dispatch: Dispatch) {
   assert.equal((await send(info, a)).status, 404);
   assert.equal((await read<GroupInfo>(info, c)).owner, true);
   assert.equal((await read<Inbox>('inbox', a)).invite, second.invite);
+  for (const avatar of ['other', '', null, { name: 'sunny' }])
+    assert.equal((await send('profile', a, { avatar }, 'PATCH')).status, 400);
+  assert.equal((await send('profile', solo, { avatar: 'miso' }, 'PATCH')).status, 403);
+  const saved = await read<Profile>('profile', a, { avatar: 'miso' }, 200, 'PATCH');
+  assert.deepEqual(saved, { ...first.profile, requests: true, avatar: 'miso' });
+  await read('profile', a, { requests: false }, 200, 'PATCH');
+  assert.equal((await read<Profile>('profile', a)).avatar, 'miso');
+  assert.equal((await home(a)).profile.avatar, 'miso');
+  assert.equal(JSON.stringify(await home(b)).includes('"avatar"'), false);
   const code = await read<{ code: string }>('profile/recovery', a, {}, 201);
   const attempts = await Promise.all([
     send('sessions/recover', '', code),
@@ -148,7 +157,7 @@ async function journey(dispatch: Dispatch) {
   assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 401]);
   const recovered = (await attempts.find((r) => r.ok)?.json()) as Session;
   assert.equal((await send('home', a)).status, 401);
-  assert.deepEqual((await home(recovered.token)).profile, first.profile);
+  assert.deepEqual((await home(recovered.token)).profile, { ...first.profile, avatar: 'miso' });
   assert.equal((await home(recovered.token)).games[0].circleId, second.circleId);
   assert.equal(
     (await send(`groups/${second.circleId}`, recovered.token, undefined, 'DELETE')).status,
