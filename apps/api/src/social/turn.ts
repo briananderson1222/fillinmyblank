@@ -1,15 +1,41 @@
 import type { Move } from '@fimb/contracts';
-import { playTurn } from '@fimb/engine';
+import type { Observation } from '../activity/events.ts';
+import { beforeHighlight, playTurn } from '@fimb/engine';
 import type { GameEvent } from '../events.ts';
 import { type Membership, random } from './model.ts';
 
 // Derive beneficiaries from the locked snapshot. No player or event ID comes from the client.
-export function turn(row: Membership, move: Move, now: number): GameEvent[] {
+export function turn(row: Membership, move: Move, now: number) {
   const { circle, player, mode, id: circleId } = row;
   const seat = circle.seats.find((s) => s.id === move.seat);
   const facts: GameEvent[] = [];
+  const observations: Observation[] = [];
+  const capture = beforeHighlight(circle, player, move, {
+    mode,
+    identify: (playerId) => ({ playerId, automated: false }),
+  });
   playTurn(circle, player, move, random, now);
-  if (!seat || circle.bots) return facts;
+  const verdict = capture?.(circle, now);
+  if (!seat || circle.bots) return { facts, observations, verdict };
+  function observe(kind: Observation['kind'], playerId: string) {
+    observations.push({
+      id: [circleId, move.seat, kind, playerId].join('/'),
+      kind,
+      playerId,
+      roundId: move.seat,
+      circleId,
+      mode,
+      occurredAt: now,
+      automated: false,
+    });
+  }
+  if (move.kind === 'post') observe('posted', player);
+  if (move.kind === 'renew' || move.kind === 'crown') {
+    for (const entry of seat.entries)
+      if (!entry.passed && !entry.answer && !entry.departed) observe('missed', entry.player);
+    if (move.kind === 'renew' && seat.ballotAt !== undefined && seat.ballotAt <= now)
+      observe('missed', player);
+  }
   function emit(kind: GameEvent['kind'], playerId: string, roundId = move.seat) {
     facts.push({
       id: [circleId, roundId, kind, playerId].join('/'),
@@ -35,5 +61,5 @@ export function turn(row: Membership, move: Move, now: number): GameEvent[] {
     const next = circle.seats.find((s) => s.owner === player);
     if (next) emit('turn_ready', player, next.id);
   }
-  return facts;
+  return { facts, observations, verdict };
 }

@@ -1,4 +1,5 @@
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { activityBatch } from './activity/events.ts';
 import type { GameEvent } from './events.ts';
 import type { Store } from './store.ts';
 import {
@@ -135,8 +136,15 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       if (!edit) return lookup(pool, digest, id);
       return transaction(async (tx) => {
         const row = await lookup(tx, digest, id, true);
-        const facts = edit(row);
-        await query(tx, 'UPDATE circles SET state=$2 WHERE id=$1', [row.id, row.circle]);
+        const { facts, observations, verdict } = edit(row);
+        const batch = record ? observations : [...facts, ...observations];
+        if (batch.length || verdict) {
+          await query(
+            tx,
+            'UPDATE circles SET state=$2 WHERE id=$1 RETURNING activity_append($3::jsonb), highlight_append(id,$4::jsonb)',
+            [row.id, row.circle, activityBatch(batch), verdict],
+          );
+        } else await query(tx, 'UPDATE circles SET state=$2 WHERE id=$1', [row.id, row.circle]);
         if (facts.length) await record?.(tx, facts);
         return row;
       });
@@ -173,6 +181,9 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         const now = clock();
         changeGroup(row, action, now);
         if (action === 'leave') {
+          if (row.circle.players.length)
+            await query(tx, 'SELECT highlight_leave($1,$2)', [id, row.player]);
+          else await query(tx, 'DELETE FROM highlights WHERE circle_id=$1', [id]);
           await query(tx, 'DELETE FROM memberships WHERE player=$1 AND circle=$2', [
             row.player,
             id,

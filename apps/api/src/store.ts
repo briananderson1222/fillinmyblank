@@ -7,12 +7,12 @@ import type {
   Profile,
   ProfileEdit,
 } from '@fimb/contracts';
-import type { GameEvent } from './events.ts';
+import type { turn } from './social/turn.ts';
 import type { Clock, Entry, GroupAction, Membership } from './social/model.ts';
 
 // Synchronous game work sees only the locked snapshot. Adapters persist its facts
 // with the mutation, never send notifications or call remote services here.
-export type Edit = (row: Membership) => GameEvent[];
+export type Edit = (row: Membership) => ReturnType<typeof turn>;
 export interface Store {
   enter(entry: Entry, clock: Clock): Promise<GroupInfo>;
   get(digest: string, edit?: Edit, circleId?: string): Promise<Membership>;

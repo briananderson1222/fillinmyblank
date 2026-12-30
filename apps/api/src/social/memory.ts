@@ -79,7 +79,7 @@ export class Memory implements Store {
   async get(digest: string, edit?: Edit, circleId?: string) {
     const row = this.lookup(digest, circleId);
     if (edit) {
-      const facts = edit(row);
+      const { facts } = edit(row);
       if (facts.length) this.record?.(facts);
       this.circles.set(row.id, row);
     }
