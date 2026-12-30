@@ -1,21 +1,31 @@
 # Progression integration
 
-Apply migration 040 with the existing migrator. Use the existing pool and pass a verified human session resolver and current visible human roster lookup to the router. The roster must include the viewer and respect blocks. Return `undefined` for unavailable sessions or groups.
+Open **Rewards & standings** on a persistent human profile. Goals links to a waiting verdict, an answerable blank or Daily Blank. A first Daily entry unlocks Hot Off the Press without waiting on friends. The recap celebrates earned XP, level changes and new ribbons until dismissed. The player can wear or remove a ribbon privately. Shop pins and Laugh Coins remain separate. No purchase changes a score, reward or ballot.
 
-```ts
-const rewards = progression(pool);
-app.route('/v1/rewards', rewardsApi({ rewards, authenticate, members }));
+## Upgrade and permissions
+
+Apply migrations through `140_progression.sql` with `npm run db:migrate` as the schema owner before deploying the API, then update the client. Follow the [backup and restore procedure](../../../../docs/architecture.md#database-upgrades). Allow for a write lock while the partial index builds on progression_scores. The two nullable columns on progression_profiles need no backfill. Existing players see their earned collection and one cumulative recap on their first visit. There is no replay of grants. Legacy anonymous monthly totals can include prior Daily points until the month rolls over. The new friends board sums only nonempty scopes, excluding those points from its first read.
+
+Existing [table-level runtime grants](../../../../docs/social-pilot.md#runtime-permissions) and [deletion grants](../../../../docs/privacy.md) suffice. A column-restricted installation additionally needs the following on the application schema, substituting the runtime role.
+
+```sql
+GRANT SELECT (featured, seen), UPDATE (featured, seen)
+  ON progression_profiles TO app_runtime;
 ```
 
-- `GET /v1/rewards` returns the viewer's `ProfileRewards`. Render it with `<ProfileAwards rewards={rewards} />` from the game's `src/progression/ProfileAwards.tsx` on the private profile. Clear it on a session change.
-- `GET /v1/rewards/rankings` returns the anonymous monthly top 20. The `/rankings/:circleId` variant shows only current visible members and their circle-local scores. Ties share a rank and sort by stable player ID. Answer XP stays private because a score change could reveal a submission.
-- Feed committed `GameEvent` facts to `await rewards.consume(event)` outside the turn transaction. Use stable event IDs per beneficiary and a unique round ID per blank or daily challenge. Mark automated activity at the source. Daily mode awards only `daily_completed`.
-- Pass each returned `CoinReward` to the shop ledger with its original player, amount and idempotency key. Acknowledge delivery only after all credits succeed. If a write or credit fails, retry the original event. A replay returns the stored instructions, so the ledger must enforce key uniqueness. Do not expose these instructions as client input.
+Friends standings read players (id, name, practice), friendships (low_id, high_id, status) and progression_scores (season, scope, player_id, score). The index needs no grant. Account deletion already removes both new fields with the profile. No extra environment variables, credentials, providers, jobs or pools are needed.
+
+## API and privacy
+
+- `GET /v1/rewards` processes up to eight committed events for the viewer before returning the private profile. Refresh to catch up a backlog. Personal counts, streaks, ribbon progress and recaps reflect XP-eligible events under the daily caps. No card text or reaction choices are stored here.
+- `POST /v1/rewards/display` accepts a wear command with the desired ribbon ID or null and the previously featured ID, or a dismiss command with the XP total shown. The API verifies ownership and compares the current state before writing. A retry of the same selection is safe. Refresh after a 409 or an unconfirmed write. The client cannot submit XP changes or unlocks.
+- `GET /v1/rewards/rankings` returns the anonymous monthly top 20. The `/rankings/friends` variant includes the viewer and current accepted human friends with scores, ranked across groups. The `/rankings/:circleId` variant uses visible current members and circle-local scores. Ties share a rank and sort by stable ID. No IDs, titles, stats or reply timing are returned. Only verdicts, wins and post-verdict reactions earn board points. New Daily entries and answers grant private XP.
+- Feed committed GameEvent facts to `rewards.consume` outside the turn transaction. Use stable event IDs per beneficiary and a unique round ID per blank or daily challenge. Mark automated activity at the source. Daily mode awards only daily_completed. Pass each CoinReward to the ledger with its original player, amount and idempotency key before acknowledging delivery. Retries return the same instructions.
 
 ## Defaults and cost
 
-Tune XP, caps, level size and challenge payouts in the engine's `rewardRules`. Each kind pays at most once per player and round. The daily caps apply across groups. UTC days, Monday weeks and calendar months use the fact's timestamp. Answering, judging or completing the daily counts as a visit. One missed day between visits preserves the streak without adding a day.
+The engine owns XP, caps, level size and payouts in rewardRules. Each kind pays at most once per player and round. UTC days, Monday weeks and calendar months use the fact's timestamp. Answering, judging or entering Daily counts as a visit. A single absent day between visits preserves a streak without adding a day.
 
-No timer, service or extra pool is required. Each profile or board read adds one SQL statement beyond authorization. A new event takes five statements including BEGIN and COMMIT. Exact replay takes four. For 80 players with 20 rewarded facts and three reward reads each per day, allow 8,240 statements plus auth, outbox, shop and retries. There are no idle queries. At 500 players the same pattern would add 51,500 statements daily, so remeasure combined usage before expanding.
+A profile or board read costs one projection statement beyond authorization, group membership and outbox processing. Goals reads the wallet separately after settlement. Ranks loads a board on demand. Dismiss takes one update and wear takes one read plus one conditional update. Fresh events use five statements including BEGIN and COMMIT, exact replays four. No idle queries run. At 80 players with 20 rewarded facts, three projection reads, one wear and one dismissal daily, allow 8,480 statements plus auth, outbox, wallet, membership and retries. Measure combined use before expanding.
 
-Retain one receipt per awarded fact for deduplication, one row per active player-week, one per streak and one per scored scope/player/month. At the pilot volume that is about 48,000 receipts per month. Coordinate deletion and retention with the outbox replay window and account removal before public rollout. The migrator needs table and index creation rights. The runtime needs SELECT, INSERT and UPDATE on the projections, DELETE on runs for merging, and transaction advisory locks. The integration tests create and drop isolated schemas in the disposable database.
+Retain one receipt per rewarded fact, one row per active player-week, one per streak and one per scored scope/player/month. At the pilot volume that is about 48,000 receipts per month. The new fields retain only a ribbon ID and one bounded snapshot of totals per player. On disposable PostgreSQL 17 with 500 synthetic players, 3,964 relationships and 30,000 scores, EXPLAIN ANALYZE used both friendship indexes and progression_friend_rounds to visit 68 scoped scores for a viewer with 16 friends. The top 20 bounds output. Work scales with the viewer's accepted friends and their scored groups that month.

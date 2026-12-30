@@ -55,6 +55,53 @@ test('all earning paths have daily ceilings and use the awarded XP for levels', 
   assert.equal(level.nextLevelXp, 500);
   assert.deepEqual(
     profileRewards(monday, state?.totals).achievements.map((a) => a.title),
-    ['Wordsmith', 'Crown Keeper', 'Chief Justice'],
+    [
+      'Wordsmith',
+      'The Decider',
+      'Hot Off the Press',
+      'Crown Keeper',
+      'Crowd Favorite',
+      'Chief Justice',
+    ],
   );
+});
+
+test('new players have a solo route to a permanent ribbon and a private streak', () => {
+  const empty = profileRewards(monday);
+  assert.equal(empty.recap, undefined);
+  assert.equal(empty.featured, null);
+  assert.equal(empty.stats.answers, 0);
+  const first = earnReward('daily_completed', rewardPeriod(monday));
+  assert.ok(first);
+  assert.equal(first.score, 0);
+  const earned = profileRewards(monday, first.totals, first.days, first.run);
+  assert.deepEqual(earned.recap, { xp: 100, levels: 0, titles: ['Hot Off the Press'] });
+  assert.equal(earned.streak.days, 1);
+  const returned = profileRewards(
+    monday + 5 * day,
+    first.totals,
+    {},
+    first.run,
+    'edition',
+    first.totals,
+  );
+  assert.equal(returned.recap, undefined);
+  assert.equal(returned.streak.days, 0);
+  assert.equal(returned.featured, 'edition');
+  assert.equal(returned.stats.dailies, 1);
+});
+
+test('a recap spans level jumps and only celebrates newly earned titles', () => {
+  const seen = { xp: 240, counts: { answered: 24 } };
+  const next = { xp: 765, counts: { answered: 25, won: 10, reaction_received: 3 } };
+  const profile = profileRewards(monday, next, {}, undefined, 'judge', seen);
+  assert.equal(profile.levelTitle, 'Headliner');
+  assert.equal(profile.featured, null);
+  assert.deepEqual(profile.recap, {
+    xp: 525,
+    levels: 3,
+    titles: ['Crown Keeper', 'Crowd Favorite', 'Most Unhinged', 'Comedy Legend'],
+  });
+  assert.deepEqual(profile.stats, { answers: 25, wins: 10, verdicts: 0, reactions: 3, dailies: 0 });
+  assert.ok(profile.upcoming.every((a) => a.progress < a.target));
 });
