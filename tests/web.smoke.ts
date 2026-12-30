@@ -277,6 +277,15 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await expect(solo.getByText('One judge per blank')).toBeVisible();
   await practice(solo);
   await expect(choices(solo)).toHaveCount(3);
+  const scores = button(solo, 'Practice scores');
+  await expect(scores).toHaveAttribute('aria-expanded', 'false');
+  const post = await button(solo, 'Post my blank').boundingBox();
+  const switcher = await button(solo, /Play Pip/).boundingBox();
+  expect(post && switcher && post.y + post.height < switcher.y).toBe(true);
+  await scores.click();
+  await expect(scores).toHaveAttribute('aria-expanded', 'true');
+  await expect(solo.getByText('★ 0', { exact: true })).toHaveCount(3);
+  await scores.click();
   await choices(solo).first().click();
   await button(solo, 'Post my blank').click();
   await expect(choices(solo)).toHaveCount(2);
@@ -285,7 +294,7 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await choices(solo).first().click();
   await button(solo, 'Crown a winner').click();
   await expect(solo.getByText(/BOT won!/)).toBeVisible();
-  await button(solo, /Answer Pip/).click();
+  await button(solo, /Play Pip/).click();
   await expect(choices(solo)).toHaveCount(4);
   await choices(solo).last().click();
   await button(solo, 'Send my card').click();

@@ -385,9 +385,7 @@ export default function Home() {
       )}
       {box && (
         <>
-          {box.practice ? (
-            <PracticeGuide reduce={reduce} box={box} index={game} select={setGame} />
-          ) : (
+          {!box.practice && (
             <>
               <Text style={s.light}>
                 {box.name} ★ {box.stars} · {box.seats.length} players
@@ -404,6 +402,7 @@ export default function Home() {
             .map((seat) => (
               <SeatPanel
                 key={seat.owner}
+                practice={!!box.practice}
                 seat={
                   box.practice && seat.last?.winner === box.name
                     ? { ...seat, last: { ...seat.last, winner: 'You' } }
@@ -419,6 +418,17 @@ export default function Home() {
                 }}
               />
             ))}
+          {box.practice && (
+            <PracticeGuide
+              busy={busy}
+              box={box}
+              index={game}
+              select={(next) => {
+                setGame(next);
+                top();
+              }}
+            />
+          )}
           {box.practice && !deleting && fromStart && box.seats.some((seat) => seat.last) && (
             <View style={[s.seat, { backgroundColor: paper }]}>
               <Text style={s.h2}>Bring your friends</Text>

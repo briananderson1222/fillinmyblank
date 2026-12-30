@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Avatar, Bounce } from './home/avatar';
-import { Crown } from './crown';
+import { Avatar } from './home/avatar';
+import { SymbolIcon } from './home/system';
 import { feedback, toggle } from './feedback';
 import { usePreferences } from './feedback/preferences';
 import { useDismissOnBack } from './feedback/back';
@@ -110,66 +110,82 @@ export function PracticeGuide({
   box,
   index,
   select,
-  reduce,
+  busy,
 }: {
   box: Inbox;
   index: number;
-  reduce: boolean;
+  busy: boolean;
   select: (i: number) => void;
 }) {
-  useDismissOnBack(!!box.practice && index !== 0, () => select(0));
+  const [scores, showScores] = useState(false);
+  useDismissOnBack(!!box.practice && !busy && (scores || index !== 0), () =>
+    scores ? showScores(false) : select(0),
+  );
   if (!box.practice) return null;
-  const seat = box.seats[index];
-  const other = box.seats.findIndex((s) => !s.mine && !s.last);
-  const tip = seat.mine
-    ? seat.turn.kind === 'judge'
-      ? 'Both bots answered. Crown your favorite.'
-      : seat.last
-        ? 'Post again or try a bot’s blank.'
-        : 'Post a blank for Pip and Dot to answer.'
-    : 'Play a card. The bot picks a winner.';
+  const players = box.practice.scores;
+  const avatar = (i: number) => (
+    <Avatar id={i === 0 ? 'sprout' : i === 1 ? 'miso' : 'pipkin'} size={32} />
+  );
   return (
     <View style={s.practice}>
-      <Text style={s.eyebrow}>SOLO PRACTICE · 2 BOTS</Text>
       <View style={s.row}>
-        {box.practice.scores.map((score, i) => (
-          <Pressable
-            key={score.name}
-            accessibilityRole="button"
-            accessibilityState={{ selected: index === i }}
-            accessibilityLabel={score.bot ? `Play ${score.name}` : 'Your judging game'}
-            onPress={() => {
-              if (index !== i) {
-                feedback('pick');
-                select(i);
-              }
-            }}
-            style={[s.tab, index === i && s.on]}
-          >
-            <Avatar id={i === 0 ? 'sprout' : i === 1 ? 'miso' : 'pipkin'} size={32} />
-            <View style={{ flexShrink: 1 }}>
-              <Text style={s.tabName}>{score.bot ? score.name.split(' ·')[0] : 'You'}</Text>
-              <Text style={s.score}>★ {score.stars}</Text>
-            </View>
-          </Pressable>
-        ))}
+        <Text accessibilityRole="header" style={s.eyebrow}>
+          OTHER GAMES
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Practice scores"
+          accessibilityState={{ expanded: scores }}
+          style={s.scoresButton}
+          onPress={() => showScores(!scores)}
+        >
+          <SymbolIcon name="trophy.fill" size={17} color={gold}>
+            <Text aria-hidden style={{ color: gold, fontSize: 18 }}>
+              ★
+            </Text>
+          </SymbolIcon>
+          <Text style={s.scoresLabel}>{scores ? 'Hide scores' : 'Scores'}</Text>
+        </Pressable>
       </View>
-      {seat.last?.winner === box.name && (
-        <View style={[s.row, { alignItems: 'center' }]}>
-          <Bounce reduce={reduce}>
-            <Crown width={70} />
-          </Bounce>
-          <Text style={[s.title, { flex: 1 }]}>You won a practice star!</Text>
+      {scores && (
+        <View style={s.scoreboard}>
+          {players.map((player, i) => (
+            <View style={s.score} key={player.name}>
+              {avatar(i)}
+              <Text style={[s.copy, { flex: 1 }]}>{player.bot ? player.name : 'You'}</Text>
+              <Text style={s.tabName}>★ {player.stars}</Text>
+            </View>
+          ))}
         </View>
       )}
-      <Text accessibilityLiveRegion="polite" style={s.copy}>
-        {tip}
-      </Text>
-      {seat.mine && seat.last && other >= 0 && (
-        <Pressable accessibilityRole="button" style={s.next} onPress={() => select(other)}>
-          <Text style={s.tabName}>Answer {box.seats[other].owner.split(' ·')[0]}’s blank →</Text>
-        </Pressable>
-      )}
+      <View style={s.row}>
+        {players.map((player, i) => {
+          if (i === index) return null;
+          const label = player.bot ? `Play ${player.name.split(' ·')[0]}` : 'My blank';
+          return (
+            <Pressable
+              key={player.name}
+              accessibilityRole="button"
+              accessibilityLabel={player.bot ? `Play ${player.name}’s blank` : 'Your judging game'}
+              disabled={busy}
+              onPress={() => {
+                feedback('pick');
+                showScores(false);
+                select(i);
+              }}
+              style={({ pressed }) => [s.tab, (pressed || busy) && { opacity: 0.65 }]}
+            >
+              {avatar(i)}
+              <Text style={s.jump}>{label}</Text>
+              <SymbolIcon name="chevron.forward" size={13}>
+                <Text aria-hidden style={s.link}>
+                  ›
+                </Text>
+              </SymbolIcon>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -189,31 +205,24 @@ const s = StyleSheet.create({
   link: { fontWeight: '800', color: mint, fontSize: 16 },
   panel: { backgroundColor: paper, borderRadius: 18, padding: 16, gap: 10 },
   title: { fontFamily: 'Slab', fontSize: 19, color: ink },
-  practice: { gap: 7, backgroundColor: paper, borderRadius: 18, padding: 12 },
-  eyebrow: { color: ink, fontSize: 12, letterSpacing: 1.5, fontWeight: '900' },
+  practice: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#476070', marginTop: 6 },
+  eyebrow: { color: '#c4dadb', fontSize: 12, letterSpacing: 1.2, fontWeight: '800', flexShrink: 1 },
   copy: { color: ink, fontSize: 15, lineHeight: 21 },
-  row: { flexDirection: 'row', gap: 8 },
+  row: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
+  scoresButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  scoresLabel: { fontSize: 14, fontWeight: '600', color: paper },
+  scoreboard: { backgroundColor: paper, borderRadius: 16, padding: 12, marginBottom: 10 },
+  score: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
   tab: {
     flex: 1,
-    backgroundColor: '#eeeae3',
-    borderColor: ink,
-    borderWidth: 2,
-    borderBottomWidth: 4,
-    borderRadius: 12,
-    alignItems: 'center',
-    paddingVertical: 5,
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  on: { backgroundColor: gold },
-  score: { fontSize: 12, fontWeight: '700', color: ink },
-  tabName: { color: ink, fontWeight: '900', fontSize: 16 },
-  next: {
-    minHeight: 48,
-    backgroundColor: mint,
-    borderRadius: 10,
     alignItems: 'center',
-    justifyContent: 'center',
+    minHeight: 54,
+    gap: 4,
+    padding: 8,
+    borderRadius: 14,
+    backgroundColor: '#243f50',
   },
+  jump: { color: paper, fontWeight: '700', fontSize: 15, flex: 1 },
+  tabName: { color: ink, fontWeight: '900', fontSize: 16 },
 });

@@ -269,7 +269,9 @@ export function SeatPanel({
   reduce,
   draft,
   stars,
+  practice = false,
 }: {
+  practice?: boolean;
   draft?: Draft;
   seat: Seat;
   ready: boolean;
@@ -290,9 +292,13 @@ export function SeatPanel({
     <View style={table.panel} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
       <View style={table.byline}>
         <Text style={[s.kicker, table.owner]}>
-          {mine
-            ? 'YOUR BLANK'
-            : `${seat.owner.replace(' · BOT', '')}’s blank${seat.owner.includes(' · BOT') ? '   /   BOT' : ''}`}
+          {practice
+            ? mine
+              ? 'SOLO PRACTICE · 2 BOTS'
+              : `SOLO PRACTICE · ${seat.owner.split(' ·')[0]}’s blank`
+            : mine
+              ? 'YOUR BLANK'
+              : `${seat.owner.replace(' · BOT', '')}’s blank${seat.owner.includes(' · BOT') ? '   /   BOT' : ''}`}
         </Text>
         <View style={table.rule} />
       </View>
