@@ -179,7 +179,12 @@ function Counter({ request, onClose, token }: Props) {
         )}
       </View>
       {gift && (
-        <DailyGift gift={gift} busy={busy} open={() => send({ kind: 'gift', day: gift.day })} />
+        <DailyGift
+          key={gift.day}
+          gift={gift}
+          busy={busy}
+          open={() => send({ kind: 'gift', day: gift.day })}
+        />
       )}
       {token && view && (
         <RewardedOffer

@@ -93,6 +93,27 @@ export function Preview({
   );
 }
 
+// A single anticipatory hop when a ballot becomes available. No winner yet.
+export function JudgeCue({ reduce, width }: { reduce: boolean; width: number }) {
+  const cue = useEntrance(!reduce, 620);
+  const inputRange = [0, 0.18, 0.46, 0.69, 0.85, 1];
+  const translateY = cue.interpolate({ inputRange, outputRange: [0, 2, -width * 0.13, 1, -2, 0] });
+  const rotate = cue.interpolate({
+    inputRange,
+    outputRange: ['0deg', '-9deg', '11deg', '-5deg', '2deg', '0deg'],
+  });
+  const scaleY = cue.interpolate({ inputRange, outputRange: [1, 0.83, 1.12, 0.9, 1.04, 1] });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      aria-hidden
+      style={!reduce && { transform: [{ translateY }, { rotate }, { scaleY }] }}
+    >
+      <Crown width={width} />
+    </Animated.View>
+  );
+}
+
 function CheckStamp() {
   const progress = useEntrance(true, 220);
   const inputRange = [0, 0.56, 0.8, 1];
@@ -173,6 +194,30 @@ function usePull(enabled: boolean, reduce: boolean, preview: () => void) {
   return { pull, dragged, handlers: pan.panHandlers };
 }
 
+// Keep the same press target mounted through taps, keyboard selection and Undo.
+export function useLift(selected: boolean, reduce: boolean) {
+  const [level] = useState(() => new Animated.Value(selected ? 1 : 0));
+  const previous = useRef(selected);
+  useEffect(() => {
+    const toValue = selected ? 1 : 0;
+    const changed = previous.current !== selected;
+    previous.current = selected;
+    if (reduce || !changed) {
+      level.setValue(toValue);
+      return;
+    }
+    const lift = Animated.spring(level, {
+      toValue,
+      speed: 32,
+      bounciness: 7,
+      useNativeDriver: Platform.OS !== 'web',
+    });
+    lift.start();
+    return () => lift.stop();
+  }, [selected, reduce, level]);
+  return level;
+}
+
 export function Choice({
   title,
   index,
@@ -195,6 +240,7 @@ export function Choice({
   const { pull, dragged, handlers } = usePull(!disabled && !!onPreview, reduce, () =>
     onPreview?.(),
   );
+  const lift = useLift(selected, reduce);
   const delay = Math.min(index, 6) * 0.07;
   const deal = useEntrance(!reduce, 490);
   const inputRange = [delay, delay + 0.4, delay + 0.58];
@@ -205,9 +251,12 @@ export function Choice({
   });
   const rotate = deal.interpolate({
     inputRange,
-    outputRange: ['3deg', '-0.6deg', '0deg'],
+    outputRange: index % 2 ? ['-5deg', '0.6deg', '0deg'] : ['5deg', '-0.6deg', '0deg'],
     extrapolate: 'clamp',
   });
+  const lean = pull.interpolate({ inputRange: [-24, 24], outputRange: ['-3deg', '3deg'] });
+  const raise = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -3] });
+  const scale = lift.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.975, 1.008] });
   const opacity = deal.interpolate({
     inputRange: [delay, delay + 0.32],
     outputRange: [0, 1],
@@ -216,7 +265,18 @@ export function Choice({
   return (
     <Animated.View
       {...(onPreview && handlers)}
-      style={!reduce && { opacity, transform: [{ translateX: pull }, { translateY }, { rotate }] }}
+      style={
+        !reduce && {
+          opacity,
+          transform: [
+            { translateX: pull },
+            { translateY: Animated.add(translateY, raise) },
+            { rotate },
+            { rotateZ: lean },
+            { scale },
+          ],
+        }
+      }
     >
       <Pressable
         accessibilityRole="button"

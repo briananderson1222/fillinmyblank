@@ -100,7 +100,7 @@ async function layout(page) {
     if (document.documentElement.scrollWidth > innerWidth) problems.push('horizontal scroll');
     for (const el of document.querySelectorAll('button:not([hidden]),.cta,.play,footer a')) {
       const box = el.getBoundingClientRect();
-      if (box.width && (box.height < 44 || box.left < 0 || box.right > innerWidth))
+      if (box.width && (box.height < 48 || box.left < 0 || box.right > innerWidth))
         problems.push(el.textContent);
     }
     if (document.querySelector('.card')) {
@@ -237,6 +237,68 @@ try {
   await expect(keyboard.locator('.choices button').first()).toBeFocused();
 
   const alias = 'https://fillinmyblank.app';
+  // Sample in the click task so even a slow CI worker sees the deal and the flight.
+  const demo = await open({ reducedMotion: 'no-preference' }, alias);
+  const motion = await demo.evaluate(() => {
+    const [first, second] = document.querySelectorAll('.choices button');
+    const next = document.querySelector('#go');
+    next.click();
+    const deals = [first, second].map((el) =>
+      el
+        .getAnimations()
+        .find((a) => a.effect.getKeyframes().some((k) => k.transform))
+        ?.effect.getTiming(),
+    );
+    first.click();
+    second.click();
+    const flight = document.querySelector('.flight');
+    const [start, end] = flight.getAnimations()[0].effect.getKeyframes();
+    const answer = document.querySelector('.word');
+    const reply = flight.textContent;
+    const copies = document.querySelectorAll('.flight').length;
+    const hidden = flight.getAttribute('aria-hidden');
+    const source = start.transform.includes(
+      `translate(${second.offsetLeft}px, ${second.offsetTop}px)`,
+    );
+    const target = end.transform.includes(
+      `translate(${answer.offsetLeft}px, ${answer.offsetTop}px)`,
+    );
+    next.click();
+    const cheers = document
+      .querySelector('.character')
+      .getAnimations()
+      .map((a) => a.animationName);
+    const pieces = document.querySelectorAll('.piece').length;
+    return { deals, copies, reply, hidden, source, target, cheers, pieces };
+  });
+  assert.ok(motion.deals[0].delay < motion.deals[1].delay);
+  assert.ok(motion.deals.every((deal) => deal.duration < 500 && deal.iterations === 1));
+  assert.equal(motion.copies, 1);
+  assert.equal(motion.reply, 'an airtight alibi');
+  assert.equal(motion.hidden, 'true');
+  assert.ok(motion.source && motion.target);
+  assert.ok(motion.cheers.includes('cheer') && motion.pieces > 0);
+  await demo.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(demo.locator('.piece, .flight')).toHaveCount(0);
+  await expect.poll(() => demo.evaluate(() => document.getAnimations().length)).toBe(0);
+  await expect(demo.getByRole('status')).toContainText('Dot wins!');
+  await demo.getByRole('button', { name: 'Next blank' }).click();
+  await expect(demo.locator('#prompt')).toContainText('wedding fund');
+  await expect(demo.locator('.choices button').first()).toBeFocused();
+  assert.equal(await demo.evaluate(() => document.getAnimations().length), 0);
+  await layout(demo);
+  await demo.emulateMedia({ reducedMotion: 'no-preference' });
+  await demo.evaluate(() => {
+    document.querySelector('.choices button').click();
+    document.querySelector('#go').click();
+    document.querySelector('#go').click();
+  });
+  await expect(demo.locator('.piece, .flight')).toHaveCount(0);
+  await expect(demo.locator('.choices button:enabled')).toHaveCount(2);
+  await expect(demo.locator('#prompt')).toContainText('five-year plan');
+  await expect.poll(() => demo.evaluate(() => document.getAnimations().length)).toBe(0);
+  await layout(demo);
+
   const fallback = await open({ javaScriptEnabled: false }, alias);
   await expect(fallback.locator('#go')).toBeHidden();
   await expect(fallback.locator('link[rel=canonical]')).toHaveAttribute('href', origin + '/');

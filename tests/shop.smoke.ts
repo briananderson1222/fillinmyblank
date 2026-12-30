@@ -126,10 +126,35 @@ export default function Fixture(){
   await btn('Remove').click();
   await btn('Card backs').click();
   await expect(btn('Pool party, Equipped')).toBeVisible();
-  await btn(/^Claim [1-3] Laugh Coin/).click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const claim = btn(/^Claim [1-3] Laugh Coin/);
+  const coins = Number((await claim.innerText()).match(/[1-3]/)?.[0]);
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await page.route(
+    '**/v1/shop',
+    async (route) => {
+      await gate;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await claim.click();
+  await expect(claim).toBeDisabled();
+  const burst = page.getByTestId('gift-coin');
+  await expect(burst).toHaveCount(0);
+  await expect(page.getByText(/claimed · Back tomorrow/)).toHaveCount(0);
+  finish();
   await expect(page.getByText(/claimed · Back tomorrow/)).toBeVisible();
+  await expect(burst).toHaveCount(coins);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(burst).toHaveCount(0);
   await page.reload();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(page.getByText(/claimed · Back tomorrow/)).toBeVisible();
+  await expect(burst).toHaveCount(0);
   await expect(btn(/^Claim /)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

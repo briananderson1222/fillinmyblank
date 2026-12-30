@@ -47,7 +47,7 @@ export default function Home() {
   const [name, setName] = useState(''),
     [invite, setInvite] = useState('');
   const reduce = useReducedMotion();
-  const division = useDivision();
+  const division = useDivision(reduce);
   const { wide, rail } = useLayout(!!division.margin);
   const profile = view && 'games' in view ? view.profile : undefined;
   const serverId = parseAvatar(profile && 'avatar' in profile ? profile.avatar : undefined);

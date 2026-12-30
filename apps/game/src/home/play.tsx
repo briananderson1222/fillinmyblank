@@ -1,13 +1,32 @@
 import { canJudge } from './feed';
 import { actionTarget } from '../action-target';
 import { useContext, useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { FoldPreview, SymbolIcon } from './system';
 import { Crown } from '../crown';
 import { feedback } from '../feedback';
 import { useDismissOnBack } from '../feedback/back';
 import type { Inbox, Move } from '@fimb/contracts';
-import { Choice, Preview, Reaction, WinningLine, ink, mint, gold, paper } from '../card-motion';
+import {
+  Choice,
+  Preview,
+  Reaction,
+  WinningLine,
+  JudgeCue,
+  useEntrance,
+  ink,
+  mint,
+  gold,
+  paper,
+} from '../card-motion';
 
 export function Button({
   title,
@@ -328,6 +347,23 @@ function Hand({
   );
 }
 
+// A real reply fills its own slot once. Refreshes leave existing replies still.
+function ReplyMark({ reduce }: { reduce: boolean }) {
+  const t = useEntrance(!reduce, 270);
+  const inputRange = [0, 0.64, 1];
+  const scaleX = t.interpolate({ inputRange, outputRange: [0.12, 1.03, 1] });
+  const scaleY = t.interpolate({ inputRange, outputRange: [0.75, 1.26, 1] });
+  return (
+    <Animated.View
+      style={[
+        table.slot,
+        { backgroundColor: mint },
+        !reduce && { transform: [{ scaleX }, { scaleY }] },
+      ]}
+    />
+  );
+}
+
 export function SeatPanel({
   seat,
   ready,
@@ -360,7 +396,7 @@ export function SeatPanel({
   return (
     <View style={table.panel} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
       <View style={table.byline}>
-        {canJudge(seat) && <Crown width={30} />}
+        {canJudge(seat) && <JudgeCue reduce={reduce} width={30} />}
         <Text
           accessibilityLiveRegion="polite"
           style={[s.kicker, table.owner, canJudge(seat) && { color: gold }]}
@@ -433,12 +469,13 @@ export function SeatPanel({
             <>
               <Preview prompt={seat.prompt ?? ''} reduce />
               <View aria-hidden style={table.track}>
-                {Array.from({ length: turn.total }, (_, i) => i + 1).map((slot) => (
-                  <View
-                    key={slot}
-                    style={[table.slot, slot <= turn.count && { backgroundColor: mint }]}
-                  />
-                ))}
+                {Array.from({ length: turn.total }, (_, i) => i + 1).map((slot) =>
+                  slot <= turn.count ? (
+                    <ReplyMark key={slot} reduce={reduce} />
+                  ) : (
+                    <View key={slot} style={table.slot} />
+                  ),
+                )}
               </View>
               <Text style={s.label}>
                 {turn.count} of {turn.total} replies in
@@ -467,7 +504,7 @@ export function SeatPanel({
           {turn.kind === 'sent' && (
             <>
               <Text style={s.kicker}>CARD SENT</Text>
-              <Preview prompt={seat.prompt ?? '____'} card={turn.card} reduce />
+              <Preview prompt={seat.prompt ?? '____'} card={turn.card} reduce={reduce} />
               <Text style={s.body}>
                 Waiting on the judge. Your name stays hidden until a winner is crowned.
               </Text>

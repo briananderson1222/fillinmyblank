@@ -365,6 +365,14 @@ test('a horizontal pull previews once, Undo clears the pick, and a failed verdic
   await expect(crown).toBeDisabled();
   await drag(92);
   await expect(first).toHaveAttribute('aria-pressed', 'true');
+  const cardFrame = first.locator('..');
+  await expect
+    .poll(() => cardFrame.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m42))
+    .toBeCloseTo(-3, 1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(cardFrame).toHaveCSS('transform', 'none');
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(crown).toBeEnabled();
   await button(page, 'Undo').click();
   await expect(first).toHaveAttribute('aria-pressed', 'false');

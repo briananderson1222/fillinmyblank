@@ -16,7 +16,7 @@ import {
   View,
 } from 'react-native';
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
-import { gold, ink, mint, paper, useEntrance } from '../card-motion';
+import { gold, ink, mint, paper, useEntrance, JudgeCue } from '../card-motion';
 import { DeleteAccount } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
 import { pastedInvite } from '../social/Invites';
@@ -170,9 +170,13 @@ function Spotlight({ target, act, reduce }: { target: Target; act: () => void; r
           {seat.turn.kind === 'judge' && ` · ${seat.turn.answers.length} answers`}
         </Text>
       </View>
-      <Bounce reduce={reduce}>
-        {ballot ? <Crown width={82} /> : <CardFace laughing={!answering} width={72} />}
-      </Bounce>
+      {ballot ? (
+        <JudgeCue reduce={reduce} width={82} />
+      ) : (
+        <Bounce reduce={reduce}>
+          <CardFace laughing={!answering} width={72} />
+        </Bounce>
+      )}
     </Pressable>
   );
 }
