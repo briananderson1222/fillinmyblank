@@ -6,7 +6,7 @@ The web policy link uses the current origin. Native builds use the configured AP
 
 ## Connected profiles
 
-[Apple and Google sign-in](identity.md) replaces guest recovery when a provider is connected. The legacy deletion route returns 403 while linked. Use the erase flow with the existing bearer, a new verified grant for the same provider and subject and explicit DELETE confirmation. Revoke the provider grant first. A failed exchange or revocation leaves the account intact. On successful erasure the player transaction removes the link and cascades all linked attempts. Anonymous one-time attempts expire independently.
+[Apple, Google and email sign-in](identity.md) replaces guest recovery when a provider is connected. The legacy deletion route returns 403 while linked. Use the erase flow with the existing bearer, a fresh proof of the linked subject and explicit DELETE confirmation. Require Apple whenever linked and revoke that grant first. Otherwise use the current method and revoke its grant for Google. A failed exchange or revocation leaves the account intact. On successful erasure the player transaction removes all sign-ins, gaming links and linked attempts. Anonymous one-time attempts expire independently.
 
 ## Contract
 

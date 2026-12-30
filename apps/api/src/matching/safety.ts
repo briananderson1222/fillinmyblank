@@ -49,7 +49,7 @@ export async function exclusions(tx: PoolClient, ids: string[]) {
       LATERAL jsonb_array_elements(state->'blocks') item
     WHERE item->>'from'=ANY($1::text[]) AND item->>'to'=ANY($1::text[])
     UNION ALL
-    SELECT i.player::text,NULL FROM identities i WHERE i.player=ANY($1::uuid[])
+    SELECT DISTINCT i.player::text,NULL FROM identities i WHERE i.player=ANY($1::uuid[])
       AND NOT EXISTS (SELECT FROM matching_exclusions x WHERE x.player=i.player)`,
     [ids],
   );

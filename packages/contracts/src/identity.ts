@@ -8,7 +8,7 @@ export const identityStart = z
   .strictObject({
     provider,
     email: emailAddress.optional(),
-    intent: z.enum(['signIn', 'create', 'link', 'disconnect', 'erase']),
+    intent: z.enum(['signIn', 'create', 'link', 'verify', 'disconnect', 'erase']),
     platform: z.enum(['ios', 'android', 'web']),
   })
   .refine(({ provider, email }) => (provider === 'email') === !!email);

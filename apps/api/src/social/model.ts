@@ -185,7 +185,9 @@ export function feed(
       ...(profile.avatar && { avatar: profile.avatar }),
       ...(profile.companion && { companion: profile.companion }),
       ...(profile.frame && { frame: profile.frame }),
-      ...(profile.provider ? { provider: profile.provider } : {}),
+      ...(profile.provider
+        ? { provider: profile.provider, providers: profile.providers, linkUntil: profile.linkUntil }
+        : {}),
     },
     games,
     nextCursor: rows.length > limit ? games.at(-1)?.circleId : undefined,

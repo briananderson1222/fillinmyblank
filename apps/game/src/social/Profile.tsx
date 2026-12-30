@@ -231,7 +231,7 @@ function Account({
           />
         )}
       </View>
-      <Connections key={linked(session) ?? 'guest'} session={session} />
+      <Connections key={token} session={session} />
       {!linked(session) && <Recovery session={session} token={token} />}
       <View style={styles.section}>
         <PrivacyLink compact />

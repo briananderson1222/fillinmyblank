@@ -11,11 +11,20 @@ import { Apple } from './Apple';
 import { Google } from './ProviderButton';
 
 type Props = { session: ReturnType<typeof useSession> };
-const labels = { apple: 'Apple', google: 'Google', email: 'email' };
+export const labels = { apple: 'Apple', google: 'Google', email: 'email' };
+
+function profile(session: Props['session']) {
+  const view = session.guest?.view;
+  return view && 'games' in view ? view.profile : undefined;
+}
+
+export function connected(session: Props['session']): Provider[] {
+  const player = profile(session);
+  return player?.providers ?? (player?.provider ? [player.provider] : []);
+}
 
 export function linked(session: Props['session']) {
-  const view = session.guest?.view;
-  return view && 'games' in view ? view.profile.provider : undefined;
+  return profile(session)?.provider;
 }
 
 export function Pending({ session }: Props) {
@@ -80,7 +89,7 @@ function Methods({
   link,
   returnOnly = false,
   invite,
-}: Entry & IdentityOptions & { link?: 'profile' | 'quickPlay' }) {
+}: Entry & IdentityOptions & { link?: 'profile' | 'quickPlay' | 'additional' }) {
   const quickPlay = link === 'quickPlay';
   const [email, setEmail] = useState(false);
   const act = (provider: Provider) =>
@@ -93,18 +102,25 @@ function Methods({
         );
   return (
     <>
-      {link && (
-        <>
-          <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-            {quickPlay ? 'Quick play & parties' : 'Keep this profile'}
-          </Text>
-          <Text style={s.light}>
-            {quickPlay
-              ? 'Connect an account first. You’ll keep this profile and choose when to join.'
-              : 'Connect your account to keep your games across devices.'}{' '}
-            This replaces guest recovery codes and resets push alerts on this device.
-          </Text>
-        </>
+      {link === 'additional' ? (
+        <Text style={s.light}>
+          Choose another way to sign in to this profile. You’ll keep your games and rewards. Push
+          alerts will reset.
+        </Text>
+      ) : (
+        link && (
+          <>
+            <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+              {quickPlay ? 'Quick play & parties' : 'Keep this profile'}
+            </Text>
+            <Text style={s.light}>
+              {quickPlay
+                ? 'Connect an account first. You’ll keep this profile and choose when to join.'
+                : 'Connect your account to keep your games across devices.'}{' '}
+              This replaces guest recovery codes and resets push alerts on this device.
+            </Text>
+          </>
+        )
       )}
       <View style={{ alignItems: 'center', gap: 8 }}>
         {!link && (
@@ -229,47 +245,71 @@ export function SaveSeat({ session }: Props) {
   );
 }
 
+function Verify({ session, choices }: Props & { choices: Provider[] }) {
+  const [email, setEmail] = useState(false);
+  if (email) return <Email session={session} intent="verify" />;
+  return (
+    <>
+      <View style={s.actionRow}>
+        {choices.map((method) => (
+          <Button
+            key={method}
+            title={`Verify ${labels[method]}`}
+            disabled={session.busy}
+            act={() => (method === 'email' ? setEmail(true) : session.identity(method, 'verify'))}
+          />
+        ))}
+      </View>
+      <Pending session={session} />
+    </>
+  );
+}
+
 export function Connections({ session }: Props) {
-  const [confirm, setConfirm] = useState<'disconnect' | 'link' | 'out'>();
+  const [confirm, setConfirm] = useState<Provider | 'link' | 'out'>();
   const provider = linked(session);
+  const methods = connected(session);
   const view = session.guest?.view;
   const pilot = view && 'games' in view && !!view.pilot;
-  const { providers, retry } = useProviders(!!pilot && !provider);
+  const { providers, retry, loading } = useProviders(!!pilot);
   if (!pilot) return null;
+  const available = providers.filter((p) => !methods.includes(p));
+  const usable = methods.filter((p) => providers.includes(p));
+  const multiple = methods.length > 1;
+  const needsProof = provider && (profile(session)?.linkUntil ?? 0) <= Date.now();
+  const switching = multiple && confirm === provider;
   return (
     <>
       {provider && (
         <Text style={s.light}>
-          Connected to {labels[provider]}. Use it to return on another device.
+          Signed in with {labels[provider]}.
+          {multiple &&
+            ` Also connected to ${methods
+              .filter((p) => p !== provider)
+              .map((p) => labels[p])
+              .join(' and ')}.`}
         </Text>
       )}
       {confirm === 'link' ? (
-        <Methods session={session} providers={providers} link="profile" />
-      ) : confirm === 'disconnect' && provider ? (
-        <>
-          <Text style={s.light}>
-            Confirm with {labels[provider]} to disconnect. Your games stay right here as a guest
-            profile. Save a new recovery code before you leave.
-          </Text>
-          {provider === 'email' ? (
-            <Email session={session} intent="disconnect" />
-          ) : (
-            <>
-              <Button
-                title="Verify and disconnect"
-                disabled={session.busy}
-                color={gold}
-                act={() => session.identity(provider, 'disconnect')}
-              />
-              <Pending session={session} />
-            </>
-          )}
-        </>
+        needsProof ? (
+          <>
+            <Text style={s.light}>
+              Verify a connected method first. Then choose Add sign-in within five minutes.
+            </Text>
+            <Verify session={session} choices={usable} />
+          </>
+        ) : (
+          <Methods
+            session={session}
+            providers={available}
+            link={provider ? 'additional' : 'profile'}
+          />
+        )
       ) : confirm === 'out' ? (
         <>
           <Text style={s.light}>
             {provider
-              ? 'Sign in again to get back to your games.'
+              ? 'Sign in again with a connected method to get back to your games.'
               : 'Save a recovery code before signing out. You’ll need it to get back in.'}
           </Text>
           <Button
@@ -279,25 +319,68 @@ export function Connections({ session }: Props) {
             color={gold}
           />
         </>
+      ) : confirm && switching ? (
+        <>
+          <Text style={s.light}>
+            Verify another sign-in to keep access. Then choose Disconnect {labels[confirm]} again.
+          </Text>
+          <Verify session={session} choices={usable.filter((p) => p !== provider)} />
+        </>
+      ) : confirm ? (
+        <>
+          <Text style={s.light}>
+            Confirm with {labels[confirm]} to disconnect.{' '}
+            {multiple
+              ? 'Your other sign-ins, games and rewards stay connected.'
+              : 'This removes any gaming links and keeps your games as a guest. Save a new recovery code before you leave.'}
+          </Text>
+          {confirm === 'email' ? (
+            <Email session={session} intent="disconnect" />
+          ) : (
+            <>
+              <Button
+                title="Verify and disconnect"
+                disabled={session.busy}
+                color={gold}
+                act={() => session.identity(confirm, 'disconnect')}
+              />
+              <Pending session={session} />
+            </>
+          )}
+        </>
       ) : (
         <>
           {retry}
+          {!loading && !retry && methods.length > usable.length && (
+            <Text style={s.light}>Some connected sign-ins are temporarily unavailable.</Text>
+          )}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }}>
-            {(provider || !!providers.length) && (
+            {!!available.length && (!needsProof || !!usable.length) && (
               <InlineAction
                 icon="link"
                 tone="light"
                 title={
                   provider
-                    ? `Disconnect ${labels[provider]}`
-                    : providers.includes('email')
+                    ? 'Add sign-in'
+                    : available.includes('email')
                       ? 'Connect an account'
-                      : `Connect ${providers.map((p) => labels[p]).join(' or ')}`
+                      : `Connect ${available.map((p) => labels[p]).join(' or ')}`
                 }
                 disabled={session.busy}
-                act={() => setConfirm(provider ? 'disconnect' : 'link')}
+                act={() => setConfirm('link')}
               />
             )}
+            {methods.map((method) => (
+              <InlineAction
+                key={method}
+                tone="light"
+                title={`Disconnect ${labels[method]}`}
+                disabled={
+                  session.busy || !usable.includes(method) || (multiple && usable.length < 2)
+                }
+                act={() => setConfirm(method)}
+              />
+            ))}
             <InlineAction
               title="Sign out"
               icon="rectangle.portrait.and.arrow.right"
@@ -311,7 +394,10 @@ export function Connections({ session }: Props) {
       {!!confirm && (
         <InlineAction
           title="Cancel"
-          act={() => setConfirm(undefined)}
+          act={() => {
+            session.clearError();
+            setConfirm(undefined);
+          }}
           tone="light"
           disabled={session.busy}
         />
