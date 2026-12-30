@@ -1,0 +1,42 @@
+[
+  {
+    "id": "new-year-2027",
+    "kind": "seasonal",
+    "locale": "en-US",
+    "sourceUrl": "https://www.timeanddate.com/holidays/us/new-year-day",
+    "eventDate": "2027-01-01",
+    "startsAt": 1798588800000,
+    "endsAt": 1798934400000,
+    "expiresAt": 1799020800000,
+    "prompts": [
+      "My first resolution was to make time for ____."
+    ],
+    "answers": [
+      "a tiny tuxedo for the countdown clock",
+      "a confetti cannon full of grocery lists"
+    ],
+    "release": {
+      "status": "draft"
+    }
+  },
+  {
+    "id": "eclipse-2027",
+    "kind": "topical",
+    "locale": "en-US",
+    "sourceUrl": "https://science.nasa.gov/eclipses/future-eclipses/",
+    "eventDate": "2027-08-02",
+    "startsAt": 1817078400000,
+    "endsAt": 1817337600000,
+    "expiresAt": 1817251200000,
+    "prompts": [
+      "The moon briefly disappeared behind ____."
+    ],
+    "answers": [
+      "a planet with a removable mustache",
+      "a pocket eclipse for rainy days"
+    ],
+    "release": {
+      "status": "draft"
+    }
+  }
+]

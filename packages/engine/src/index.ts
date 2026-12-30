@@ -274,3 +274,16 @@ export {
   type RewardWeek,
 } from './progression/index.ts';
 export * from './highlights/index.ts';
+export { editorialDeck, previewPack, cardKey } from './daily/deck.ts';
+export {
+  dailyStart,
+  dayMs,
+  dailyLimit,
+  openDaily,
+  dailyView,
+  playDaily,
+  DailyConflict,
+  type DailyDeck,
+  type DailyEntry,
+  type DailyState,
+} from './daily/competition.ts';
