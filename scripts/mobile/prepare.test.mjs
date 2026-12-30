@@ -20,6 +20,15 @@ test('build identifiers and platform versions agree', () => {
     assert.equal(ios.buildNumber, '1234');
     assert.equal(android.versionCode, 1234);
     assert.equal(android.allowBackup, false);
+    assert.deepEqual(ios.associatedDomains, ['applinks:game.fillinmyblank.com']);
+    assert.deepEqual(android.intentFilters, [
+      {
+        action: 'VIEW',
+        autoVerify: true,
+        category: ['BROWSABLE', 'DEFAULT'],
+        data: [{ scheme: 'https', host: 'game.fillinmyblank.com', path: '/join' }],
+      },
+    ]);
     assert.equal(ios.privacyManifests.NSPrivacyTracking, false);
   } finally {
     if (previous === undefined) delete process.env.FIMB_BUILD_NUMBER;

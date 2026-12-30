@@ -42,7 +42,7 @@ async function pilotBrowser(t: TestContext, getApp: () => ReturnType<typeof pilo
       dir,
       url.pathname === '/join' ? 'index.html' : url.pathname.slice(1) || 'index.html',
     );
-    if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(dir + sep))
+    if (url.origin !== 'https://game.fillinmyblank.com' || !path.startsWith(dir + sep))
       return route.abort();
     return route.fulfill({ path });
   });
@@ -59,7 +59,7 @@ test(
     const app = pilot(pool, { MATCHING_PLAYERS: 'guests', MATCHING_QUEUE: 'bots' });
     const { context, button } = await pilotBrowser(t, () => app);
     const page = await context.newPage();
-    await page.goto('https://fillinmyblank.com/');
+    await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Spruce');
     await button(page, /Start a game/).click();
@@ -125,7 +125,7 @@ test(
       (token) => sessionStorage.setItem('fimb.guest.v1', token),
       await player(),
     );
-    await page.goto('https://fillinmyblank.com/');
+    await page.goto('https://game.fillinmyblank.com/');
     const click = (label: string) => button(page, label).click();
     await click('Quick play & parties');
     const fill = page.getByRole('switch', { name: 'Allow bot fill' });
@@ -171,7 +171,7 @@ test(
     const { context, button } = await pilotBrowser(t, () => app);
     const open = async () => {
       const p = await context.newPage();
-      await p.goto('https://fillinmyblank.com/');
+      await p.goto('https://game.fillinmyblank.com/');
       return p;
     };
     async function start(name: string) {
@@ -374,7 +374,7 @@ test(
     const app = pilot(pool);
     const { context, button } = await pilotBrowser(t, () => app);
     const page = await context.newPage();
-    await page.goto('https://fillinmyblank.com/');
+    await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Spruce');
     await button(page, /Start a game/).click();
@@ -387,7 +387,7 @@ test(
     await button(page, 'Create recovery code').click();
     const code = await page.getByText(/^[a-f0-9-]{72}$/).innerText();
     const web = await context.newPage();
-    await web.goto('https://fillinmyblank.com/privacy.html');
+    await web.goto('https://game.fillinmyblank.com/privacy.html');
     await web.getByRole('link', { name: 'Delete my account' }).click();
     await web.getByPlaceholder('One-time recovery code').fill(code);
     await button(web, 'Recover profile').click();
@@ -444,7 +444,7 @@ test(
     await start('Friend', feed.games[0].inbox.invite);
     const page = await context.newPage();
     await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), token);
-    await page.goto('https://fillinmyblank.com/');
+    await page.goto('https://game.fillinmyblank.com/');
     await button(page, /Profile & invites/).click();
     await button(page, /^Manage /)
       .first()
@@ -477,7 +477,7 @@ test(
     const pool = await pilotDatabase(t);
     const app = pilot(pool);
     const { context, button } = await pilotBrowser(t, () => app);
-    const origin = 'https://fillinmyblank.com/';
+    const origin = 'https://game.fillinmyblank.com/';
     const create = await app.request('/v1/sessions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -505,9 +505,7 @@ test(
     await p.getByPlaceholder('Your nickname').fill('Buddy');
     await button(p, /Start a game/).click();
     await expect(button(p, /Profile & invites/)).toBeVisible();
-    await p.evaluate((url) => {
-      location.href = url;
-    }, `${origin}#join=${code}`);
+    await p.goto(link);
     await expect(button(p, 'Join as Buddy')).toBeVisible();
     expect(leaks).toEqual([]);
     await button(p, 'Join as Buddy').click();
@@ -535,7 +533,7 @@ test(
     const { context, button } = await pilotBrowser(t, () => app);
     const page = await context.newPage();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.goto('https://fillinmyblank.com/');
+    await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Sky');
     await button(page, /Start a game/).click();
@@ -574,7 +572,7 @@ async function emailFixture(t: TestContext, matching = false) {
   if (matching) app.route('/v1/matching', productionMatches(pool, { access: 'members' }, clock));
   const settings = {
     IDENTITY_API_ORIGIN: 'https://api.fillinmyblank.com',
-    IDENTITY_WEB_ORIGIN: 'https://fillinmyblank.com',
+    IDENTITY_WEB_ORIGIN: 'https://game.fillinmyblank.com',
     IDENTITY_EMAIL_KEY: randomBytes(32).toString('base64url'),
     IDENTITY_EMAIL_FROM: 'game@example.invalid',
     RESEND_API_KEY: 're_synthetic_delivery_fixture',

@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name = 'TableUI'
   s.version = '1.0.0'
   s.summary = 'System glyphs and window layout for Fill in my Blank'
-  s.homepage = 'https://fillinmyblank.app'
+  s.homepage = 'https://fillinmyblank.com'
   s.license = 'Proprietary'
   s.author = 'Fill in my Blank'
   s.source = { git: 'https://github.com/briananderson1222/fillinmyblank.git' }

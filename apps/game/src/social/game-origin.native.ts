@@ -1,4 +1,5 @@
-const publicGame = 'https://fillinmyblank.com';
+import { publicGame } from './invite';
+
 // Native pilot builds serve the game and API on one origin. A release build
 // uses separate hosts. Never put capabilities in paths, queries or telemetry.
 export function gameOrigin(api?: string) {

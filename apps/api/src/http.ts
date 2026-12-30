@@ -23,7 +23,7 @@ export function api(
     cors({
       origin: local
         ? ['http://localhost:8081', 'http://127.0.0.1:8081', ...(webOrigin ? [webOrigin] : [])]
-        : [webOrigin ?? 'https://fillinmyblank.com'],
+        : [webOrigin ?? 'https://game.fillinmyblank.com'],
     }),
   );
   app.get('/health', (c) => c.json({ ok: true }));

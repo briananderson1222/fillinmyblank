@@ -38,7 +38,7 @@ Start the API with PostgreSQL as described below. The in-memory server supports 
 - Open Daily to enter today's challenge. Return to vote on yesterday's entries and see earlier results. Activity and preferences stay inside the pilot.
 - Matching is off by default. Only an explicit server-side tester list can enable it. Push delivery, live payments and public queues stay off. See the [pilot guide](docs/social-pilot.md).
 
-For native development use `npm run game`. The development URL defaults to loopback. Use `EXPO_PUBLIC_API_URL` to point a device at a reachable test API. Only expose the guest preview to trusted testers. The planned production origins are https://fillinmyblank.com and https://api.fillinmyblank.com.
+For native development use `npm run game`. The development URL defaults to loopback. Use `EXPO_PUBLIC_API_URL` to point a device at a reachable test API. Only expose the guest preview to trusted testers. The [public site](site/README.md) at https://fillinmyblank.com links to the game at https://game.fillinmyblank.com. The game uses https://api.fillinmyblank.com.
 
 ## Persist locally
 
