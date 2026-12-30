@@ -84,5 +84,9 @@ export function configure(env: NodeJS.ProcessEnv) {
             : undefined,
       }),
     );
+  if (mode === 'live' && stores.some((s) => s.offers.some((o) => o.product === 'supporter'))) {
+    // Every buyer needs the bonus service, even when they never see a video.
+    check(env.ADS_MODE === 'live' && env.ADS_PLAYERS === 'all');
+  }
   return { stores, key, players };
 }

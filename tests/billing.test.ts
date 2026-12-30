@@ -48,6 +48,10 @@ test('each provider requires explicit sandbox configuration and a bounded player
     BILLING_STRIPE_SUPPORTER: 'price_adfree',
     BILLING_STRIPE_SOUVENIR: 'price_frames',
   };
+  const paid = { ...live, ...extras, BILLING_STRIPE_SECRET: 'rk_live_fixture' };
+  assert.throws(() => configure(paid));
+  assert.throws(() => configure({ ...paid, ADS_MODE: 'live', ADS_PLAYERS: randomUUID() }));
+  assert.ok(configure({ ...paid, ADS_MODE: 'live', ADS_PLAYERS: 'all' }));
   assert.deepEqual(sandbox({ ...env, ...extras })?.stores[0].offers.slice(1), [
     { product: 'supporter', sku: 'price_adfree' },
     { product: 'souvenir', sku: 'price_frames' },
@@ -182,6 +186,7 @@ function checkoutFixture(extra?: 'supporter' | 'souvenir') {
       sessions: {
         create: async (input: Stripe.Checkout.SessionCreateParams) => {
           assert.equal(input.mode, 'payment');
+          assert.match(input.integration_identifier ?? '', /^fillinmyblank_web_[a-z]{8}$/);
           assert.equal(input.currency, price.currency);
           assert.deepEqual(input.line_items, [{ price: sku, quantity: 1 }]);
           assert.equal(input.success_url, 'https://game.test/');
@@ -675,3 +680,27 @@ test(
     assert.equal((await pool.query('SELECT FROM billing_reference')).rowCount, 0);
   },
 );
+
+test('Stripe ignores standalone service invoices, other apps and unsettled sessions', async () => {
+  const { store, session } = checkoutFixture();
+  const webhooks = new Stripe(config.secret).webhooks;
+  const send = async (type: string, object: object) => {
+    const body = JSON.stringify({ object: 'event', type, livemode: false, data: { object } });
+    const signature = webhooks.generateTestHeaderString({
+      payload: body,
+      secret: config.webhookSecret,
+    });
+    assert.ok(store.webhook);
+    return store.webhook(body, signature);
+  };
+  assert.equal(await send('invoice.paid', { parent: null }), null);
+  assert.equal(
+    await send('checkout.session.completed', { ...session, metadata: { appId: 'different' } }),
+    null,
+  );
+  assert.equal(
+    await send('checkout.session.completed', { ...session, payment_status: 'unpaid' }),
+    null,
+  );
+  assert.equal(await send('checkout.session.async_payment_succeeded', session), session.id);
+});

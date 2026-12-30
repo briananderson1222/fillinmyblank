@@ -141,6 +141,8 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
           mode: club ? 'subscription' : 'payment',
           currency,
           adaptive_pricing: { enabled: false },
+          // Stable across retries of the same idempotency key.
+          integration_identifier: 'fillinmyblank_web_vktmsqpa',
           allowed_payment_method_types: ['card'],
           line_items: [{ price: offer.sku, quantity: 1 }],
           metadata: { appId },
@@ -188,10 +190,18 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
       );
       switch (event.type) {
         case 'checkout.session.completed':
+        case 'checkout.session.async_payment_succeeded':
           check(event.data.object.livemode === live);
+          if (
+            event.data.object.metadata?.appId !== appId ||
+            event.data.object.payment_status !== 'paid'
+          )
+            return null;
           return event.data.object.id;
         case 'invoice.paid':
-          return forSubscription(event.data.object.parent?.subscription_details?.subscription);
+          // A standalone services invoice has no game subscription or Checkout.
+          if (!event.data.object.parent?.subscription_details?.subscription) return null;
+          return forSubscription(event.data.object.parent.subscription_details.subscription);
         case 'customer.subscription.deleted':
         case 'customer.subscription.updated':
           return forSubscription(event.data.object.id);

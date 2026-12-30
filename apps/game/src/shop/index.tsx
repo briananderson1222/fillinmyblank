@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { gold, ink, mint, paper } from '../card-motion';
+import { RewardedOffer } from '../ads';
 import { DailyGift } from './Gift';
 import { Billing } from '../billing';
 import { RefreshIcon } from '../home/navigation';
@@ -179,6 +180,15 @@ function Counter({ request, onClose, token }: Props) {
       </View>
       {gift && (
         <DailyGift gift={gift} busy={busy} open={() => send({ kind: 'gift', day: gift.day })} />
+      )}
+      {token && view && (
+        <RewardedOffer
+          key={gift?.day}
+          token={token}
+          disabled={busy}
+          refresh={send}
+          supporter={view.products?.includes('supporter') ?? false}
+        />
       )}
       <Text style={s.light}>
         Equip a sidekick or card back to style your avatar. Pins appear in Rewards. Only you see
