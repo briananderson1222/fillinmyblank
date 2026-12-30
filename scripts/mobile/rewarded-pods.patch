@@ -1,0 +1,76 @@
+--- Podfile.lock
++++ Podfile.lock
+@@ -106,4 +106,7 @@
+   - glog (0.3.5):
+     - ReactNativeDependencies
++  - Google-Mobile-Ads-SDK (13.13.0):
++    - GoogleUserMessagingPlatform (>= 1.1)
++  - GoogleUserMessagingPlatform (3.1.0)
+   - hermes-engine (260318099.0.5):
+     - hermes-engine/Pre-built (= 260318099.0.5)
+@@ -1932,4 +1935,29 @@
+     - ReactNativeDependencies
+   - ReactNativeDependencies (0.88.2)
++  - RNGoogleMobileAds (17.6.1):
++    - Google-Mobile-Ads-SDK (= 13.13.0)
++    - GoogleUserMessagingPlatform (= 3.1.0)
++    - hermes-engine
++    - RCTRequired
++    - RCTTypeSafety
++    - React-bridging
++    - React-Core
++    - React-Core-prebuilt
++    - React-cxxstableapi
++    - React-debug
++    - React-Fabric
++    - React-featureflags
++    - React-graphics
++    - React-ImageManager
++    - React-jsi
++    - React-NativeModulesApple
++    - React-RCTFabric
++    - React-renderercss
++    - React-rendererdebug
++    - React-utils
++    - ReactCodegen
++    - ReactCommon/turbomodule/core
++    - ReactNativeDependencies
++    - Yoga
+   - SocketRocket (0.7.1):
+     - ReactNativeDependencies
+@@ -2049,8 +2077,14 @@
+   - ReactCommon/turbomodule/core (from `../../../node_modules/react-native/ReactCommon`)
+   - ReactNativeDependencies (from `../../../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)
++  - RNGoogleMobileAds (from `../../../node_modules/react-native-google-mobile-ads`)
+   - SocketRocket (from `build/rndeps-facades/SocketRocket`)
+   - TableUI (from `../modules/table-ui/ios`)
+   - Yoga (from `build/rncore-facades/Yoga`)
+-
++
++SPEC REPOS:
++  trunk:
++    - Google-Mobile-Ads-SDK
++    - GoogleUserMessagingPlatform
++
+ EXTERNAL SOURCES:
+   boost:
+@@ -2271,4 +2305,6 @@
+   ReactNativeDependencies:
+     :podspec: "../../../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec"
++  RNGoogleMobileAds:
++    :path: "../../../node_modules/react-native-google-mobile-ads"
+   SocketRocket:
+     :path: build/rndeps-facades/SocketRocket
+@@ -2307,4 +2343,6 @@
+   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
+   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
++  Google-Mobile-Ads-SDK: 868e0a62cf09e990ce7ac0a593072857a1ba83a3
++  GoogleUserMessagingPlatform: befe603da6501006420c206222acd449bba45a9c
+   hermes-engine: d7455f8ac403d445fb7d8b29ce61b0217de643ba
+   RCT-Folly: 82921e585c0400eda46fac1068297aa9dfb035e4
+@@ -2387,4 +2425,5 @@
+   ReactCommon: e82bb452445a5cd69894437db86bfa6730ea1e0a
+   ReactNativeDependencies: fdca3950d3fa317e8fc97d7690e9385aacd44720
++  RNGoogleMobileAds: 5965c07873057c62eceaf7144128329efd5fe4e6
+   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
+   TableUI: 76457c79bc58f5ced1f122dd26b375ad7ae0dfc0

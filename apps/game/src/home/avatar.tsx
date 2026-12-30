@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HomeFeed } from '@fimb/contracts';
 import { ShopAvatar } from '../shop/skins';
 import * as SecureStore from 'expo-secure-store';
@@ -75,13 +75,17 @@ const frames = {
 // Cosmetics decorate the owner's portrait only. They never identify an answer.
 export function Portrait({
   profile,
+  photo,
   id,
   size,
 }: {
   profile: HomeFeed['profile'];
+  photo?: string;
   id: AvatarId;
   size: number;
 }) {
+  const [failed, setFailed] = useState<string>();
+  const diameter = profile.frame ? size * 0.84 : size;
   const companion = parseAvatar(profile.companion);
   const frame = profile.frame && frames[profile.frame];
   return (
@@ -98,7 +102,16 @@ export function Portrait({
           }}
         />
       )}
-      <Avatar id={id} size={frame ? size * 0.84 : size} />
+      {profile.provider && photo && photo !== failed ? (
+        <Image
+          aria-hidden
+          source={{ uri: photo }}
+          onError={() => setFailed(photo)}
+          style={{ width: diameter, height: diameter, borderRadius: diameter / 2 }}
+        />
+      ) : (
+        <Avatar id={id} size={diameter} />
+      )}
       {companion && (
         <View
           aria-hidden

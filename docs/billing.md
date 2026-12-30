@@ -1,6 +1,15 @@
 # Optional purchases
 
-Free group play, practice, Laugh Coins and cosmetics work with billing disabled. Scenic detour unlocks `detour` permanently. The single-season Winter pass unlocks `snow-day` until a fixed cutoff. Optional monthly Club includes both themes while paid. Each theme is shared with current human group members. No product changes score, hand size, votes or rewards. Do not offer products until approved content is wired to the dealer. Keep advertising off. An ad SDK or behavioral targeting would introduce extra data collection and store review work for an unproven return.
+Free group play, practice, Laugh Coins and earned cosmetics work with billing disabled. Scenic detour unlocks `detour` permanently. The single-season Winter pass unlocks `snow-day` until a fixed cutoff. Optional monthly Club includes both themes while paid. Each theme is shared with current human group members. No product changes scoring, hand size or votes.
+
+Supporter and Souvenir are separate one-time purchases for the buyer alone. Neither is included with Club. Both have a null receipt expiry and appear in the owner's `ShopView.products` while active. They grant no shared packs or coins through billing.
+
+| Product | US base price | Benefit |
+| --- | ---: | --- |
+| `supporter` | $3.99 | Ad-free play with an automatic substitute for the daily ad reward |
+| `souvenir` | $0.99 | Three animated frames for winning postcards |
+
+Enable each product only after its benefit is available on that deployment. Advertising and its privacy and review requirements are separate from billing. A billing setting alone never activates ads.
 
 ## Release gates
 
@@ -14,13 +23,23 @@ Free group play, practice, Laugh Coins and cosmetics work with billing disabled.
 
 Use positive fixed prices and distinct, app-exclusive IDs. Keep mappings stable for restores. For any enabled pass set `BILLING_PASS_END` to the exclusive UTC instant in ISO 8601. Use a new SKU for each season. Never move a sold season's cutoff. The client lists the pass until one hour before expiry. Retire it in the provider console as well. This catalog handles one season. Preserve the old mapping when adding the next one.
 
+Add either or both optional server settings for each enabled provider. Omitting a setting leaves that product out of the provider catalog. Keep sold product IDs configured for refunds and recovery even after retiring sales at the provider.
+
+| Provider | Supporter | Souvenir | Product type |
+| --- | --- | --- | --- |
+| Stripe | `BILLING_STRIPE_SUPPORTER` | `BILLING_STRIPE_SOUVENIR` | Fixed one-time Price ID |
+| Apple | `BILLING_APPLE_SUPPORTER` | `BILLING_APPLE_SOUVENIR` | Non-consumable Product ID |
+| Google Play | `BILLING_PLAY_SUPPORTER` | `BILLING_PLAY_SOUVENIR` | One-time non-consumable Product ID |
+
+Set US prices as above and review regional equivalents with each store. StoreKit and Play supply the localized display price on the device. Web formats the configured Stripe amount and currency in the browser's locale without currency conversion. The API checks USD prices of 399 and 99 cents respectively before listing prices and opening Checkout. A missing price disables the buy button while preserving Restore. Native checkout and restore never consume these items.
+
 ### Stripe on web
 
 Set `BILLING_STRIPE_ACCOUNT` (acct ID), `BILLING_STRIPE_APP` (stable app marker), `BILLING_STRIPE_SECRET` (mode-specific restricted key), `BILLING_STRIPE_WEBHOOK_SECRET`, `BILLING_STRIPE_ORIGIN` (web origin with HTTPS and no trailing slash) and `BILLING_STRIPE_PRICE` (one-time Scenic detour price). Optional `BILLING_STRIPE_PASS` is a one-time price and `BILLING_STRIPE_CLUB` a monthly recurring price.
 
-Use card Checkout without trials, discounts, variable quantity, added taxes or currency conversion. Use only where these prices and tax settings are appropriate. Grant account, price, payment, charge, subscription, invoice and invoice payment reads, Checkout session create/read/list and Billing Portal session creation. Configure the portal for end-of-period cancellation and payment method updates without plan changes. Use a dedicated account and snapshot [signed webhook](https://docs.stripe.com/webhooks/signature) at `/webhooks/stripe` for checkout.session.completed, invoice.paid, customer.subscription.updated, customer.subscription.deleted, charge.refunded and charge.dispute.created.
+Use card Checkout without trials, discounts, variable quantity, added taxes or currency conversion. Use only where these prices and tax settings are appropriate. Grant account, price, payment, charge, subscription, invoice and invoice payment reads, Checkout session create/read/list and Billing Portal session creation. Configure the portal for end-of-period cancellation and payment method updates without plan changes. Use a dedicated account and snapshot [signed webhook](https://docs.stripe.com/webhooks/signature) at `/webhooks/stripe` for checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, customer.subscription.updated, customer.subscription.deleted, charge.refunded and charge.dispute.created.
 
-An hourly per-binding and product nonce deduplicates hosted checkouts. Sessions expire after 59 minutes. The encrypted session handle is saved before navigation. The redirect conveys no grant. The API rechecks the account, binding, app marker, session, quantity, price, amount, currency and captured payment. Club additionally requires the latest paid invoice, matching price, period and successful payment. Each new paid period has its own payment ID. Refunds including partial refunds, disputes and immediate cancellation revoke the affected grant. Management opens the Stripe portal for the customer derived from the player's saved checkout. Hosted navigation is web-only.
+The Node Stripe client uses the runtime fetch transport with telemetry disabled. An hourly per-binding and product nonce deduplicates hosted checkouts. Sessions expire after 59 minutes. The encrypted session handle is saved before navigation. The redirect conveys no grant. The API rechecks the account, binding, app marker, session, quantity, price, amount, currency and captured payment. Club additionally requires the latest paid invoice, matching price, period and successful payment. Each new paid period has its own payment ID. Refunds including partial refunds, disputes and immediate cancellation revoke the affected grant. Management opens the Stripe portal for the customer derived from the player's saved checkout. Hosted navigation is web-only.
 
 ### Apple
 
@@ -40,6 +59,10 @@ GET `/v1/billing/{stripe,apple,play}` returns the player's scoped binding, mode 
 
 Deleting a player cascades through bindings, AES-GCM encrypted lookup handles and checkout attempts. Receipt and ledger IDs remain pseudonymous for replay prevention. Never store signed payloads, payment instruments or player names in billing. Back up the key separately and re-encrypt before rotation. Checkout sessions, including abandoned attempts, remain restorable. Plan retention and provider erasure separately.
 
-At 32 buyers with two options reads including checkout preflight, checkout, callback and one-item restore per day, estimate 160 inbound requests, about 224 Stripe calls and under 1,000 SQL statements daily for first-time one-time purchases with a single-query linked check. Count normal game and shop page traffic separately. Add renewals, retries, regular shop reads and retained history separately. Each Apple lookup uses one API request. A live Play subscription uses three plus optional acknowledgement and cached OIDC key retrieval. Budget about 3 MB for 960 encrypted references and receipts per month including indexes, plus backups. Attempts are bounded by the product catalog per binding. No idle timer or persistent connection is added. Play notifications at this volume should fit Pub/Sub free throughput. Check quotas, store memberships, transaction fees and Stripe Billing fees separately before enabling any sales.
+At 32 buyers with two options reads including checkout preflight, checkout, callback and one-item restore per day, estimate 160 inbound requests, about 224 Stripe payment and verification calls and under 1,000 SQL statements daily for first-time one-time purchases with a single-query linked check. Each cold Stripe catalog read adds one account lookup and up to five price reads, at most 384 extra calls for those 64 options requests. Each Node store shares only public price results for 60 seconds on demand. Checkout always rechecks the selected price. Count normal game and shop page traffic separately. Add renewals, retries, regular shop reads and retained history separately. Each Apple lookup uses one API request. A live Play subscription uses three plus optional acknowledgement and cached OIDC key retrieval. Budget about 3 MB for 960 encrypted references and receipts per month including indexes, plus backups. Attempts are bounded by the product catalog per binding. No idle timer or persistent connection is added. Play notifications at this volume should fit Pub/Sub free throughput. Check quotas, store memberships, transaction fees and Stripe Billing fees separately before enabling any sales.
 
 Run `npm ci` and `npm run ci` against disposable PostgreSQL 17. Tests use synthetic data, temporary signing fixtures, mocked provider APIs and intercepted browser navigation. No new dependencies. Validate signed device flows, localized prices, pending approvals, refunds, cancellations, renewals, second-device restore and webhook redelivery in authorized test environments before launch. Never use a real payment method for validation.
+
+### Supporter availability
+
+A live Supporter SKU requires the live daily bonus service with all linked players eligible. Keep the service operating for owners, including web users. Pause ad requests in the client independently of supporter credit. Never sell the SKU before both flows have been verified. Standalone service invoice webhooks and unrelated Checkout completions are ignored. Use a dedicated account so unrelated subscription and dispute events stay out of this endpoint.

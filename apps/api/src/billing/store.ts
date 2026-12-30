@@ -16,19 +16,23 @@ export type Evidence = {
 
 export interface Catalog {
   pack: string;
+  supporter?: string;
+  souvenir?: string;
   club?: string;
   pass?: string;
   endsAt?: number;
   mode?: BillingOptions['mode'];
 }
 
-export function offers({ pack, club, pass, endsAt }: Catalog) {
+export function offers({ pack, club, pass, endsAt, supporter, souvenir }: Catalog) {
   const items: Store['offers'] = [{ product: 'detour-pack', sku: pack }];
   if (club) items.push({ product: 'club', sku: club });
   if (pass) {
     check(endsAt && Number.isSafeInteger(endsAt) && endsAt > 0);
     items.push({ product: 'winter-pass', sku: pass, endsAt });
   }
+  if (supporter) items.push({ product: 'supporter', sku: supporter });
+  if (souvenir) items.push({ product: 'souvenir', sku: souvenir });
   check(new Set(items.map((o) => o.sku)).size === items.length);
   return items;
 }
@@ -40,6 +44,7 @@ export interface Store {
   appId: string;
   accountId: string;
   offers: BillingOptions['offers'];
+  pricedOffers?(): Promise<BillingOptions['offers']>;
   lookup(handle: Handle): Promise<Evidence | null>;
   notification?(body: string, authorization?: string): Promise<Handle | null>;
   portal?(binding: string, reference: string): Promise<string>;

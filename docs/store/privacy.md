@@ -18,6 +18,8 @@ Draft for the Expo client and PostgreSQL service in this checkout. The listing d
 
 **Leaving and deletion.** In **Profile & invites**, choose **Leave group** and confirm to remove your seat and group score. Cards already sent can stay on a ballot and a winning nickname can remain in the result. Changing your profile name affects future groups. Leaving every group still keeps your guest profile. Tap your avatar → **Account & privacy** → **Delete account**, then type **DELETE** to confirm permanent deletion. You can also open the web deletion screen at `/?delete=1` on the game host with a session or one-time recovery code. **Exit practice & delete game** erases the separate practice session and its game. Uninstalling alone leaves server records in place. See the game policy for retained shared results, transaction records and recovery copies.
 
+**Optional ads.** Review the [staged rewarded-ad configuration](rewarded.md) for ad-enabled builds, including test builds. The default configuration excludes the native ad SDK.
+
 ## Store questionnaire worksheet
 
 Treat the server records below as collected and linked to a player ID. A random identifier and a nameless ballot still allow the service to connect events to a player. Check the final answers against [Apple’s App Privacy definitions](https://developer.apple.com/app-store/app-privacy-details/) and [Google Play’s Data safety definitions](https://support.google.com/googleplay/android-developer/answer/10787469).

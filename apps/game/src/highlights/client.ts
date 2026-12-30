@@ -1,9 +1,15 @@
-import type { Highlight, HighlightAction, HighlightResponse, ShareCard } from '@fimb/contracts';
+import type {
+  Highlight,
+  HighlightAction,
+  HighlightResponse,
+  ShareCard,
+  ShopView,
+} from '@fimb/contracts';
 
 export type HighlightsRequest = (
   path: string,
   body?: HighlightAction,
-) => Promise<HighlightResponse>;
+) => Promise<HighlightResponse | ShopView>;
 
 // Supply the current session's authenticated /v1 transport. Only server
 // responses can populate history or produce a card. Never persist this state.
@@ -11,6 +17,16 @@ export function highlightsClient(circleId: string, request: HighlightsRequest) {
   const path = `games/${encodeURIComponent(circleId)}/highlights`;
   const pending = new Set<string>();
   return {
+    async souvenir() {
+      try {
+        const shop = await request('shop');
+        if ('products' in shop && Array.isArray(shop.products))
+          return shop.products.includes('souvenir');
+      } catch {
+        // A missing or unavailable shop must leave the free postcard usable.
+      }
+      return undefined;
+    },
     async history() {
       const result = await request(path);
       if ('rounds' in result) return result;
@@ -42,7 +58,13 @@ export function highlightsClient(circleId: string, request: HighlightsRequest) {
       const result = await request(`${path}/${round.roundId}`, { kind: 'preview', includeLine });
       if (!('preview' in result)) throw new Error('Preview unavailable');
       const card = result.preview;
-      if (!includeLine || card.redacted) return { redacted: true };
+      if (
+        !includeLine ||
+        card.redacted !== false ||
+        card.prompt !== round.prompt ||
+        card.card !== round.winner.card
+      )
+        return { redacted: true };
       return { redacted: false, prompt: card.prompt, card: card.card };
     },
   };

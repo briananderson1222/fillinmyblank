@@ -91,3 +91,4 @@ export * from './billing.ts';
 export * from './diagnostics.ts';
 
 export * from './identity.ts';
+export type { RewardedClaim, RewardedStatus } from './ads.ts';

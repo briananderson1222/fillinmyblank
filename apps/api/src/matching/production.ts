@@ -66,14 +66,27 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
     const tx = await pool.connect();
     try {
       const soloRead = gate.access === 'bots' && !command;
-      const { rows } = await tx.query<{ id: string; practice: boolean; career?: BotCareer }>(
+      const { rows } = await tx.query<{
+        id: string;
+        practice: boolean;
+        career?: BotCareer;
+        linked?: boolean;
+      }>(
         soloRead
           ? `SELECT p.id,p.practice,b.career FROM sessions s JOIN players p ON p.id=s.player
           LEFT JOIN matching_bots b ON b.player=p.id WHERE s.digest=$1`
-          : 'SELECT p.id,p.practice FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1',
+          : gate.access === 'members'
+            ? `SELECT p.id,p.practice,EXISTS(SELECT FROM identities WHERE player=p.id) AS linked
+              FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1`
+            : 'SELECT p.id,p.practice FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1',
         [digest],
       );
       const actor = human(rows[0]).id;
+      if (gate.access === 'members' && !rows[0].linked)
+        throw new SocialError(
+          403,
+          'Connect an account in Account & privacy to use Quick play and parties.',
+        );
       if (gate.owner && actor !== gate.owner) throw new SocialError(403, 'Matching unavailable.');
       if (soloRead) {
         const view: MatchingView = { access: 'bots', queue: 'closed', games: [] };

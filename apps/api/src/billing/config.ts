@@ -34,14 +34,18 @@ export function configure(env: NodeJS.ProcessEnv) {
       (players.length <= 32 && players.every((player) => identifier.safeParse(player).success)),
   );
   function catalog(prefix: string) {
-    const pass = env[`BILLING_${prefix}_PASS`] ? id(`${prefix}_PASS`) : undefined;
+    const optional = (name: string) =>
+      env[`BILLING_${prefix}_${name}`] ? id(`${prefix}_${name}`) : undefined;
+    const pass = optional('PASS');
     const cutoff = pass ? setting('PASS_END') : undefined;
     if (cutoff) check(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(cutoff));
     return {
       mode: mode as 'live' | 'sandbox',
       pass,
       endsAt: cutoff ? Date.parse(cutoff) : undefined,
-      club: env[`BILLING_${prefix}_CLUB`] ? id(`${prefix}_CLUB`) : undefined,
+      club: optional('CLUB'),
+      supporter: optional('SUPPORTER'),
+      souvenir: optional('SOUVENIR'),
     };
   }
   const stores: Store[] = [];
@@ -80,5 +84,9 @@ export function configure(env: NodeJS.ProcessEnv) {
             : undefined,
       }),
     );
+  if (mode === 'live' && stores.some((s) => s.offers.some((o) => o.product === 'supporter'))) {
+    // Every buyer needs the bonus service, even when they never see a video.
+    check(env.ADS_MODE === 'live' && env.ADS_PLAYERS === 'all');
+  }
   return { stores, key, players };
 }

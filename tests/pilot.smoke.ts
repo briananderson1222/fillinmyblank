@@ -5,6 +5,7 @@ import type { HomeFeed, Session } from '@fimb/contracts';
 import { randomBytes } from 'node:crypto';
 import { api } from '../apps/api/src/http.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
+import { finish } from '../apps/api/src/identity/store.ts';
 import { identityRouter } from '../apps/api/src/identity/index.ts';
 import { pilot } from '../apps/api/src/pilot.ts';
 import { pilotDatabase } from './pilot-fixture.ts';
@@ -88,6 +89,75 @@ test(
     await button(page, 'End bot table').click();
     await expect(button(page, 'Play with 4 bots')).toBeVisible();
     await expect(button(page, 'Join (humans only)')).toHaveCount(0);
+  },
+);
+
+test(
+  'linked quick play starts people-only on every opt-in and keeps safety separate from answers',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool, { MATCHING_PLAYERS: 'consenting', MATCHING_QUEUE: 'enabled' });
+    const { context, button } = await pilotBrowser(t, () => app);
+    async function player() {
+      const session = await finish(
+        pool,
+        {
+          provider: 'email',
+          platform: 'web',
+          intent: 'signIn',
+          player: null,
+          bearer: null,
+          sealed: null,
+          nonce: 'synthetic',
+          expires: String(Date.now() + 60000),
+        },
+        crypto.randomUUID(),
+        Date.now,
+        { createIfMissing: true },
+      );
+      if (!session) throw new Error('Missing test session');
+      return session.token;
+    }
+    const page = await context.newPage();
+    await page.addInitScript(
+      (token) => sessionStorage.setItem('fimb.guest.v1', token),
+      await player(),
+    );
+    await page.goto('https://fillinmyblank.com/');
+    const click = (label: string) => button(page, label).click();
+    await click('Quick play & parties');
+    const fill = page.getByRole('switch', { name: 'Allow bot fill' });
+    await expect(fill).not.toBeChecked();
+    await fill.click();
+    await click('Join (bots OK)');
+    await click('Leave quick play');
+    await expect(fill).not.toBeChecked();
+    await click('Join (humans only)');
+    await click('Pick a blank');
+    await page.locator('[aria-pressed]').first().click();
+    await click('Post my blank');
+    await expect(page.getByText(/waiting for a match/i)).toBeVisible();
+    for (let i = 0; i < 2; i++) {
+      const result = await app.request('/v1/matching', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${await player()}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'optIn', botFill: false }),
+      });
+      expect(result.status).toBe(200);
+    }
+    await click('Refresh match');
+    await expect(page.getByText(/3 human players/)).toBeVisible();
+    await click('Player 2');
+    await click('Report unsafe behavior');
+    await expect(page.getByText('Report saved.')).toBeVisible();
+    await click('Player 2');
+    await click('Block Player 2');
+    await expect(page.getByText('Player blocked.')).toBeVisible();
+    await click('Lobby');
+    await click('Leave quick play');
+    await expect(button(page, 'Join (humans only)')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
   },
 );
 

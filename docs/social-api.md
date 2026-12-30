@@ -41,6 +41,10 @@ Choose **Play together** on one or more accepted friends, name the new game and 
 
 On PostgreSQL, open **Winning moments** for a group to react or filter private saved moments among the eight most recent results. **Preview share card** starts with a punchline-free image. Only standard-deck lines with unanimous member permission at the verdict and at preview/export can be included. Choosing **Allow line sharing** affects only your own membership in this group. You can turn it off again. Sharing a line also requires **Include winning line** and an explicit export action. Leave and rejoin resets consent. Local rendering excludes names, group details, identifiers and URLs. The browser passes a PNG to Web Share or offers an explicit download. Native builds capture just the illustration and text into a temporary PNG and remove it after the system sheet closes, allowing a one-minute read window on Android. Crashes can leave a temporary file in OS cache. Other apps and recipients may keep copies.
 
+After the reveal, **Preview share card** opens on the free Classic frame. The panel reads `GET /v1/shop` once per preview. If the current player’s `products` includes `souvenir`, they can choose **High Tide**, **Starstruck** or **Encore**. The bubbles, shooting stars and stage lights play locally. Replay makes no requests. Reduced motion skips the animation. Each export is a still PNG, even during replay.
+
+A Souvenir export checks the shop again alongside the usual line permission check. If ownership is missing or unavailable, the panel switches to Classic and waits for a new export request. A changed or withdrawn line returns to the private caption. No frame changes sharing permissions. The frame choice lasts only for this preview.
+
 ## Verified links and web fallback
 
 Internal builds and private web hosts share only the invite code. Never derive an outgoing link from a server address. An existing same-origin link can still be pasted into the game. Both players need access to the same deployment.
@@ -78,3 +82,11 @@ The new flows reuse the same pool and add no idle work or media storage on the s
 ### Private avatar preference
 
 A human profile can save a built-in character with `PATCH /v1/profile`, for example `{"avatar":"miso"}`. Choose sprout, miso, sunny or pipkin. Omitting avatar preserves the current value. The optional field is returned by the owner's profile and home reads, including after recovery. It is omitted for older profiles with no choice. Ballots, contacts and circle state never include it. Migration 180 adds a nullable column under existing player permissions. Removing the player erases it. No files, image URLs or extra home queries are involved.
+
+### Optional local portrait
+
+A linked player can open **Profile & invites → Choose photo**, adjust the square crop and select **Use photo**. **Cancel crop** leaves the old choice intact. **Remove photo** restores the illustrated avatar. Only the owner's home button and profile show the photo. The existing **Save avatar** action still sends only a character ID.
+
+On iOS and Android the system picker supplies one image without a general photo library, camera or microphone grant. The app processes only the picker's local cache copy. Web uses a file input, ImageBitmap and canvas. The input limit is 12 MiB. The app redraws the selected pixels as a 192 × 192 JPEG of at most 48 KiB, discarding source metadata. Only a confirmed crop and its owner ID are saved in the app's purgeable cache or the current browser tab's session storage. Removing it, signing out, disconnecting, deleting the account or detecting an expired session clears the local record. Another device cannot erase an offline copy remotely. The original stays in the player's library.
+
+There are no photo requests, remote image URLs, additional database queries, telemetry fields, server storage or background jobs. The native implementation uses Expo SDK 58's MIT-licensed image picker and image manipulator with the MIT-licensed Expo image loader. Recheck system picker cancellation, interrupted picks, orientation and cache cleanup on both native platforms before release. The [browser tests](../tests/home.smoke.ts) use generated pixels and intercepted API responses.

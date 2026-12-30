@@ -1,4 +1,5 @@
 import type { GroupPacks, ShopCommand, ShopView } from '@fimb/contracts';
+import { giftAt, giftSource } from './gifts.ts';
 import { accessiblePacks, badges, products } from './catalog.ts';
 import type { Receipt, ShopStore } from './store.ts';
 
@@ -53,10 +54,17 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
     return { packs: accessiblePacks(await store.activeProducts(players, clock())) };
   }
 
-  async function view(playerId: string): Promise<ShopView> {
-    const wallet = await store.wallet(playerId);
-    const products = await store.activeProducts([playerId], clock());
-    return { ...wallet, badges, products, packs: accessiblePacks(products) };
+  async function view(playerId: string, now = clock()): Promise<ShopView> {
+    const gift = giftAt(now);
+    const { awardedAmount, ...wallet } = await store.wallet(playerId, giftSource(gift.day));
+    const products = await store.activeProducts([playerId], now);
+    return {
+      ...wallet,
+      gift: { ...gift, coins: awardedAmount ?? gift.coins, claimed: awardedAmount !== undefined },
+      badges,
+      products,
+      packs: accessiblePacks(products),
+    };
   }
 
   return {
@@ -70,6 +78,13 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
     async shop(playerId: string, command?: ShopCommand) {
       await requirePlayer(playerId);
       if (!command) return view(playerId);
+      if (command.kind === 'gift') {
+        const now = clock();
+        const gift = giftAt(now);
+        if (gift.day !== command.day) throw new ShopError('A new gift is ready. Refresh the shop.');
+        await store.award(playerId, gift.coins, giftSource(gift.day));
+        return view(playerId, now);
+      }
       const item = badges.find((b) => b.id === command.itemId);
       if (command.itemId !== null && !item)
         throw new ShopError('That item isn’t in the shop anymore.', 400);
@@ -113,7 +128,7 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         !validId(r.playerId) ||
         typeof r.refunded !== 'boolean' ||
         (expectedPlayerId !== undefined && r.playerId !== expectedPlayerId) ||
-        (product.kind === 'pack'
+        (product.kind === 'pack' || product.kind === 'unlock'
           ? r.expiresAt !== null
           : r.expiresAt === null || !Number.isSafeInteger(r.expiresAt) || r.expiresAt <= 0)
       )

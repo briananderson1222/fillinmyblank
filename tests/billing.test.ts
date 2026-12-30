@@ -9,6 +9,7 @@ import { stripeStore } from '../apps/api/src/billing/stripe.ts';
 import { references, type Store } from '../apps/api/src/billing/store.ts';
 import { pilot } from '../apps/api/src/pilot.ts';
 import { hash } from '../apps/api/src/social/router.ts';
+import { prices } from '../apps/game/src/billing/store.web.ts';
 import { pilotDatabase } from './pilot-fixture.ts';
 
 const config = {
@@ -42,6 +43,22 @@ test('each provider requires explicit sandbox configuration and a bounded player
   );
   assert.throws(() => configure({ ...env, BILLING_STRIPE_PASS: 'price_season' }));
   assert.throws(() => configure({ ...env, BILLING_STRIPE_CLUB: config.price }));
+  assert.deepEqual(sandbox(env)?.stores[0].offers, [{ product: 'detour-pack', sku: config.price }]);
+  const extras = {
+    BILLING_STRIPE_SUPPORTER: 'price_adfree',
+    BILLING_STRIPE_SOUVENIR: 'price_frames',
+  };
+  const paid = { ...live, ...extras, BILLING_STRIPE_SECRET: 'rk_live_fixture' };
+  assert.throws(() => configure(paid));
+  assert.throws(() => configure({ ...paid, ADS_MODE: 'live', ADS_PLAYERS: randomUUID() }));
+  assert.ok(configure({ ...paid, ADS_MODE: 'live', ADS_PLAYERS: 'all' }));
+  assert.deepEqual(sandbox({ ...env, ...extras })?.stores[0].offers.slice(1), [
+    { product: 'supporter', sku: 'price_adfree' },
+    { product: 'souvenir', sku: 'price_frames' },
+  ]);
+  assert.throws(() =>
+    configure({ ...env, ...extras, BILLING_STRIPE_SOUVENIR: extras.BILLING_STRIPE_SUPPORTER }),
+  );
   assert.deepEqual(sandbox({ ...env, BILLING_STRIPE: 'live' })?.stores, []);
   assert.deepEqual(
     sandbox(env)?.stores.map((s) => s.id),
@@ -58,12 +75,72 @@ test('each provider requires explicit sandbox configuration and a bounded player
     assert.throws(() => sandbox({ ...env, ...invalid }));
 });
 
-function checkoutFixture() {
+test('Stripe uses fetch without telemetry, shares price reads and keeps unpriced products restorable', async (t) => {
+  const paths: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const { origin, pathname } = new URL(url);
+    assert.equal(origin, 'https://api.stripe.com');
+    assert.equal(init.method, 'GET');
+    assert.equal(new Headers(init.headers).has('x-stripe-client-telemetry'), false);
+    paths.push(pathname);
+    if (pathname === '/v1/account') return Response.json({ id: config.accountId });
+    const id = pathname.split('/').at(-1);
+    return Response.json({
+      id,
+      livemode: false,
+      active: true,
+      type: 'one_time',
+      currency: 'usd',
+      unit_amount: id === 'price_adfree' ? 399 : 125,
+    });
+  });
+  const store = stripeStore({ ...config, supporter: 'price_adfree', souvenir: 'price_wrong' });
+  assert.ok(store.pricedOffers && store.checkout);
+  const [offers, other] = await Promise.all([store.pricedOffers(), store.pricedOffers()]);
+  assert.deepEqual(offers, other);
+  assert.deepEqual(paths.sort(), [
+    '/v1/account',
+    '/v1/prices/price_adfree',
+    '/v1/prices/price_fixture',
+    '/v1/prices/price_wrong',
+  ]);
+  assert.deepEqual(offers[1].price, { amount: 399, currency: 'usd' });
+  assert.equal(offers[2].product, 'souvenir');
+  assert.equal(offers[2].price, undefined);
+  await assert.rejects(store.checkout(randomUUID(), 'souvenir'));
+  assert.equal(paths.length, 6);
+  const labels = await prices({ appId: config.appId, binding: randomUUID(), offers });
+  assert.equal(
+    labels.price_adfree,
+    (3.99).toLocaleString(undefined, { style: 'currency', currency: 'USD' }),
+  );
+  assert.equal(labels.price_wrong, undefined);
+});
+
+test('web prices respect Stripe minor units and browser currency formatting', async () => {
+  for (const [currency, amount, value] of [
+    ['jpy', 600, 600],
+    ['isk', 55000, 550],
+    ['ugx', 370000, 3700],
+    ['eur', 399, 3.99],
+  ] as const) {
+    const labels = await prices({
+      binding: randomUUID(),
+      appId: config.appId,
+      offers: [{ product: 'supporter', sku: 'regional', price: { currency, amount } }],
+    });
+    assert.equal(labels.regional, value.toLocaleString(undefined, { style: 'currency', currency }));
+  }
+});
+
+function checkoutFixture(extra?: 'supporter' | 'souvenir') {
+  const amount = extra === 'supporter' ? 399 : extra === 'souvenir' ? 99 : 125;
+  const sku = extra ? `price_${extra}` : config.price;
   const price = {
-    id: config.price,
+    id: sku,
     type: 'one_time',
     active: true,
-    unit_amount: 125,
+    unit_amount: amount,
     currency: 'usd',
     livemode: false,
   };
@@ -72,7 +149,7 @@ function checkoutFixture() {
     livemode: false,
     paid: true,
     captured: true,
-    amount_captured: 125,
+    amount_captured: amount,
     currency: 'usd',
     payment_intent: intentId,
     refunded: false,
@@ -88,14 +165,14 @@ function checkoutFixture() {
     status: 'complete',
     payment_status: 'paid',
     client_reference_id: '',
-    amount_total: 125,
+    amount_total: amount,
     currency: 'usd',
-    line_items: { has_more: false, data: [{ quantity: 1, price, amount_total: 125 }] },
+    line_items: { has_more: false, data: [{ quantity: 1, price, amount_total: amount }] },
     payment_intent: {
       id: intentId,
       livemode: false,
       status: 'succeeded',
-      amount_received: 125,
+      amount_received: amount,
       currency: 'usd',
       latest_charge: charge,
     },
@@ -108,7 +185,10 @@ function checkoutFixture() {
     checkout: {
       sessions: {
         create: async (input: Stripe.Checkout.SessionCreateParams) => {
-          assert.deepEqual(input.line_items, [{ price: config.price, quantity: 1 }]);
+          assert.equal(input.mode, 'payment');
+          assert.match(input.integration_identifier ?? '', /^fillinmyblank_web_[a-z]{8}$/);
+          assert.equal(input.currency, price.currency);
+          assert.deepEqual(input.line_items, [{ price: sku, quantity: 1 }]);
           assert.equal(input.success_url, 'https://game.test/');
           assert.equal(input.cancel_url, input.success_url);
           assert.ok(input.client_reference_id);
@@ -124,7 +204,7 @@ function checkoutFixture() {
     },
     webhooks,
   } as unknown as Stripe;
-  const store = stripeStore(config, client);
+  const store = stripeStore(extra ? { ...config, [extra]: sku } : config, client);
   function event(refund = false, live = false, offset = 0) {
     const body = JSON.stringify({
       object: 'event',
@@ -320,6 +400,80 @@ test(
     await pool.query('DELETE FROM players WHERE id=$1', [a.id]);
     assert.deepEqual((await refs.list(bound)).handles, []);
     assert.equal((await post(restore)).status, 401);
+  },
+);
+
+test(
+  'personal unlocks survive restore without sharing packs or granting coins, and refunds are terminal',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    for (const product of ['supporter', 'souvenir'] as const) {
+      const player = randomUUID(),
+        token = randomUUID();
+      await pool.query("INSERT INTO players(id,name) VALUES ($1,'Player')", [player]);
+      await pool.query('INSERT INTO sessions(digest,player) VALUES ($1,$2)', [
+        await hash(token),
+        player,
+      ]);
+      const { store, price, session, charge, event } = checkoutFixture(product);
+      const app = pilot(pool).route(
+        '/',
+        routes(pool, { key: randomBytes(32), players: [player], stores: [store] }),
+      );
+      const headers = { authorization: `Bearer ${token}` };
+      const path = '/v1/billing/stripe';
+      const send = (body: object) =>
+        app.request(path, { headers, method: 'POST', body: JSON.stringify(body) });
+      const shop = async () =>
+        (await (await app.request('/v1/shop', { headers })).json()) as ShopView;
+      const options = (await (await app.request(path, { headers })).json()) as BillingOptions;
+      assert.deepEqual(options.offers.find((o) => o.product === product)?.price, {
+        amount: product === 'supporter' ? 399 : 99,
+        currency: 'usd',
+      });
+      const checkout = { kind: 'checkout', product };
+      assert.deepEqual(await (await send(checkout)).json(), { url: session.url });
+      assert.deepEqual((await shop()).products, []);
+      const restore = { kind: 'restore' };
+      const paid = price.unit_amount;
+      function setAmount(amount: number) {
+        price.unit_amount = amount;
+        session.line_items.data[0].amount_total = amount;
+        session.amount_total = amount;
+        session.payment_intent.amount_received = amount;
+        charge.amount_captured = amount;
+      }
+      setAmount(1);
+      assert.deepEqual(await (await send(restore)).json(), { checked: 0, failed: 1 });
+      assert.deepEqual((await shop()).products, []);
+      setAmount(paid);
+      assert.deepEqual(await (await send(restore)).json(), { checked: 1, failed: 0 });
+      const owned = await shop();
+      assert.deepEqual(owned.products, [product]);
+      assert.deepEqual(owned.packs, []);
+      assert.equal(owned.balance, 0);
+      assert.equal((await send(checkout)).status, 400);
+      assert.deepEqual(
+        (
+          await pool.query('SELECT product,expires_at FROM shop_receipt WHERE player_id=$1', [
+            player,
+          ])
+        ).rows,
+        [{ product, expires_at: null }],
+      );
+      charge.refunded = true;
+      charge.amount_refunded = price.unit_amount;
+      assert.equal(
+        (await app.request('/webhooks/stripe', { method: 'POST', ...event(true) })).status,
+        204,
+      );
+      assert.deepEqual((await shop()).products, []);
+      charge.refunded = false;
+      charge.amount_refunded = 0;
+      assert.equal((await send(restore)).status, 200);
+      assert.deepEqual((await shop()).products, []);
+    }
   },
 );
 
@@ -526,3 +680,27 @@ test(
     assert.equal((await pool.query('SELECT FROM billing_reference')).rowCount, 0);
   },
 );
+
+test('Stripe ignores standalone service invoices, other apps and unsettled sessions', async () => {
+  const { store, session } = checkoutFixture();
+  const webhooks = new Stripe(config.secret).webhooks;
+  const send = async (type: string, object: object) => {
+    const body = JSON.stringify({ object: 'event', type, livemode: false, data: { object } });
+    const signature = webhooks.generateTestHeaderString({
+      payload: body,
+      secret: config.webhookSecret,
+    });
+    assert.ok(store.webhook);
+    return store.webhook(body, signature);
+  };
+  assert.equal(await send('invoice.paid', { parent: null }), null);
+  assert.equal(
+    await send('checkout.session.completed', { ...session, metadata: { appId: 'different' } }),
+    null,
+  );
+  assert.equal(
+    await send('checkout.session.completed', { ...session, payment_status: 'unpaid' }),
+    null,
+  );
+  assert.equal(await send('checkout.session.async_payment_succeeded', session), session.id);
+});
