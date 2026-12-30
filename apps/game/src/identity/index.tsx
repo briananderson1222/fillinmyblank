@@ -53,6 +53,7 @@ function useProviders(load: boolean) {
     };
   }, [load, failed, options]);
   return {
+    loading: !options && !failed,
     providers: options?.providers ?? [],
     retry: failed ? (
       <Pressable
@@ -76,10 +77,11 @@ type Entry = Props & { returnOnly?: boolean; invite?: string };
 function Methods({
   session,
   providers,
-  link = false,
+  link,
   returnOnly = false,
   invite,
-}: Entry & IdentityOptions & { link?: boolean }) {
+}: Entry & IdentityOptions & { link?: 'profile' | 'quickPlay' }) {
+  const quickPlay = link === 'quickPlay';
   const [email, setEmail] = useState(false);
   const act = (provider: Provider) =>
     link
@@ -94,11 +96,13 @@ function Methods({
       {link && (
         <>
           <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-            Keep this profile
+            {quickPlay ? 'Quick play & parties' : 'Keep this profile'}
           </Text>
           <Text style={s.light}>
-            Connect your account to keep your games across devices. This replaces guest recovery
-            codes and resets push alerts on this device.
+            {quickPlay
+              ? 'Connect an account first. You’ll keep this profile and choose when to join.'
+              : 'Connect your account to keep your games across devices.'}{' '}
+            This replaces guest recovery codes and resets push alerts on this device.
           </Text>
         </>
       )}
@@ -130,7 +134,7 @@ function Methods({
             session={session}
             intent={link ? 'link' : 'signIn'}
             returnOnly={returnOnly}
-            cancel={link ? undefined : () => setEmail(false)}
+            cancel={link && !quickPlay ? undefined : () => setEmail(false)}
           />
         ) : (
           <View style={[s.actionRow, { columnGap: 12 }]}>
@@ -180,6 +184,21 @@ export function SignIn(props: Entry) {
   return providers.length ? <Methods {...props} providers={providers} /> : retry;
 }
 
+export function QuickPlayLink({ session }: Props) {
+  const { providers, retry, loading } = useProviders(true);
+  if (providers.length) return <Methods session={session} providers={providers} link="quickPlay" />;
+  return (
+    <>
+      <Text style={s.light} accessibilityLiveRegion="polite">
+        {loading
+          ? 'Loading sign-in options…'
+          : 'Quick play needs a connected account. Sign-in is unavailable right now.'}
+      </Text>
+      {retry}
+    </>
+  );
+}
+
 export function SaveSeat({ session }: Props) {
   const { providers } = useProviders(true);
   const [connecting, setConnecting] = useState(false);
@@ -187,7 +206,7 @@ export function SaveSeat({ session }: Props) {
   return (
     <View style={{ gap: 6 }}>
       {connecting ? (
-        <Methods link session={session} providers={providers} />
+        <Methods link="profile" session={session} providers={providers} />
       ) : (
         <Text style={[s.light, { textAlign: 'center' }]}>
           {Platform.OS === 'web'
@@ -225,7 +244,7 @@ export function Connections({ session }: Props) {
         </Text>
       )}
       {confirm === 'link' ? (
-        <Methods session={session} providers={providers} link />
+        <Methods session={session} providers={providers} link="profile" />
       ) : confirm === 'disconnect' && provider ? (
         <>
           <Text style={s.light}>

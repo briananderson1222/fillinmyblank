@@ -130,13 +130,16 @@ test(
     const a = await create(),
       b = await create();
     const { token } = a;
+    assert.ok(!('quickPlayRequiresLink' in (await home(token))));
     await match(token, undefined, 404);
     enable({ ...bots, MATCHING_QUEUE: 'enabled' });
     assert.equal((await home(token)).pilot?.matching, false);
     await match(token, start, 404);
     const owner = { MATCHING_PLAYERS: `owner:${a.id}`, MATCHING_QUEUE: 'owner' };
     enable(owner);
-    assert.deepEqual((await home(token)).pilot, { matching: true, bots: true });
+    const ownerHome = await home(token);
+    assert.deepEqual(ownerHome.pilot, { matching: true, bots: true });
+    assert.ok(!('quickPlayRequiresLink' in ownerHome));
     assert.deepEqual((await home(b.token)).pilot, { matching: false });
     await match(b.token, start, 403);
     await match(token, join, 403);
@@ -148,6 +151,9 @@ test(
       201,
     );
     enable(bots);
+    const botHome = await home(token);
+    assert.deepEqual(botHome.pilot, { matching: true, bots: true });
+    assert.ok(!('quickPlayRequiresLink' in botHome));
     await match(practice.token, start, 403);
     assert.equal((await match(b.token)).games.length, 0);
     const initial = await match(token, start);
@@ -234,6 +240,9 @@ test(
     const { pool, match, enable, guest, identity, home, request } = await fixture(t);
     const a = await guest();
     enable(members);
+    const guestHome = await home(a.token);
+    assert.deepEqual(guestHome.pilot, { matching: true });
+    assert.equal(guestHome.quickPlayRequiresLink, true);
     assert.deepEqual(await request('', 'identity'), { providers: [] });
     for (const command of [
       undefined,
@@ -252,7 +261,11 @@ test(
     const linked = await identity(a.token, 'link');
     assert.ok(linked);
     await match(a.token, join, 401);
-    assert.equal((await home(linked.token)).pilot?.matching, true);
+    const linkedHome = await home(linked.token);
+    assert.deepEqual(linkedHome.pilot, { matching: true });
+    assert.ok(!('quickPlayRequiresLink' in linkedHome));
+    assert.equal(linkedHome.profile.id, a.id);
+    assert.deepEqual(linkedHome.games, guestHome.games);
     const initial = await match(linked.token);
     assert.equal(initial.access, 'members');
     assert.equal(initial.quick, undefined);
@@ -270,8 +283,12 @@ test(
     await match(linked.token, undefined, 401);
     await match(disconnected.token, undefined, 403);
     enable({ ...members, MATCHING_QUEUE: 'paused' });
+    assert.equal((await home(disconnected.token)).quickPlayRequiresLink, true);
     await match(disconnected.token, join, 403);
     enable({ MATCHING_PLAYERS: a.id, MATCHING_QUEUE: 'available' });
+    const testerHome = await home(disconnected.token);
+    assert.deepEqual(testerHome.pilot, { matching: true });
+    assert.ok(!('quickPlayRequiresLink' in testerHome));
     assert.ok((await match(disconnected.token, join)).quick);
   },
 );
@@ -729,7 +746,8 @@ test(
     dispatch = bundledWorker(t, url, members);
     await call('matching', token, undefined, 403);
     await call('matching', token, join, 403);
-    const { profile } = await call<HomeFeed>('home', token);
+    const { profile, quickPlayRequiresLink } = await call<HomeFeed>('home', token);
+    assert.equal(quickPlayRequiresLink, true);
     const linked = await finish(
       pool,
       {
@@ -748,6 +766,7 @@ test(
     );
     assert.ok(linked);
     await call('matching', token, join, 401);
+    assert.ok(!('quickPlayRequiresLink' in (await call<HomeFeed>('home', linked.token))));
     const lobby = await call<MatchingView>('matching', linked.token);
     assert.equal(lobby.access, 'members');
     assert.equal(lobby.quick, undefined);

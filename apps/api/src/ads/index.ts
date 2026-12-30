@@ -36,9 +36,9 @@ const grant = `WITH actor AS (${actor}), receipt AS (
   ), wallet AS (
     INSERT INTO shop_wallet(player_id, balance) SELECT player_id, amount FROM credit
     ON CONFLICT (player_id) DO UPDATE SET balance=shop_wallet.balance + excluded.balance
-  ) SELECT allowed, claimed, supporter FROM actor`;
+  ) SELECT id, allowed, claimed, supporter FROM actor`;
 
-type Actor = { allowed: boolean; claimed: boolean; supporter: boolean };
+type Actor = { id: string; allowed: boolean; claimed: boolean; supporter: boolean };
 
 export function adsRouter(
   pool: Pool,
@@ -64,7 +64,7 @@ export function adsRouter(
     const { digest, issued, transaction } = callback;
     await pool.query(grant, [
       digest,
-      config.players,
+      [...config.reviewed.keys()],
       source(issued),
       clock(),
       await hash(transaction),
@@ -92,9 +92,14 @@ export function adsRouter(
     if (!player) return c.json({ error: 'Session not found' }, 401);
 
     const adUnit = platform === 'web' ? undefined : config.units[platform];
+    const treatment =
+      player.allowed && !player.supporter && adUnit && c.req.query('review') === '1'
+        ? config.reviewed.get(player.id)
+        : undefined;
     if (!post)
       return c.json({
-        eligible: player.allowed && !player.supporter && !!adUnit && !player.claimed,
+        eligible: !!treatment && !player.claimed,
+        treatment,
         claimed: player.claimed,
         coins,
         mode: config.mode,
@@ -103,8 +108,9 @@ export function adsRouter(
     if (!player.allowed) return c.json({ error: 'Bonus unavailable.' }, 403);
     if (player.supporter) return c.body(null, 204);
     if (!adUnit) return c.notFound();
+    if (!treatment) return c.json({ error: 'Bonus unavailable.' }, 403);
     if (player.claimed) return c.json({ error: 'Bonus already claimed.' }, 409);
-    return c.json(issue(config, adUnit, digest, now));
+    return c.json({ ...issue(config, adUnit, digest, now), treatment });
   };
   app.get('/v1/ads/status', bonus);
   app.post('/v1/ads/claim', bonus);

@@ -8,6 +8,7 @@ import { postgres } from '../apps/api/src/postgres.ts';
 import { finish } from '../apps/api/src/identity/store.ts';
 import { identityRouter } from '../apps/api/src/identity/index.ts';
 import { pilot } from '../apps/api/src/pilot.ts';
+import { productionMatches } from '../apps/api/src/matching/production.ts';
 import { pilotDatabase } from './pilot-fixture.ts';
 
 async function pilotBrowser(t: TestContext, getApp: () => ReturnType<typeof pilot>) {
@@ -565,50 +566,132 @@ test(
   },
 );
 
+async function emailFixture(t: TestContext, matching = false) {
+  const pool = await pilotDatabase(t);
+  let now = Date.now();
+  const clock = () => now;
+  const app = api(postgres(pool), false, clock, matching ? ['*'] : []);
+  if (matching) app.route('/v1/matching', productionMatches(pool, { access: 'members' }, clock));
+  const settings = {
+    IDENTITY_API_ORIGIN: 'https://api.fillinmyblank.com',
+    IDENTITY_WEB_ORIGIN: 'https://fillinmyblank.com',
+    IDENTITY_EMAIL_KEY: randomBytes(32).toString('base64url'),
+    IDENTITY_EMAIL_FROM: 'game@example.invalid',
+    RESEND_API_KEY: 're_synthetic_delivery_fixture',
+    GOOGLE_CLIENT_ID: 'game.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'synthetic',
+    APPLE_SERVICE_ID: 'com.example.game',
+    APPLE_KEY_ID: 'fixture',
+    APPLE_TEAM_ID: 'fixture',
+    APPLE_PRIVATE_KEY: 'fixture',
+  };
+  let delivered = '';
+  app.route(
+    '/v1/identity',
+    identityRouter(pool, settings, clock, async (url, init) => {
+      expect(url).toBe('https://api.resend.com/emails');
+      const message = JSON.parse(String(init.body));
+      expect(message.to).toEqual(['player@example.invalid']);
+      delivered = message.text.match(/\b\d{8}\b/)?.[0] ?? '';
+      return Response.json({ id: 'test' });
+    }),
+  );
+  return {
+    app,
+    settings,
+    code: () => delivered,
+    advance: () => {
+      now += 61000;
+    },
+  };
+}
+
+test(
+  'Quick play links a guest in place before loading the lobby and waits for consent',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const { app, settings, code } = await emailFixture(t, true);
+    const { context, button } = await pilotBrowser(t, () => app);
+    const page = await context.newPage();
+    const calls: string[] = [];
+    page.on('request', (r) => {
+      const path = new URL(r.url()).pathname;
+      if (path.startsWith('/v1/') && r.method() !== 'OPTIONS') calls.push(r.method() + ' ' + path);
+    });
+    const click = (name: string | RegExp) => button(page, name).click();
+    await page.goto(settings.IDENTITY_WEB_ORIGIN);
+    await expect(button(page, 'Sign in with email')).toBeVisible();
+    await click(/Play with friends/);
+    await page.getByPlaceholder('Your nickname').fill('Laurel');
+    calls.length = 0;
+    const initial = page.waitForResponse('**/v1/home');
+    await click(/Start a game/);
+    const guest = (await (await initial).json()) as HomeFeed;
+    await expect(button(page, 'Quick play & parties')).toBeVisible();
+    expect(calls.filter((c) => c !== 'POST /v1/activity/visit')).toEqual([
+      'POST /v1/sessions',
+      'GET /v1/home',
+    ]);
+    await click('Quick play & parties');
+    await expect(page.getByText(/choose when to join/)).toBeVisible();
+    for (const name of [
+      'Sign in with Apple',
+      'Sign in with Google',
+      'Connect with email',
+      'All games',
+    ]) {
+      const control = button(page, name);
+      await expect(control).toBeVisible();
+      const box = await control.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(48);
+      expect(box?.width).toBeLessThan(120);
+    }
+    await click('All games');
+    await click('Quick play & parties');
+    await click('Connect with email');
+    await page.getByLabel('Email address').fill('player@example.invalid');
+    const start = page.waitForRequest('**/v1/identity/start');
+    await click('Send code');
+    expect((await start).postDataJSON().intent).toBe('link');
+    const input = page.getByLabel('Email verification code');
+    await expect(input).toBeVisible();
+    await input.fill(code());
+    expect(calls.filter((c) => c.endsWith('/matching'))).toEqual([]);
+    const restored = page.waitForResponse('**/v1/home');
+    await click('Connect email');
+    const feed = (await (await restored).json()) as HomeFeed;
+    expect(feed.profile.id).toBe(guest.profile.id);
+    expect(feed.profile.provider).toBe('email');
+    expect(feed.games[0].circleId).toBe(guest.games[0].circleId);
+    await expect(button(page, 'Join (humans only)')).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Allow bot fill' })).not.toBeChecked();
+    expect(calls.filter((c) => c.endsWith('/matching'))).toEqual(['GET /v1/matching']);
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await click('All games');
+    await expect(button(page, 'Laurel Profile & invites')).toBeVisible();
+    await page.reload();
+    await expect(button(page, 'Quick play & parties')).toBeVisible();
+    expect(calls.filter((c) => c.endsWith('/matching'))).toHaveLength(1);
+  },
+);
+
 test(
   'email codes restore the same player and require fresh verification for deletion',
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {
-    const pool = await pilotDatabase(t);
-    let now = Date.now();
-    const clock = () => now;
-    const app = api(postgres(pool), false, clock, []);
-    const settings = {
-      IDENTITY_API_ORIGIN: 'https://api.fillinmyblank.com',
-      IDENTITY_WEB_ORIGIN: 'https://fillinmyblank.com',
-      IDENTITY_EMAIL_KEY: randomBytes(32).toString('base64url'),
-      IDENTITY_EMAIL_FROM: 'game@example.invalid',
-      RESEND_API_KEY: 're_synthetic_delivery_fixture',
-      GOOGLE_CLIENT_ID: 'game.apps.googleusercontent.com',
-      GOOGLE_CLIENT_SECRET: 'synthetic',
-      APPLE_SERVICE_ID: 'com.example.game',
-      APPLE_KEY_ID: 'fixture',
-      APPLE_TEAM_ID: 'fixture',
-      APPLE_PRIVATE_KEY: 'fixture',
-    };
-    let delivered = '';
-    app.route(
-      '/v1/identity',
-      identityRouter(pool, settings, clock, async (url, init) => {
-        expect(url).toBe('https://api.resend.com/emails');
-        const message = JSON.parse(String(init.body));
-        expect(message.to).toEqual(['player@example.invalid']);
-        delivered = message.text.match(/\b\d{8}\b/)?.[0] ?? '';
-        return Response.json({ id: 'test' });
-      }),
-    );
+    const { app, settings, code: delivered, advance } = await emailFixture(t);
     const { context, button } = await pilotBrowser(t, () => app);
     const page = await context.newPage();
     await page.goto(settings.IDENTITY_WEB_ORIGIN);
     const click = (name: string | RegExp) => button(page, name).click();
     const code = page.getByLabel('Email verification code');
     async function send() {
-      now += 61000;
+      advance();
       await page.getByLabel('Email address').fill('Player@example.invalid');
       await click('Send code');
       await expect(code).toBeVisible();
-      expect(delivered).toHaveLength(8);
-      await code.fill(delivered);
+      expect(delivered()).toHaveLength(8);
+      await code.fill(delivered());
     }
     const email = button(page, 'Sign in with email');
     await expect(email).toBeVisible();
@@ -617,10 +700,10 @@ test(
     expect(box?.y).toEqual((await button(page, 'Sign in with Google').boundingBox())?.y);
     await email.click();
     await send();
-    await code.fill(delivered === '00000000' ? '11111111' : '00000000');
+    await code.fill(delivered() === '00000000' ? '11111111' : '00000000');
     await click('Sign in');
     await expect(page.getByRole('alert')).toContainText('Check your code');
-    await code.fill(delivered);
+    await code.fill(delivered());
     await click('Sign in');
     const profile = button(page, /Profile & invites/);
     await expect(profile).toBeVisible();

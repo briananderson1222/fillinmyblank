@@ -76,7 +76,12 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   t.after(() => pool.end());
   await migrate(pool);
   let queries = 0;
-  const app = api(postgres(pool, () => queries++));
+  const app = api(
+    postgres(pool, () => queries++),
+    false,
+    Date.now,
+    ['*'],
+  );
   async function send<T>(path: string, token: string, body?: unknown): Promise<T> {
     const response = await app.request(`/v1/${path}`, {
       method: body ? 'POST' : 'GET',
@@ -118,6 +123,7 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   queries = 0;
   const page = await send<HomeFeed>('home?limit=8', token);
   assert.equal(queries, budget.inboxQueries);
+  assert.equal(page.quickPlayRequiresLink, true);
   assert.equal(page.profile.companion, 'miso');
   assert.equal(page.profile.frame, 'eclipse');
   assert.equal(JSON.stringify(page.games).includes('"companion"'), false);

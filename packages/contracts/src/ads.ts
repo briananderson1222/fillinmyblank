@@ -1,4 +1,5 @@
 export type RewardedStatus = {
+  treatment?: 'adult' | 'teen';
   eligible: boolean;
   claimed: boolean;
   coins: number;
@@ -6,4 +7,9 @@ export type RewardedStatus = {
   resetsAt: number;
 };
 
-export type RewardedClaim = { claim: string; adUnit: string; expiresAt: number };
+export type RewardedClaim = {
+  treatment: 'adult' | 'teen';
+  claim: string;
+  adUnit: string;
+  expiresAt: number;
+};

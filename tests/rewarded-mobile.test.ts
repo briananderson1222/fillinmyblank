@@ -19,12 +19,18 @@ const live = {
 } as const;
 const offer: RewardedStatus = {
   ...qa,
+  treatment: 'adult',
   eligible: true,
   claimed: false,
   coins: 2,
   resetsAt: Date.now() + 600000,
 };
-const ticket: RewardedClaim = { claim: 'opaque', adUnit: live.unit, expiresAt: Date.now() + 60000 };
+const ticket: RewardedClaim = {
+  treatment: 'adult',
+  claim: 'opaque',
+  adUnit: live.unit,
+  expiresAt: Date.now() + 60000,
+};
 
 test('only explicitly configured native builds can show an offer, never live in development', () => {
   assert.equal(supported(undefined, 'ios', false), undefined);
@@ -53,8 +59,8 @@ test('supporters receive a single server credit with no ad, including web', asyn
       calls.push('refresh');
     });
     assert.deepEqual(calls, [
-      [`ads/status?platform=${platform}`, 'session', undefined],
-      [`ads/claim?platform=${platform}`, 'session', {}],
+      [`ads/status?platform=${platform}&review=1`, 'session', undefined],
+      [`ads/claim?platform=${platform}&review=1`, 'session', {}],
       'refresh',
     ]);
   }
@@ -85,6 +91,8 @@ test('supporter path skips settled or changed entitlements and ignores late repl
 
 test('stale, unsupported, invalid or changed offers never load the SDK', async () => {
   for (const change of [
+    { treatment: undefined },
+    { treatment: 'teen' as const },
     { eligible: false },
     { claimed: true },
     { mode: 'live' as const },
@@ -160,6 +168,7 @@ test('live claims require matching units, a nonempty ticket, and time to show', 
   const status = { ...offer, mode: 'live' as const };
   for (const claim of [
     undefined,
+    { ...ticket, treatment: 'teen' as const },
     { ...ticket, claim: '' },
     { ...ticket, expiresAt: 1 },
     { ...ticket, adUnit: 'other' },

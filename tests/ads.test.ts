@@ -52,6 +52,10 @@ test('rewarded ads fail closed and separate demo units from live units', () => {
   assert.equal(configure({ ...live, ADS_IOS_UNIT: undefined })?.mode, 'live');
   for (const env of [
     { ...sample, ADS_PLAYERS: 'all' },
+    { ...live, ADS_VIDEO_REVIEW: 'all' },
+    { ...live, ADS_VIDEO_REVIEW: randomUUID() + ':unknown' },
+    { ...live, ADS_VIDEO_REVIEW: sample.ADS_PLAYERS + ':teen,' + sample.ADS_PLAYERS + ':adult' },
+    { ...sample, ADS_VIDEO_REVIEW: randomUUID() + ':teen' },
     { ...sample, ADS_ANDROID_UNIT: live.ADS_ANDROID_UNIT },
     { ...live, ADS_IOS_UNIT: sample.ADS_IOS_UNIT },
     { ...live, ADS_ANDROID_UNIT: live.ADS_IOS_UNIT },
@@ -126,9 +130,10 @@ async function setup(t: TestContext) {
     );
     return app;
   }
-  const app = router();
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const app = router({ ...live, ADS_VIDEO_REVIEW: ids.map((id) => id + ':adult').join(',') });
   async function player(linked = true, practice = false) {
-    const id = randomUUID(),
+    const id = ids.shift() ?? assert.fail('Missing test player'),
       token = randomUUID(),
       digest = await hash(token);
     await pool.query('INSERT INTO players(id,name,practice) VALUES ($1, $2, $3)', [
@@ -141,9 +146,9 @@ async function setup(t: TestContext) {
       await pool.query("INSERT INTO identities VALUES ($1,'email',$2)", [id, randomUUID()]);
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const status = (platform = 'android') =>
-      app.request(`/v1/ads/status?platform=${platform}`, { headers });
+      app.request(`/v1/ads/status?platform=${platform}&review=1`, { headers });
     const post = (platform = 'android', body: unknown = {}) =>
-      app.request(`/v1/ads/claim?platform=${platform}`, {
+      app.request(`/v1/ads/claim?platform=${platform}&review=1`, {
         headers,
         method: 'POST',
         body: JSON.stringify(body),
@@ -181,6 +186,42 @@ async function setup(t: TestContext) {
     },
   };
 }
+
+test(
+  'only reviewed accounts on updated clients can watch, independent of supporter credit',
+  db,
+  async (t) => {
+    const { player, router } = await setup(t);
+    const a = await player();
+    const status = '/v1/ads/status?platform=android';
+    const claim = '/v1/ads/claim?platform=android';
+    const read = async (app: ReturnType<typeof router>, route: string) =>
+      (await app.request(route, { headers: a.headers })).json();
+    const post = (app: ReturnType<typeof router>, route: string) =>
+      app.request(route, { headers: a.headers, method: 'POST', body: '{}' });
+    const closed = router();
+    const teen = router({ ...live, ADS_VIDEO_REVIEW: a.id + ':teen' });
+    for (const [api, query] of [
+      [closed, '&review=1'],
+      [teen, ''],
+    ] as const) {
+      const result = await read(api, status + query);
+      assert.equal(result.eligible, false);
+      assert.equal(result.treatment, undefined);
+      assert.equal((await post(api, claim + query)).status, 403);
+    }
+    const reviewed = await read(teen, status + '&review=1');
+    assert.equal(reviewed.eligible, true);
+    assert.equal(reviewed.treatment, 'teen');
+    const ticket = await (await post(teen, claim + '&review=1')).json();
+    assert.equal(ticket.treatment, 'teen');
+    await closed.request('/v1/ads/ssv?' + signed(ticket.claim));
+    assert.equal(await a.balance(), 0);
+    await a.supporter();
+    assert.equal((await post(closed, claim)).status, 204);
+    assert.equal(await a.balance(), 2);
+  },
+);
 
 test('AdMob setup can verify the URL without issuing a reward', db, async (t) => {
   const { pool, deliver } = await setup(t);
@@ -220,6 +261,7 @@ test(
     );
     assert.deepEqual(await (await status()).json(), {
       eligible: true,
+      treatment: 'adult',
       claimed: false,
       coins: 2,
       mode: 'live',
@@ -259,6 +301,7 @@ test(
     assert.equal(await b.balance(), 2);
     assert.deepEqual(await (await b.status()).json(), {
       eligible: true,
+      treatment: 'adult',
       claimed: false,
       coins: 2,
       mode: 'live',

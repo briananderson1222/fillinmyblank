@@ -32,6 +32,7 @@ export async function load(): Promise<Video> {
     RewardedAd,
     TestIds,
     MaxAdContentRating,
+    AgeRestrictedTreatment,
     AdEventType,
     RewardedAdEventType,
   } = await import('./sdk');
@@ -47,7 +48,13 @@ export async function load(): Promise<Video> {
         !signal.aborted && AppState.currentState === 'active' && Date.now() < claim.expiresAt;
       if (!current()) throw new Error();
       const ads = MobileAds();
-      await ads.setRequestConfiguration({ maxAdContentRating: MaxAdContentRating.G });
+      await ads.setRequestConfiguration({
+        maxAdContentRating: MaxAdContentRating.G,
+        ageRestrictedTreatment:
+          claim.treatment === 'teen'
+            ? AgeRestrictedTreatment.TEEN
+            : AgeRestrictedTreatment.UNSPECIFIED,
+      });
       if (!current()) throw new Error();
       initialization ??= ads.initialize().catch((error) => {
         initialization = undefined;
