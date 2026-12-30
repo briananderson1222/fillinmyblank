@@ -1,6 +1,6 @@
 # Progression integration
 
-Open **Rewards & standings** on a persistent human profile. Goals links to a waiting verdict, an answerable blank or Daily Blank. A first Daily entry unlocks Hot Off the Press without waiting on friends. The recap celebrates earned XP, level changes and new ribbons until dismissed. The player can wear or remove a ribbon privately. Shop pins and Laugh Coins remain separate. No purchase changes a score, reward or ballot.
+Open **Rewards & standings** on a persistent human profile. Goals links to a waiting verdict, an answerable blank or Daily Blank. A first Daily entry unlocks Hot Off the Press without waiting on friends. Entry pays 100 XP and 2 Laugh Coins once per UTC day, separately from the three-answer daily challenge. The recap celebrates earned XP, level changes and new ribbons until dismissed. The player can wear or remove a ribbon privately. Shop pins and Laugh Coins remain separate. No purchase changes a score, reward or ballot.
 
 ## Upgrade and permissions
 
@@ -17,7 +17,7 @@ Friends standings read players (id, name, practice), friendships (low_id, high_i
 
 ## API and privacy
 
-- `GET /v1/rewards` processes up to eight committed events for the viewer before returning the private profile. Refresh to catch up a backlog. Personal counts, streaks, ribbon progress and recaps reflect XP-eligible events under the daily caps. No card text or reaction choices are stored here.
+- `GET /v1/rewards` processes up to eight committed events for the viewer before returning the private profile. Opening Shop also processes up to eight events for the viewer before reading the wallet. Refresh to catch up a backlog. Personal counts, streaks, ribbon progress and recaps reflect XP-eligible events under the daily caps. No card text or reaction choices are stored here.
 - `POST /v1/rewards/display` accepts a wear command with the desired ribbon ID or null and the previously featured ID, or a dismiss command with the XP total shown. The API verifies ownership and compares the current state before writing. A retry of the same selection is safe. Refresh after a 409 or an unconfirmed write. The client cannot submit XP changes or unlocks.
 - `GET /v1/rewards/rankings` returns the anonymous monthly top 20. The `/rankings/friends` variant includes the viewer and current accepted human friends with scores, ranked across groups. The `/rankings/:circleId` variant uses visible current members and circle-local scores. Ties share a rank and sort by stable ID. No IDs, titles, stats or reply timing are returned. Only verdicts, wins and post-verdict reactions earn board points. New Daily entries and answers grant private XP.
 - Feed committed GameEvent facts to `rewards.consume` outside the turn transaction. Use stable event IDs per beneficiary and a unique round ID per blank or daily challenge. Mark automated activity at the source. Daily mode awards only daily_completed. Pass each CoinReward to the ledger with its original player, amount and idempotency key before acknowledging delivery. Retries return the same instructions.

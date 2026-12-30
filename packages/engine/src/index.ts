@@ -1,4 +1,12 @@
-import type { Inbox, Move, Result, Turn } from '@fimb/contracts';
+import {
+  defaultBotCount,
+  minBotCount,
+  maxBotCount,
+  type Inbox,
+  type Move,
+  type Result,
+  type Turn,
+} from '@fimb/contracts';
 import { selectPacks } from './evergreen.ts';
 import { draw } from './draw.ts';
 export { packCatalog, selectPacks } from './evergreen.ts';
@@ -28,7 +36,7 @@ type Seat = {
 export type Circle = {
   version: 1;
   titleAuthor?: string;
-  bots?: [string, string];
+  bots?: string[];
   players: { id: string; name: string; stars: number; shareLines?: boolean }[];
   seats: Seat[];
 };
@@ -84,6 +92,10 @@ function phase(seat: Seat, now: number) {
   return 'collect';
 }
 
+function enoughToClose(seat: Seat) {
+  return seat.entries.filter((entry) => entry.answer).length >= 3;
+}
+
 function scheduleBallot(seat: Seat, now: number) {
   seat.postedAt ??= now;
   if (seat.entries.filter((entry) => entry.answer).length < 2) return;
@@ -124,6 +136,12 @@ export function advance(
     return;
   }
   if (actor !== seat.owner) throw new RuleError('Only this blank’s judge can do that.');
+  if (move.kind === 'openBallot') {
+    if (state.bots || stage !== 'collect' || !enoughToClose(seat))
+      throw new RuleError('Round changed. Refresh your games.');
+    seat.ballotAt = now;
+    return;
+  }
   if (move.kind === 'post') {
     if (state.players.length < 3 || seat.prompt || !seat.prompts[move.index])
       throw new RuleError('Can’t post this blank right now. Refresh your games to check.');
@@ -155,16 +173,22 @@ export function advance(
     lastAudience,
   };
 }
-function turn(seat: Seat, actor: string, now: number): Turn {
+function turn(seat: Seat, actor: string, now: number, timed = false): Turn {
   const stage = phase(seat, now);
   if (stage === 'expired') return { kind: seat.owner === actor ? 'expired' : 'idle' };
   if (seat.owner === actor) {
     if (!seat.prompt) return { kind: 'choose', prompts: seat.prompts };
     const answers = seat.entries.flatMap((e) => (e.answer ? [e.answer] : []));
-    if (stage === 'judge') return { kind: 'judge', answers };
+    if (stage === 'judge')
+      return {
+        kind: 'judge',
+        answers,
+        ...(timed && seat.ballotAt !== undefined && { closesAt: seat.ballotAt + 2 * day }),
+      };
     return {
       kind: 'collect',
       count: answers.length,
+      ...(enoughToClose(seat) && { canJudge: true as const }),
       total: seat.entries.filter((entry) => !entry.passed).length,
     };
   }
@@ -197,29 +221,61 @@ export function inbox(state: Circle, actor: string, invite: string, now: number)
       mine: s.owner === actor,
       prompt: s.prompt,
       last: s.lastAudience?.includes(actor) ? s.last : undefined,
-      turn: turn(s, actor, state.bots ? 0 : now),
+      turn: turn(s, actor, state.bots ? 0 : now, !state.bots),
     })),
   };
 }
 
-// A practice circle has one human and two named, sessionless computer players.
-// Freeze its clock so a learner can leave midway through a turn.
-export function startPractice(state: Circle, random: Random) {
+// Position is the persona in saved games. Preserve the original Pip and Dot order.
+const personas = [
+  { name: 'Pip', taste: /pigeon|goose|dog|horse|dads|raccoon|santa|alien|fairy|mayor|mom|ghost/i },
+  {
+    name: 'Dot',
+    taste:
+      /cake|cheese|gravy|fry|food|lasagna|olive|ravioli|egg|snack|hotel|fridge|kitchen|haircut/i,
+  },
+  {
+    name: 'Kit',
+    taste:
+      /space|moon|rocket|orbit|planet|star|asteroid|galax|robot|laser|satellite|mars|cosmic|gravity/i,
+  },
+  {
+    name: 'Ace',
+    taste:
+      /coach|trophy|score|team|ball|medal|race|stadium|helmet|sport|gym|game|champion|goal|skate/i,
+  },
+  {
+    name: 'Bea',
+    taste:
+      /school|teacher|homework|class|book|lesson|report|desk|test|library|principal|recess|pencil/i,
+  },
+  {
+    name: 'Max',
+    taste: /king|queen|castle|dragon|knight|wizard|throne|crown|royal|magic|treasure|sword|potion/i,
+  },
+  {
+    name: 'Lou',
+    taste:
+      /stage|show|band|sing|song|music|dance|party|concert|parade|piano|drum|movie|comedy|audience/i,
+  },
+];
+
+// A single human and sessionless computer players. Freeze their clock between turns.
+export function startPractice(state: Circle, random: Random, count = defaultBotCount) {
   if (state.players.length !== 1) throw new RuleError('Practice requires a new game');
-  const bots: [string, string] = [random.id(), random.id()];
-  join(state, bots[0], 'Pip · BOT', random);
-  join(state, bots[1], 'Dot · BOT', random);
-  state.bots = bots;
+  if (!Number.isInteger(count) || count < minBotCount || count > maxBotCount)
+    throw new RuleError('Choose 2 to 7 bots.');
+  state.bots = personas.slice(0, count).map(({ name }) => {
+    const id = random.id();
+    join(state, id, `${name} · BOT`, random);
+    return id;
+  });
   playBots(state, random);
 }
 
-// Pip likes absurd characters. Dot likes food and everyday disasters.
 // Ranking sees only the available text. A ballot never carries author information.
 export function favorite(cards: string[], persona: number, random: Random) {
-  const taste =
-    persona === 0
-      ? /pigeon|goose|dog|horse|dads|raccoon|santa|alien|fairy|mayor|mom|ghost/i
-      : /cake|cheese|gravy|fry|food|lasagna|olive|ravioli|egg|snack|hotel|fridge|kitchen|haircut/i;
+  const { taste } = personas[persona];
   const weights = cards.map((card) => 1 + random.index(5) + (taste.test(card) ? 4 : 0));
   const best = Math.max(...weights);
   const ties = weights.flatMap((weight, i) => (weight === best ? [i] : []));

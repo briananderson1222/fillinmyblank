@@ -1,17 +1,24 @@
 import { z } from 'zod';
 
-export const dailyMove = z.strictObject({
-  kind: z.enum(['enter', 'vote']),
-  round: z.uuid(),
-  card: z.uuid(),
-});
+const ids = { round: z.uuid(), card: z.uuid() };
+export const dailyMove = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('enter'), ...ids }),
+  z.strictObject({ kind: z.literal('vote'), ...ids, ballotSize: z.int().min(2).max(6).optional() }),
+]);
 export type DailyMove = z.infer<typeof dailyMove>;
 export type DailyCard = { id: string; text: string };
+type Ranking = {
+  winners: string[];
+  mine?: { card: string; percentile: number };
+  unplaced?: string;
+};
 export type DailyTurn =
-  | { kind: 'enter' | 'vote'; cards: DailyCard[] }
+  | { kind: 'enter'; cards: DailyCard[] }
+  | { kind: 'vote'; cards: DailyCard[]; card: string }
   | { kind: 'entered'; card: string }
-  | { kind: 'voted' | 'full' | 'missed' | 'unranked' }
-  | { kind: 'results'; winners: string[]; mine?: { card: string; percentile: number } };
+  | { kind: 'voted'; card: string; provisional?: Ranking }
+  | { kind: 'full' | 'missed' | 'unranked' }
+  | ({ kind: 'results' } & Ranking);
 
 export type DailyRound = { id: string; closesAt: number } & (
   { turn: { kind: 'withdrawn' }; prompt?: never } | { prompt: string; turn: DailyTurn }

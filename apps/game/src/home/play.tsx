@@ -198,7 +198,10 @@ function Hand({
   const locked = !selected || (busy && !sending);
   const judge = turn.kind === 'judge';
   const hint = judge
-    ? `${choices.length} anonymous replies`
+    ? `${choices.length} anonymous replies` +
+      (turn.closesAt
+        ? ` · Judge by ${new Date(turn.closesAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
+        : '')
     : !selected
       ? 'Tap or slide a card to try it'
       : turn.kind === 'choose'
@@ -331,9 +334,9 @@ export function SeatPanel({
   reduce,
   draft,
   stars,
-  practice = false,
+  practiceBots,
 }: {
-  practice?: boolean;
+  practiceBots?: number;
   draft?: Draft;
   seat: Seat;
   ready: boolean;
@@ -355,9 +358,9 @@ export function SeatPanel({
     <View style={table.panel} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
       <View style={table.byline}>
         <Text style={[s.kicker, table.owner]}>
-          {practice
+          {practiceBots !== undefined
             ? mine
-              ? 'SOLO PRACTICE · 2 BOTS'
+              ? `SOLO PRACTICE · ${practiceBots} BOTS`
               : `SOLO PRACTICE · ${seat.owner.split(' ·')[0]}’s blank`
             : mine
               ? 'YOUR BLANK'
@@ -431,10 +434,26 @@ export function SeatPanel({
               <Text style={s.label}>
                 {turn.count} of {turn.total} replies in
               </Text>
-              <Text style={s.body}>
-                You can judge when everyone has played or passed. After 24 hours, two replies are
-                enough. Fewer than two? Friends get another day.
-              </Text>
+              {turn.canJudge ? (
+                <>
+                  <Text style={s.body}>Wait for the rest or close replies and pick a winner.</Text>
+                  <Button
+                    compact
+                    title={sending ? 'Closing…' : 'Judge now'}
+                    color={gold}
+                    disabled={!!pending}
+                    sending={sending}
+                    act={() => play({ kind: 'openBallot', seat: seat.id })}
+                  />
+                </>
+              ) : (
+                <Text style={s.body}>
+                  {turn.total > 3
+                    ? 'Judge early with 3 replies, or wait for everyone.'
+                    : 'Judging opens when everyone plays or passes.'}{' '}
+                  After 24 hours, 2 replies are enough.
+                </Text>
+              )}
             </>
           )}
           {turn.kind === 'sent' && (

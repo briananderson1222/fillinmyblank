@@ -167,9 +167,9 @@ export function useSession() {
       joined();
       await restore(true, []);
     }, 'join');
-  const soloGame = () =>
+  const soloGame = (botCount: number) =>
     run(async () => {
-      const session = await practice();
+      const session = await practice(botCount);
       await saveGuest(session.token, true);
       await restore(true, []);
     }, 'practice');

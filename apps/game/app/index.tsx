@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DeleteAccount, PrivacyLink } from '../src/social/Privacy';
+import { BotStart } from '../src/matching/BotStart';
 import { Guide, PracticeGuide } from '../src/guide';
 import { readGuest } from '../src/client';
 import { useDismissOnBack } from '../src/feedback/back';
@@ -285,13 +286,7 @@ export default function Home() {
                     color={gold}
                   />
                 </View>
-                <Tool
-                  label={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots'}
-                  symbol="graduationcap.fill"
-                  fallback="✦"
-                  act={soloGame}
-                  disabled={busy}
-                />
+                <BotStart practice play={soloGame} busy={busy} dealing={operation === 'practice'} />
               </>
             )}
             {setup && (
@@ -405,13 +400,7 @@ export default function Home() {
                 Invite code{'\n'}
                 {box.invite}
               </Text>
-              <Tool
-                label="Practice with 2 bots"
-                symbol="graduationcap.fill"
-                fallback="✦"
-                act={soloGame}
-                disabled={busy}
-              />
+              <BotStart practice play={soloGame} busy={busy} dealing={operation === 'practice'} />
             </>
           )}
           {(box.practice ? [box.seats[game]] : [...box.seats])
@@ -419,7 +408,7 @@ export default function Home() {
             .map((seat) => (
               <SeatPanel
                 key={seat.owner}
-                practice={!!box.practice}
+                practiceBots={box.practice ? box.seats.length - 1 : undefined}
                 seat={
                   box.practice && seat.last?.winner === box.name
                     ? { ...seat, last: { ...seat.last, winner: 'You' } }

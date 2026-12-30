@@ -1,13 +1,14 @@
+import { turn as recordTurn } from '../apps/api/src/social/turn.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { advance, empty, inbox, join, RuleError } from '@fimb/engine';
 
 const day = 86_400_000;
-function deal() {
+function deal(players = ['A', 'B', 'C', 'D']) {
   let seq = 0;
   const random = { id: () => String(++seq), index: () => 0 };
   const state = empty();
-  for (const guest of ['A', 'B', 'C', 'D']) join(state, guest, guest, random);
+  for (const guest of players) join(state, guest, guest, random);
   const seat = state.seats[0].id;
   const turn = (now: number, actor = 'A') => inbox(state, actor, 'invite', now).seats[0].turn;
   const play = (actor: string, now: number) =>
@@ -69,4 +70,45 @@ test('a pass is final and two cards can win without waiting on a pass', () => {
   play('C', 4);
   assert.equal(turn(4).kind, 'judge');
   assert.equal(turn(4 + 2 * day).kind, 'expired');
+});
+
+test('only the judge can freeze three or more replies early, without exposing another hand', () => {
+  const { state, seat, random, turn, play, pass } = deal(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
+  const open = { kind: 'openBallot', seat } as const;
+  play('C', 1);
+  play('B', 2);
+  assert.deepEqual(turn(2), { kind: 'collect', count: 2, total: 7 });
+  assert.throws(() => advance(state, 'A', open, random, 2), RuleError);
+  play('D', 3);
+  assert.deepEqual(turn(3), { kind: 'collect', count: 3, total: 7, canJudge: true });
+  assert.throws(() => advance(state, 'E', open, random, 3), RuleError);
+  play('F', 4);
+  const row = {
+    circle: state,
+    id: 'circle',
+    mode: 'friends',
+    player: 'A',
+    title: 'Game',
+    invite: null,
+    expires: null,
+  } as const;
+  assert.deepEqual(recordTurn(row, open, 5).facts, []);
+  const ballot = turn(5);
+  assert.ok(ballot.kind === 'judge');
+  assert.equal(ballot.closesAt, 5 + 2 * day);
+  assert.equal(ballot.answers.length, 4);
+  for (const answer of ballot.answers) assert.deepEqual(Object.keys(answer).sort(), ['card', 'id']);
+  assert.equal(turn(5, 'E').kind, 'idle');
+  assert.throws(() => play('E', 6), RuleError);
+  assert.throws(() => pass('E', 6), RuleError);
+  assert.throws(() => advance(state, 'A', open, random, 6), RuleError);
+  const crown = { kind: 'crown', seat, answer: ballot.answers[0].id } as const;
+  const result = recordTurn(row, crown, 7);
+  assert.ok(!result.observations.some((obs) => obs.kind === 'missed'));
+  assert.throws(() => recordTurn(row, crown, 7), RuleError);
+  assert.equal(
+    state.players.reduce((sum, p) => sum + p.stars, 0),
+    1,
+  );
+  assert.equal(turn(7).kind, 'choose');
 });

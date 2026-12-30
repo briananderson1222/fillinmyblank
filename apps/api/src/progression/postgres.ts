@@ -117,7 +117,7 @@ export function progression(
           await client.query('COMMIT');
           return row.coins ?? [];
         }
-        const coins = change.completed.map(({ period: reason, resetsAt, coins: amount }) => ({
+        const coins = change.payouts.map(({ period: reason, resetsAt, coins: amount }) => ({
           playerId,
           reason,
           amount,

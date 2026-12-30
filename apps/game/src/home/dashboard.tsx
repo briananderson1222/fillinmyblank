@@ -2,6 +2,7 @@ import { GroupControls } from '../safety';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   Animated,
+  AppState,
   BackHandler,
   Keyboard,
   PanResponder,
@@ -24,6 +25,7 @@ import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
 import { Cast } from './welcome';
 import { CardFace, Crown } from '../crown';
 import { Extras } from './shortcuts';
+import { BotStart } from '../matching/BotStart';
 import { Guide } from '../guide';
 import { Button, SeatPanel, Tool, s } from './play';
 import { features, type Feature } from './features';
@@ -126,6 +128,7 @@ function summary(seat: Seat, game: HomeGame) {
     case 'expired':
       return 'Deal fresh blanks';
     case 'collect':
+      if (turn.canJudge) return `Judge ${turn.count} replies`;
       return `${turn.count} of ${turn.total} replies in`;
     case 'sent':
       return 'Waiting on the judge';
@@ -364,6 +367,24 @@ export function Dashboard({
   const safety = typeof place === 'object' && place.safety;
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
+  // Check only the table the player is watching. Never re-arm on each new count.
+  const watching =
+    game?.mode === 'friends' &&
+    !invites &&
+    !safety &&
+    !session.error &&
+    (seat?.turn.kind === 'collect' || seat?.turn.kind === 'sent')
+      ? key
+      : undefined;
+  useEffect(() => {
+    if (!watching) return;
+    const timers = [5000, 15000, 35000].map((delay) =>
+      setTimeout(() => {
+        if (AppState.currentState === 'active') void refresh(true);
+      }, delay),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [watching, refresh]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();
@@ -772,7 +793,13 @@ export function Dashboard({
                   )}
                 </View>
               )}
-              <Guide practice={session.soloGame} busy={busy} dealing={operation === 'practice'} />
+              <BotStart
+                practice
+                play={session.soloGame}
+                busy={busy}
+                dealing={operation === 'practice'}
+              />
+              <Guide />
             </View>
           </View>
         </>

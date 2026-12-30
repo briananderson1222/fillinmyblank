@@ -102,7 +102,7 @@ test('upgrade from 001 preserves human and practice bearers and legacy invite', 
       invite = random.id(),
       session = await hash(secret());
     join(state, id, 'Legacy', random);
-    if (practice) startPractice(state, random);
+    if (practice) startPractice(state, random, 2);
     await pool.query('INSERT INTO circles(invite,state) VALUES ($1,$2)', [invite, state]);
     await pool.query('INSERT INTO sessions(digest,player,invite) VALUES ($1,$2,$3)', [
       session,

@@ -8,13 +8,13 @@ Play in several private groups under one guest profile. Each group has 3–8 pla
 
 ## Try both roles
 
-Choose **Practice with 2 bots** from the start screen or from an existing game. No nickname or invite is needed. The top row switches between three simultaneous games.
+Choose **Practice** from the start screen or from an existing game. Adjust the number of bots from 2 to 7 with the minus and plus controls. The default is 4. No nickname or invite is needed.
 
-1. On **You**, pick one of three prompts and post it. Tap either anonymous reply to preview the sentence, then crown a winner. The winner gets one star. Your next three prompts are ready immediately.
-2. Choose **Pip** or **Dot**. Tap one of four cards, change your mind if you like and send. The bot judges your answer against the other bot’s. The latest winning line stays above the new hand.
+1. On **You**, pick one of three prompts and post it. Tap any anonymous reply to preview the sentence, then crown a winner. The winner gets one star. Your next three prompts are ready immediately.
+2. Choose **Pip** or **Dot**. Tap one of four cards, change your mind if you like and send. The bot judges your answer alongside the other bots’ cards. The latest winning line stays above the new hand.
 3. **Exit practice** returns you to your previous game or the start screen. Practice is separate and starts fresh each time. Use **How to play** anywhere for the rules.
 
-Pip and Dot are labeled computer players. They choose from the real deck with simple preferences and randomized tie breaks. There are no model calls, pretend online counts or bots in friend groups.
+Pip, Dot, Kit, Ace, Bea, Max and Lou are labeled computer players. They choose from the real deck with simple preferences and randomized tie breaks. There are no model calls, pretend online counts or bots in friend groups.
 
 ## Play locally
 

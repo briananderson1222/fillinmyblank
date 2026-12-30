@@ -1,19 +1,23 @@
 import { z } from 'zod';
 
-import { nickname as name, identifier, groupCreate } from './social.ts';
+import { botCount, nickname as name, identifier, groupCreate } from './social.ts';
 export * from './social.ts';
+export * from './bots.ts';
 export const enter = z
   .strictObject({
     name,
     invite: identifier.optional(),
     practice: z.literal(true).optional(),
+    botCount: botCount.optional(),
     title: groupCreate.shape.title.optional(),
   })
+  .refine((input) => input.botCount === undefined || input.practice === true)
   .refine((input) => [input.practice, input.invite, input.title].filter(Boolean).length <= 1);
 export const move = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('post'), seat: z.uuid(), index: z.int().min(0).max(2) }),
   z.strictObject({ kind: z.literal('play'), seat: z.uuid(), index: z.int().min(0).max(3) }),
   z.strictObject({ kind: z.literal('pass'), seat: z.uuid() }),
+  z.strictObject({ kind: z.literal('openBallot'), seat: z.uuid() }),
   z.strictObject({ kind: z.literal('renew'), seat: z.uuid() }),
   z.strictObject({ kind: z.literal('crown'), seat: z.uuid(), answer: z.uuid() }),
 ]);
@@ -21,8 +25,8 @@ export type Move = z.infer<typeof move>;
 export type Result = { winner: string; prompt: string; card: string };
 export type Turn =
   | { kind: 'choose'; prompts: string[] }
-  | { kind: 'collect'; count: number; total: number }
-  | { kind: 'judge'; answers: { id: string; card: string }[] }
+  | { kind: 'collect'; count: number; total: number; canJudge?: true }
+  | { kind: 'judge'; closesAt?: number; answers: { id: string; card: string }[] }
   | { kind: 'answer'; cards: string[] }
   | { kind: 'sent'; card: string }
   | { kind: 'passed' }

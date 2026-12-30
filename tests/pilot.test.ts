@@ -152,9 +152,10 @@ async function journey(dispatch: Dispatch, persistent = false) {
     await move(judge, a.circleId, { kind: 'post', seat, index: 0 });
     await move(first, a.circleId, { kind: 'play', seat, index: 0 });
   }
-  assert.equal((await rewards()).xp, 85);
-  assert.equal((await rewards()).xp, 85);
   const shop = (body?: unknown) => call<ShopView>(first, 'shop', body);
+  assert.equal((await shop()).balance, 5);
+  assert.equal((await rewards()).xp, 85);
+  assert.equal((await rewards()).xp, 85);
   assert.equal((await shop()).balance, 5);
   for (let i = 0; i < 2; i++)
     assert.equal((await shop({ kind: 'buy', itemId: 'mint', expectedPrice: 5 })).balance, 0);
@@ -167,8 +168,9 @@ async function journey(dispatch: Dispatch, persistent = false) {
   const daily = { kind: 'enter', round: today.id, card: today.turn.cards[0].id };
   await call(first, 'daily/moves', daily);
   await call(first, 'daily/moves', daily, 409);
+  assert.equal((await shop()).balance, 2);
   assert.equal((await rewards()).xp, 185);
-  assert.equal((await shop()).balance, 0);
+  assert.equal((await shop()).balance, 2);
   const solo = (await call<Session>('', 'sessions', { name: 'Solo', practice: true }, 201)).token;
   for (const path of ['rewards', 'activity', 'daily', 'shop'])
     await call(solo, path, undefined, 401);

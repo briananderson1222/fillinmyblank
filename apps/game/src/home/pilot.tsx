@@ -204,10 +204,11 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
   const next = games.flatMap((g) => g.inbox.seats.map((seat) => ({ g, seat })));
   const turn =
     next.find(({ seat }) => seat.turn.kind === 'judge') ??
+    next.find(({ seat }) => seat.turn.kind === 'collect' && seat.turn.canJudge) ??
     next.find(({ seat }) => seat.turn.kind === 'answer');
   const play = turn
     ? {
-        label: turn.seat.turn.kind === 'judge' ? 'Pick a winner →' : 'Answer a blank →',
+        label: turn.seat.turn.kind === 'answer' ? 'Answer a blank →' : 'Pick a winner →',
         act: () => openGame(turn.g.circleId, turn.seat.id),
       }
     : { label: 'Open Daily Blank →', act: daily };
@@ -473,8 +474,15 @@ function SessionMatches({ token, reduce, refresh }: Props) {
         }}
       />
       <Text style={s.light}>
-        {game.title} · {game.people} human player{game.people === 1 ? '' : 's'}
-        {game.bots.length ? ` + ${game.bots.join(', ')} · Unranked` : ''}
+        {game.title} ·{' '}
+        {game.solo ? (
+          `${game.bots.length} bots · Unranked`
+        ) : (
+          <>
+            {game.people} human player{game.people === 1 ? '' : 's'}
+            {game.bots.length ? ` + ${game.bots.join(', ')} · Unranked` : ''}
+          </>
+        )}
       </Text>
       {feedback && (
         <Text accessibilityLiveRegion="polite" style={s.light}>
@@ -495,7 +503,7 @@ function SessionMatches({ token, reduce, refresh }: Props) {
           title={
             repeat === game.inbox.seats[0].id
               ? 'Rematch on · Use regular queue'
-              : 'Rematch the same pair'
+              : 'Rematch this group'
           }
           disabled={!!pending}
           act={() =>
@@ -571,7 +579,8 @@ function SessionMatches({ token, reduce, refresh }: Props) {
       {game.solo && reset && (
         <>
           <Text style={s.light}>
-            Deal 3 fresh blanks and reset table scores? Your overall bot stats stay.
+            Play the same {game.bots.length} bots with fresh blanks and reset scores? Your overall
+            bot stats stay.
           </Text>
           <View style={s.actionRow}>
             <Button

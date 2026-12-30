@@ -33,8 +33,14 @@ export function turn(row: Membership, move: Move, now: number, eligible: readonl
   }
   if (move.kind === 'post') observe('posted', player);
   if (move.kind === 'renew' || move.kind === 'crown') {
-    for (const entry of seat.entries)
-      if (!entry.passed && !entry.answer && !entry.departed) observe('missed', entry.player);
+    // A judge who closes early cuts short the other players' response window.
+    const closedEarly =
+      seat.ballotAt !== undefined &&
+      seat.postedAt !== undefined &&
+      seat.ballotAt < seat.postedAt + 86_400_000;
+    if (!closedEarly)
+      for (const entry of seat.entries)
+        if (!entry.passed && !entry.answer && !entry.departed) observe('missed', entry.player);
     if (move.kind === 'renew' && seat.ballotAt !== undefined && seat.ballotAt <= now)
       observe('missed', player);
   }

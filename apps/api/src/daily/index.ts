@@ -65,7 +65,7 @@ export function dailyRouter({
     const rows = await store.read(actor, start, () => openDaily(now, deck, random));
     const view = (offset: number) => {
       const row = rows.find((r) => r.state.start === start - offset * dayMs);
-      return row && dailyView(row.state, actor, row.mine, now, deck);
+      return row && dailyView(row.state, actor, row.mine, now, deck, c.req.query('live') === '1');
     };
     const today = view(0);
     if (!today) throw new DailyConflict();
@@ -76,12 +76,15 @@ export function dailyRouter({
     if (!parsed.success) return c.json({ error: 'Invalid daily move' }, 400);
     const actor = c.get('actor');
     const move = parsed.data;
+    // Older clients can only render voting in yesterday's slot.
+    const live = c.req.query('live') === '1';
+    if (live && move.kind === 'vote' && move.ballotSize === undefined) throw new DailyConflict();
     const view = await store.edit(actor, move.round, ({ state, mine }) => {
       const now = clock();
       const entry = playDaily(state, actor, mine, move, now, deck);
       return {
         entry,
-        view: dailyView(state, actor, entry, now, deck),
+        view: dailyView(state, actor, entry, now, deck, live),
         fact:
           move.kind === 'enter'
             ? {

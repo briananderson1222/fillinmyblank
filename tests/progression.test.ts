@@ -74,6 +74,7 @@ test('new players have a solo route to a permanent ribbon and a private streak',
   const first = earnReward('daily_completed', rewardPeriod(monday));
   assert.ok(first);
   assert.equal(first.score, 0);
+  assert.deepEqual(first.payouts, [{ period: 'daily_blank', coins: 2, resetsAt: monday + day }]);
   const earned = profileRewards(monday, first.totals, first.days, first.run);
   assert.deepEqual(earned.recap, { xp: 100, levels: 0, titles: ['Hot Off the Press'] });
   assert.equal(earned.streak.days, 1);

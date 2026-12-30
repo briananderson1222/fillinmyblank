@@ -54,10 +54,10 @@ export function api(
   app.post('/v1/sessions', async (c) => {
     const data = enter.safeParse(await json(c));
     if (!data.success) return c.json({ error: 'Double-check your nickname and invite code.' }, 400);
-    const { name, invite, practice, title } = data.data;
+    const { name, invite, practice, botCount, title } = data.data;
     const token = secret();
     await store.enter(
-      { session: await hash(token), guest: { name, practice }, invite, title },
+      { session: await hash(token), guest: { name, practice, botCount }, invite, title },
       clock,
     );
     return c.json({ token }, 201);
@@ -75,7 +75,9 @@ export function api(
       await sessionDigest(c),
       (row, eligible) => turn(row, data.data, clock(), eligible),
       id.data,
-      data.data.kind === 'play' || data.data.kind === 'pass' ? undefined : clock(),
+      data.data.kind === 'play' || data.data.kind === 'pass' || data.data.kind === 'openBallot'
+        ? undefined
+        : clock(),
     );
     return c.json(view(row, clock()));
   };

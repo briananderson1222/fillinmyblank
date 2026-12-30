@@ -11,7 +11,7 @@ export { progression } from './postgres.ts';
 export interface CoinReward {
   playerId: string;
   idempotencyKey: string;
-  reason: 'daily' | 'weekly';
+  reason: 'daily' | 'weekly' | 'daily_blank';
   amount: number;
 }
 

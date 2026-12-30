@@ -95,8 +95,8 @@ export const enter = (name: string, invite?: string) =>
   request<Session>('sessions', undefined, { name, invite });
 export const joinGroup = (token: string, invite: string) =>
   request<unknown>('groups/join', token, { invite });
-export const practice = () =>
-  request<Session>('sessions', undefined, { name: 'Player', practice: true });
+export const practice = (botCount: number) =>
+  request<Session>('sessions', undefined, { name: 'Player', practice: true, botCount });
 export const load = (token: string) => request<Inbox>('inbox', token);
 export const homePage = (token: string, cursor?: string) =>
   request<HomeFeed>(cursor ? `home?cursor=${encodeURIComponent(cursor)}` : 'home', token);

@@ -10,23 +10,31 @@ Node and Workers mount this router in the PostgreSQL pilot. These are the inject
 import { dailyPostgres, dailyRouter } from './daily/index.ts';
 import { calendarDeck } from './daily/calendar.ts';
 
-app.route('/v1/daily', dailyRouter({
-  store: dailyPostgres(pool, append),
-  authenticate,
-  deck: calendarDeck(reviewedCalendar, 'en-US'),
-}));
+app.route(
+  '/v1/daily',
+  dailyRouter({
+    store: dailyPostgres(pool, append),
+    authenticate,
+    deck: calendarDeck(reviewedCalendar, 'en-US'),
+  }),
+);
 ```
 
 - Reuse the host pool. Resolve the bearer to a current, authorized pilot member on each request. Return `{ playerId, automated: false, practice: false }` for an eligible human and undefined for an invalid session. The router rejects practice and automated identities. Stable IDs never come from the move.
 - `append(tx, fact)` must persist the private GameEvent using the provided pg PoolClient. An exception rolls back the entry. Deliver after commit. One accepted entry earns one daily_completed fact even if the ballot later lacks enough votes. The ID is `daily_completed:<round UUID>:<player UUID>`. A recall hides the round and prevents further moves. It does not claw back earned participation. Use DailyMemory for isolated development.
-- Import DailyScreen and dailyClient from the game’s `src/daily` folder. Pass `sessionId` (a non-secret identity key), a stable `client` and `onBack`. Bind `dailyClient(request)` to the home transport. It supplies a full path and an optional JSON body. The transport attaches the bearer, handles lost sessions, throws on errors and returns parsed JSON. GET /v1/daily returns DailyFeed. POST /v1/daily/moves accepts DailyMove and returns the changed DailyRound. Retry conflicts return 409. The screen refreshes on resume and on request.
+- Import DailyScreen and dailyClient from the game’s `src/daily` folder. Pass `sessionId` (a non-secret identity key), a stable `client` and `onBack`. Bind `dailyClient(request)` to the home transport. It supplies a full path and an optional JSON body. The transport attaches the bearer, handles lost sessions, throws on errors and returns parsed JSON. Use `GET /v1/daily?live=1` for the DailyFeed and `POST /v1/daily/moves?live=1` for a DailyMove. Apply the returned DailyRound by ID. Both today and yesterday can have an open ballot. The screen refreshes on resume and on request. Its countdown runs locally in the foreground. The `closesAt` timestamp reflects the current action, so a voter sees the voting deadline even on entry day.
+- Live votes include `ballotSize`, the number of choices displayed. While holding the existing round lock, the server checks the choice and count against the latest ballot. Distinct choices can only grow, so a new choice makes a stale ballot conflict, including across midnight. Another copy of an existing answer leaves the ballot valid. On a 409 the screen fetches the latest state once and never resubmits automatically. Clients without `?live=1` still see the entry confirmation on day one and can vote without a count on the fixed second-day ballot.
 - The circle adapter exposes `deck.prompts(now, random, previous)` for three choices and `deck.forCircle(now, random, respondents, posted)` at post time. Keep the chosen prompt object server-side, including its optional pack ID. Assign the returned four-card hands to the shuffled, frozen audience once. Persist text and packIds. Expose only text. Check `deck.withdrawn(packIds, now)` on reads and moves to void affected seats without a score. Hook these into the host’s seat lifecycle during integration. Existing friend and practice behavior stays unchanged here.
 
 ## Rules and bounds
 
-One UTC day each for entry, voting, then results. The first read freezes a shared prompt and seven-card pool. Each player sees four stable options. Only entrants vote, once, on all other distinct submitted answers in a stable shuffled order. A ballot needs at least three distinct answers. No author, vote count or entry order appears in the ballot. Only aggregate votes and a per-player spent flag survive.
+Submitting an entry earns 100 XP and 2 Laugh Coins once per UTC day. No vote or win is required. The reward uses the entry timestamp, even when a retry reaches the wallet after midnight. Progression stores the grant alongside the XP receipt. The ledger uses a distinct daily_blank key so the separate three-answer bonus can pay on the same day.
 
-A card's score is the fraction of completed eligible ballots choosing it. Identical replies share a score. With fewer than two eligible ballots for any candidate the round stays unranked. Compare fractions exactly and show all tied winners. The private percentile is 100 times the fraction of entrants scoring lower plus half the tied fraction, rounded. A full tie yields 50. The pilot caps each day at 512 entrants and each ballot at six choices.
+The first read each UTC day freezes a shared prompt and seven-card pool. Each player sees four stable options and can submit once until midnight. Voting opens as soon as three distinct answers arrive and stays open through the following UTC day. Only entrants vote, once, on all other distinct answers in a stable shuffled order. New answers join later ballots. The server stores the entry, a per-player spent flag and aggregate counters. It never records who voted for which answer. No author, raw count or entry order appears on a ballot.
+
+After at least five votes and enough exposure to rank the round, only players who voted can see provisional leaders and their own standing. Final results appear on day three. Identical answers share a score. To account for changing ballot sizes, divide each answer’s votes by its expected votes under an even split. Each appearance with k choices contributes 60/k integer units to its expected total. Compare ratios by cross multiplication and show all ties. Older rounds without this field use their fixed ballot size, preserving the original ranking.
+
+At least three answers must qualify. Answers present before the first vote each need at least two appearances or the round stays unranked. Later answers need two appearances and at least one appearance per three ballots cast before their debut. A late answer with too little exposure stays unplaced without voiding the other results. The private percentile is 100 times the fraction of ranked entrants scoring lower plus half the tied fraction, rounded. A full tie yields 50. Each day allows 512 entrants and up to six choices per ballot. Voting and ranking add no XP or extra write queries.
 
 The first read of a new round prunes older rounds and entries, retaining three days (at most 1,536 entries). Idle time creates no traffic. No service, job, polling, dependency or extra pool is required. A normal read uses one statement. The first reader needs one additional statement, and a losing creation race one more read. A move uses four statements including BEGIN and COMMIT plus the transactional outbox append for entry. At 500 daily players each reading once, entering and voting, budget about 1,500 requests and 5,000 SQL statements per day before identity, retries, outbox delivery or other features. Verify combined usage and Neon suspension before any live pilot. Writes serialize per day.
 

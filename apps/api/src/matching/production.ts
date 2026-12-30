@@ -2,7 +2,7 @@ import { identifier, type MatchingCommand, type MatchingView } from '@fimb/contr
 import { botTable, type BotCareer, match, RuleError } from '@fimb/engine';
 import type { Pool, PoolClient } from 'pg';
 import { recordActivity } from '../activity/events.ts';
-import { authenticated, human, random, SocialError } from '../social/model.ts';
+import { authenticated, human, legacyBotCount, random, SocialError } from '../social/model.ts';
 import { hash } from '../social/router.ts';
 import { turnEvents } from './events.ts';
 import { matchRoutes } from './index.ts';
@@ -104,7 +104,11 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
             ? { queue: 'closed', games: [] }
             : await lobby(tx, actor, solo ? undefined : command, block, !!gate.paused, clock);
         view.access = gate.access;
-        botTable(career, actor, solo ? command : undefined, random, view);
+        const action =
+          command?.kind === 'startBots'
+            ? { ...command, botCount: command.botCount ?? legacyBotCount }
+            : command;
+        botTable(career, actor, solo ? action : undefined, random, view);
         if (solo)
           await tx.query(
             `INSERT INTO matching_bots(player,career) VALUES($1,$2)

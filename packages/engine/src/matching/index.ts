@@ -13,6 +13,7 @@ import {
 
 const day = 86_400_000;
 const answerLimit = 10;
+const maxResponders = 4;
 type Room = { id: string; refs: Record<string, string>; circle: Circle; expiresAt: number };
 type Party = Room & { code: string };
 type Ticket = Room & {
@@ -179,13 +180,30 @@ export function match(
     return counts;
   }
   function previous(q: Ticket) {
-    const pair = q.previous
-      ?.map((id) => state.quick.find((x) => x.id === id))
-      .filter((x) => x !== undefined)
-      .map(owner);
-    return pair?.length === 2 && compatible(owner(q), pair) && !blocked(pair[0], pair[1])
-      ? pair
-      : undefined;
+    if (!q.previous || q.previous.length < 2 || q.previous.length > maxResponders) return;
+    const group: string[] = [];
+    for (const id of q.previous) {
+      const peer = state.quick.find((x) => x.id === id);
+      if (!peer || !compatible(owner(peer), [owner(q), ...group])) return;
+      group.push(owner(peer));
+    }
+    return group;
+  }
+  // Search in assignment order. A greedy first pair can block an otherwise
+  // compatible group of four. Stop as soon as a full group is found.
+  function selectGroup(candidates: string[]) {
+    const target = policy.indexed ? maxResponders : 2;
+    let best: string[] = [];
+    function search(group: string[], start: number) {
+      if (group.length > best.length) best = group;
+      for (let i = start; i < candidates.length; i++) {
+        if (best.length === target || group.length + candidates.length - i <= best.length) break;
+        const id = candidates[i];
+        if (compatible(id, group)) search([...group, id], i + 1);
+      }
+    }
+    search([], 0);
+    return best;
   }
   // Three quick hands leave seven independent response slots for a full party.
   const limit = policy.indexed ? 3 : answerLimit;
@@ -207,18 +225,20 @@ export function match(
           (a, b) =>
             count(a) - count(b) || (ticket(a)?.lastAssigned ?? 0) - (ticket(b)?.lastAssigned ?? 0),
         );
+      let responders: string[];
       if (q === rematch) {
-        const pair = previous(q);
-        if (!pair?.every((id) => candidates.includes(id)))
+        const group = previous(q);
+        if (!group?.every((id) => candidates.includes(id)))
           throw new RuleError('Rematch unavailable. Try a new match.');
-        candidates.splice(0, candidates.length, ...pair);
+        responders = group;
+      } else {
+        responders = selectGroup(candidates);
+        if (responders.length < 2) {
+          if (!q.botFill) continue;
+          const solo = candidates.find((id) => ticket(id)?.botFill);
+          responders = solo ? [solo] : [];
+        }
       }
-      // Search for a compatible pair, even when the first choice blocks everyone else.
-      const first = candidates.find((a) => candidates.some((b) => a !== b && !blocked(a, b)));
-      const second = first && candidates.find((b) => first !== b && !blocked(first, b));
-      if (!second && !q.botFill) continue;
-      const solo = candidates.find((id) => ticket(id)?.botFill);
-      const responders = first && second ? [first, second] : solo ? [solo] : [];
       for (const id of responders) {
         const recipient = ticket(id);
         if (policy.indexed && recipient) recipient.lastAssigned = ++sequence;
@@ -329,6 +349,7 @@ export function match(
             seat.prompt
           )
             throw unavailable();
+          if (command.kind !== 'rematch') delete q.previous;
           q.pending = { index: move.index, since: now };
         } else {
           if (p && move.kind === 'post') {
@@ -370,6 +391,9 @@ export function match(
   fill(rematch);
 
   const quick = ticket(actor);
+  const prior = quick && policy.queue === 'available' && previous(quick);
+  const counts = prior && loads();
+  const eligible = counts && prior.every((id) => (counts.get(id) ?? 0) < limit);
   const privateRoom = party(actor);
   function game(room: Room, mode: MatchGame['mode']): MatchGame {
     const q = state.quick.find((x) => x === room);
@@ -389,8 +413,7 @@ export function match(
       others,
       bots: room.circle.players.filter((x) => q?.bots.includes(x.id)).map((x) => x.name),
       inbox: view,
-      rematch:
-        q && owner(q) === actor && previous(q) && policy.queue === 'available' ? true : undefined,
+      rematch: q === quick && eligible ? true : undefined,
       waiting: q?.pending ? true : undefined,
     };
   }

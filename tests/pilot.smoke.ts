@@ -58,12 +58,12 @@ test(
     await page.getByPlaceholder('Your nickname').fill('Spruce');
     await button(page, /Start a game/).click();
     await button(page, 'Play with bots').click();
-    await button(page, 'Play with 2 bots').click();
-    await expect(page.getByText(/Pip · BOT, Dot · BOT · Unranked/)).toBeVisible();
+    await button(page, 'Play with 4 bots').click();
+    await expect(page.getByText(/4 bots · Unranked/)).toBeVisible();
     const cards = page.locator('[aria-pressed]');
     await cards.first().click();
     await button(page, 'Post my blank').click();
-    await expect(cards).toHaveCount(2);
+    await expect(cards).toHaveCount(4);
     await cards.last().click();
     await button(page, 'Crown a winner').click();
     await expect(cards).toHaveCount(3);
@@ -82,7 +82,7 @@ test(
     await expect(page.getByText(/wins · 2 rounds/)).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
     await button(page, 'End bot table').click();
-    await expect(button(page, 'Play with 2 bots')).toBeVisible();
+    await expect(button(page, 'Play with 4 bots')).toBeVisible();
     await expect(button(page, 'Join (humans only)')).toHaveCount(0);
   },
 );

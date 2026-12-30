@@ -24,15 +24,16 @@ export function turns(games: HomeGame[]) {
       if (kind === 'answer') hands.push(target);
       if (
         kind === 'judge' ||
+        (kind === 'collect' && seat.turn.canJudge) ||
         kind === 'expired' ||
         (kind === 'choose' && game.inbox.seats.length >= 3)
       )
         judging.push(target);
     }
   }
-  judging.sort(
-    (a, b) => Number(b.seat.turn.kind === 'judge') - Number(a.seat.turn.kind === 'judge'),
-  );
+  const priority = ({ seat }: Target) =>
+    seat.turn.kind === 'judge' ? 2 : seat.turn.kind === 'collect' ? 1 : 0;
+  judging.sort((a, b) => priority(b) - priority(a));
   return { judging, hands, results };
 }
 
@@ -52,7 +53,10 @@ export function waitingOn(games: HomeGame[]) {
   return games.flatMap((game) =>
     game.inbox.seats
       .filter(
-        ({ turn }) => turn.kind === 'collect' || turn.kind === 'sent' || turn.kind === 'passed',
+        ({ turn }) =>
+          (turn.kind === 'collect' && !turn.canJudge) ||
+          turn.kind === 'sent' ||
+          turn.kind === 'passed',
       )
       .map((seat) => ({ game, seat })),
   );

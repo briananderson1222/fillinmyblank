@@ -4,6 +4,7 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Choice, Preview, gold, ink, mint, paper, useReducedMotion } from '../card-motion';
 import { Crown } from '../crown';
+import { Button } from '../home/play';
 
 export interface DailyClient {
   load(): Promise<DailyFeed>;
@@ -15,8 +16,8 @@ export function dailyClient(
   request: <T>(path: string, body?: DailyMove) => Promise<T>,
 ): DailyClient {
   return {
-    load: () => request<DailyFeed>('/v1/daily'),
-    submit: (move) => request<DailyRound>('/v1/daily/moves', move),
+    load: () => request<DailyFeed>('/v1/daily?live=1'),
+    submit: (move) => request<DailyRound>('/v1/daily/moves?live=1', move),
   };
 }
 
@@ -27,7 +28,7 @@ export function DailyScreen(props: Props) {
 
 function DailyPage({ client, onBack }: Props) {
   const [feed, setFeed] = useState<DailyFeed>();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const pending = useRef(false);
   const version = useRef(0);
@@ -38,23 +39,35 @@ function DailyPage({ client, onBack }: Props) {
       pending.current = true;
       const request = ++version.current;
       setBusy(true);
-      setError(false);
+      setError('');
       try {
         if (move) {
           const update = await client.submit(move);
-          const slot = move.kind === 'enter' ? 'today' : 'ballot';
           if (version.current === request)
-            setFeed((old) =>
-              old && old[slot]?.id === update.id ? { ...old, [slot]: update } : old,
-            );
+            setFeed((old) => {
+              if (old?.today.id === update.id) return { ...old, today: update };
+              if (old?.ballot?.id === update.id) return { ...old, ballot: update };
+              return old;
+            });
         } else {
           const next = await client.load();
           if (version.current === request) setFeed(next);
         }
-      } catch {
-        if (version.current === request) {
-          setFeed(undefined);
-          setError(true);
+      } catch (cause) {
+        if (version.current !== request) return;
+        // Reconcile a changed ballot once. Never resubmit anyone's vote.
+        setFeed(undefined);
+        setError('Couldn’t load the latest round. Refresh to check what went through.');
+        if (
+          move &&
+          cause instanceof Error &&
+          cause.message === 'Daily changed. Refresh to continue.'
+        ) {
+          const latest = await client.load().catch(() => undefined);
+          if (latest && version.current === request) {
+            setFeed(latest);
+            setError('The round changed. Check the updated cards before choosing again.');
+          }
         }
       } finally {
         if (version.current === request) {
@@ -106,54 +119,74 @@ function DailyPage({ client, onBack }: Props) {
       <Text accessibilityRole="header" style={s.title}>
         Daily Blank
       </Text>
-      <Text style={s.intro}>
-        Drop a card today, vote on your favorites tomorrow, and see who won the day after.
-      </Text>
-      {error && (
+      {!!error && (
         <Text accessibilityRole="alert" style={s.intro}>
-          Couldn’t load today’s Daily Blank. Hit refresh to check what went through.
+          {error}
         </Text>
       )}
-      {feed && (
-        <>
-          <Text style={s.intro}>
-            Today’s round closes {new Date(feed.today.closesAt).toLocaleString()}
-          </Text>
-          {(['today', 'ballot', 'result'] as const).map((slot) => {
-            const round = feed[slot];
-            if (!round) return null;
-            return (
-              <Panel
-                key={`${round.id}-${round.turn.kind}`}
-                round={round}
-                busy={busy}
-                reduce={reduce}
-                run={run}
-                title={
-                  {
-                    today: 'Today’s blank',
-                    ballot: 'Yesterday’s vote',
-                    result: 'Latest results',
-                  }[slot]
-                }
-              />
-            );
-          })}
-        </>
-      )}
+      {feed &&
+        (['today', 'ballot', 'result'] as const).map((slot) => {
+          const round = feed[slot];
+          if (!round || round.turn.kind === 'missed') return null;
+          return (
+            <Panel
+              key={`${round.id}-${round.turn.kind}-${round.turn.kind === 'vote' ? round.turn.cards.length : ''}`}
+              round={round}
+              busy={busy}
+              reduce={reduce}
+              run={run}
+              title={
+                {
+                  today: 'Today’s blank',
+                  ballot: 'Yesterday’s vote',
+                  result: 'Latest results',
+                }[slot]
+              }
+            />
+          );
+        })}
     </View>
   );
 }
 
 const notes = {
-  entered: 'You’re in! Come back tomorrow to vote.',
-  voted: 'Vote’s in! Check back tomorrow for the winners.',
-  withdrawn: 'Today’s blank was pulled. Check back tomorrow for a fresh one.',
-  missed:
-    'You missed yesterday’s round, so voting is closed for this one. Jump into today’s blank to vote tomorrow!',
-  full: 'Today’s Daily Blank hit its player limit. Catch tomorrow’s fresh round!',
-  unranked: 'Not enough votes came in to rank this round.',
+  entered: 'You’re in! Voting opens as soon as three different answers are in. Refresh to check.',
+  voted: 'Vote’s in! We’ll show the leaders once enough people have voted.',
+  withdrawn: 'This blank was pulled.',
+  missed: 'You didn’t enter this round.',
+  full: 'Today’s round is full. Try tomorrow’s blank.',
+  unranked: 'Too few answers or votes to rank this round.',
 };
+
+// No network polling. Stop the local clock while the app is backgrounded.
+function Deadline({ label, at }: { label: string; at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function tick() {
+      const time = Date.now();
+      setNow(time);
+      if (time < at) timer = setTimeout(tick, (at - time) % 60000 || 60000);
+    }
+    if (AppState.currentState !== 'background') tick();
+    const sub = AppState.addEventListener('change', (state) => {
+      clearTimeout(timer);
+      if (state === 'active') tick();
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [at]);
+  const minutes = Math.ceil((at - now) / 60000);
+  return (
+    <Text style={s.deadline}>
+      {minutes <= 0
+        ? 'Refresh for the latest round'
+        : `${label} in ${minutes >= 60 ? `${Math.floor(minutes / 60)}h ` : ''}${minutes % 60}m`}
+    </Text>
+  );
+}
 
 function Panel({
   round,
@@ -172,25 +205,48 @@ function Panel({
   const { turn, prompt } = round;
   const cards = 'cards' in turn ? turn.cards : [];
   const selected = cards.find((c) => c.id === pick);
-  const card = turn.kind === 'entered' ? turn.card : selected?.text;
+  const card = turn.kind === 'entered' || turn.kind === 'voted' ? turn.card : selected?.text;
+  const result =
+    turn.kind === 'results' ? turn : turn.kind === 'voted' ? turn.provisional : undefined;
+  const deadline =
+    turn.kind === 'enter' || turn.kind === 'entered'
+      ? 'Entries close'
+      : turn.kind === 'vote'
+        ? 'Voting ends'
+        : turn.kind === 'voted'
+          ? 'Final results'
+          : undefined;
   return (
     <View style={[s.panel, turn.kind === 'results' && { backgroundColor: gold }]}>
-      <Text accessibilityRole="header" style={s.label}>
-        {title}
-      </Text>
-      {turn.kind === 'results' ? (
+      <View style={s.nav}>
+        <Text accessibilityRole="header" style={s.label}>
+          {title}
+        </Text>
+        {deadline && <Deadline label={deadline} at={round.closesAt} />}
+      </View>
+      {result ? (
         <>
-          <Crown width={56} />
-          <Text style={s.body}>
-            {turn.winners.length === 1 ? 'Winning line' : 'Tied for first'}
+          {turn.kind === 'results' && <Crown width={56} />}
+          <Text accessibilityLiveRegion="polite" style={s.body}>
+            {turn.kind === 'voted'
+              ? 'Vote’s in! Leading so far'
+              : result.winners.length === 1
+                ? 'Winning line'
+                : 'Tied for first'}
           </Text>
-          {turn.winners.map((text) => (
+          {result.winners.map((text) => (
             <Preview key={text} prompt={prompt ?? ''} card={text} reduce={reduce} />
           ))}
-          {turn.mine && (
+          {result.mine && (
             <Text style={s.body}>
-              Your pick · {turn.mine.card}
-              {'\n'}Crowd rank · {turn.mine.percentile} / 100 percentile
+              Your pick · {result.mine.card}
+              {'\n'}Crowd percentile · {result.mine.percentile} / 100
+            </Text>
+          )}
+          {result.unplaced && (
+            <Text style={s.body}>
+              Your pick · {result.unplaced}
+              {'\n'}Too few people saw it to rank it.
             </Text>
           )}
         </>
@@ -199,10 +255,10 @@ function Panel({
           {prompt && <Preview key={card} prompt={prompt} card={card} reduce={reduce} />}
           {turn.kind === 'enter' || turn.kind === 'vote' ? (
             <>
-              <Text style={s.body}>
+              <Text accessibilityLiveRegion="polite" style={s.body}>
                 {turn.kind === 'enter'
-                  ? 'Tap a card to try it out.'
-                  : 'Pick the funniest reply. Names stay hidden.'}
+                  ? 'Play a card for 2 Laugh Coins. Vote once three different answers are in.'
+                  : `You’re in! You played “${turn.card}”. Now pick your favorite reply.`}
               </Text>
               {cards.map((c, index) => (
                 <Choice
@@ -211,29 +267,32 @@ function Panel({
                   index={index}
                   selected={pick === c.id}
                   disabled={busy}
+                  reduce={reduce}
                   onPress={() => setPick(pick === c.id ? undefined : c.id)}
                 />
               ))}
-              <Pressable
-                accessibilityRole="button"
+              <Button
+                compact
+                title={turn.kind === 'enter' ? 'Lock in my pick' : 'Vote for this one'}
                 disabled={!selected || busy}
-                accessibilityState={{ disabled: !selected || busy }}
-                style={({ pressed }) => [
-                  s.confirm,
-                  { opacity: !selected || busy ? 0.5 : pressed ? 0.8 : 1 },
-                ]}
-                onPress={() =>
-                  selected && run({ round: round.id, kind: turn.kind, card: selected.id })
+                act={() =>
+                  selected &&
+                  run(
+                    turn.kind === 'vote'
+                      ? {
+                          round: round.id,
+                          kind: 'vote',
+                          card: selected.id,
+                          ballotSize: cards.length,
+                        }
+                      : { round: round.id, kind: 'enter', card: selected.id },
+                  )
                 }
-              >
-                <Text style={s.label}>
-                  {turn.kind === 'enter' ? 'Lock in my pick' : 'Vote for this one'}
-                </Text>
-              </Pressable>
+              />
             </>
           ) : (
             <Text accessibilityLiveRegion="polite" style={s.body}>
-              {notes[turn.kind]}
+              {turn.kind !== 'results' && notes[turn.kind]}
             </Text>
           )}
         </>
@@ -247,7 +306,6 @@ const s = StyleSheet.create({
     width: '100%',
     maxWidth: 560,
     alignSelf: 'center',
-
     gap: 12,
     paddingBottom: 40,
   },
@@ -266,15 +324,5 @@ const s = StyleSheet.create({
   },
   body: { fontSize: 16, lineHeight: 23, color: ink, fontWeight: '600' },
   label: { fontSize: 17, fontWeight: '900', color: ink },
-  confirm: {
-    backgroundColor: mint,
-    borderRadius: 14,
-    borderColor: ink,
-    borderWidth: 2,
-    borderBottomWidth: 4,
-    minHeight: 54,
-    padding: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  deadline: { fontSize: 14, fontWeight: '700', color: '#31545c', alignSelf: 'center' },
 });
