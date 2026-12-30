@@ -35,7 +35,7 @@ export function bundledWorker(t: TestContext, connectionString: string): Dispatc
       headers: Object.fromEntries(req.headers),
       body: req.body ? await req.text() : undefined,
     });
-    return new Response(await response.text(), {
+    return new Response(response.status === 204 ? null : await response.text(), {
       headers: Object.fromEntries(response.headers),
       status: response.status,
     });
