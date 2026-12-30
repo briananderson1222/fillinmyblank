@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Share, Text } from 'react-native';
 import { Button, s } from '../home/play';
-import { gameOrigin, inviteCode, inviteLink } from './invite';
+import { gameOrigin } from './game-origin';
+import { inviteCode, inviteLink } from './invite';
 
-const origin =
-  Platform.OS === 'web' ? window.location.origin : gameOrigin(process.env.EXPO_PUBLIC_API_URL);
+const origin = gameOrigin(process.env.EXPO_PUBLIC_API_URL);
 export const pastedInvite = (input: string) => inviteCode(input.trim(), origin) ?? '';
 
 export function useInvitation(disabled: boolean, top: () => void) {

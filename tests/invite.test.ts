@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gameOrigin, inviteCode, inviteLink } from '../apps/game/src/social/invite.ts';
+import { gameOrigin } from '../apps/game/src/social/game-origin.native.ts';
+import { inviteCode, inviteLink } from '../apps/game/src/social/invite.ts';
 
 test('invites use only the game origin, a fragment and a single opaque code', () => {
   const origin = gameOrigin('https://api.fillinmyblank.com');
