@@ -217,12 +217,16 @@ test('an invitation adds a group to the same profile, without a new session', as
     expect(route.request().headers().authorization).toBe('Bearer local');
     if (url.pathname === '/v1/home') return reply(route, { profile, games });
     expect(url.pathname).toBe('/v1/groups/join');
-    expect(route.request().postDataJSON()).toEqual({ invite: 'friends-only' });
+    expect(route.request().postDataJSON()).toEqual({
+      invite: '9188c2ba-79ae-4cf2-8a45-d0dede59f035',
+    });
     games.push(second);
     return reply(route, { circleId: second.circleId }, 201);
   });
   await button(page, /Profile & invites/).click();
-  await page.getByPlaceholder('Paste an invite code').fill(' friends-only ');
+  await page
+    .getByPlaceholder('Paste an invite code')
+    .fill(' 9188c2ba-79ae-4cf2-8a45-d0dede59f035 ');
   await button(page, /Join another group/).click();
   await expect(button(page, /Bea · Second/)).toBeVisible();
   await expect(button(page, /Bea · First/)).toBeVisible();
