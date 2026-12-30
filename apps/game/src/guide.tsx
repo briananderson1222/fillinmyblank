@@ -81,7 +81,7 @@ export function PracticeGuide({
             key={score.name}
             accessibilityRole="button"
             accessibilityState={{ selected: index === i }}
-            accessibilityLabel={score.bot ? 'Play ' + score.name : 'Your judging game'}
+            accessibilityLabel={score.bot ? `Play ${score.name}` : 'Your judging game'}
             onPress={() => select(i)}
             style={[s.tab, index === i && s.on]}
           >

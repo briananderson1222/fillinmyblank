@@ -4,7 +4,7 @@
 
 A party game for friends on different schedules. Post a sentence, play cards in your friends’ games and come back to judge your own. Inspired by [the original mobile game](https://briananderson.xyz/projects/fill-in-my-blank/).
 
-This is a working development slice for 3–8 guests. One private circle per guest session, one simultaneous judging seat per player. No cloud account needed.
+Play in several private groups under one guest profile. Each group has 3–8 players and each player judges one blank at a time in that group. You can answer a friend while your own replies are still coming in. No cloud account is needed to develop locally.
 
 ## Try both roles
 
@@ -27,7 +27,16 @@ npm run api
 npm run web
 ```
 
-Open http://localhost:8081 in three independently opened tabs. Start a game, then paste its invite code into the other two tabs with different nicknames. Click **Refresh games** to pick up new turns. Post a blank, answer it twice as different friends and crown a winner. Every person can also post their own blank. A refresh in the same tab restores the guest. Restarting the in-memory API clears all games.
+Open http://localhost:8081 in three independently opened tabs. Start a game, open **Profile & invites**, then paste its invite code into the other two tabs with different nicknames. Click **Refresh games** to pick up new turns. Post a blank, answer it twice as different friends and crown a winner. Every person can also post their own blank. A refresh in the same tab restores the guest. Use the same profile to create or join another group. Switching groups preserves the current hands. Only the owner can share, replace or revoke the seven-day invite. Use **Create recovery code** and store the code privately before closing a web tab. Recovery replaces the old session and consumes the code. Restarting the in-memory API clears all games and recovery codes.
+
+## Try the private pilot
+
+Start the API with PostgreSQL as described below. The in-memory server supports practice, social profiles and group play. The database adds these features.
+
+- Play a round with friends, then look back at the winning line, save a favorite or react. Joining later does not grant access to the earlier result.
+- Open Rewards after a verdict to collect earned XP. Check group rankings, challenges and the cosmetic shop. Replaying a processed event cannot mint another reward. Practice has its own score.
+- Open Daily to enter today's challenge. Return to vote on yesterday's entries and see earlier results. Activity and preferences stay inside the pilot.
+- Matching is off by default. Only an explicit server-side tester list can enable it. Push delivery, live payments and public queues stay off. See the [pilot guide](docs/social-pilot.md).
 
 For native development use `npm run game`. The development URL defaults to loopback. Use `EXPO_PUBLIC_API_URL` to point a device at a reachable test API. Only expose the guest preview to trusted testers. The planned production origins are https://fillinmyblank.com and https://api.fillinmyblank.com.
 
@@ -40,7 +49,7 @@ npm run db:migrate
 npm run api
 ```
 
-Any local PostgreSQL 17 works. Use a separate disposable database for integration tests. Migration checksums protect already applied files.
+Any local PostgreSQL 17 works. Use a separate disposable database for integration tests. Migration checksums protect already applied files. **Upgrading from schema 001 requires a maintenance window.** Follow the [migration notes](docs/architecture.md#database-upgrades) before touching an existing database.
 
 ```sh
 docker compose exec db createdb -U fimb fimb_test  # once
@@ -58,4 +67,4 @@ npm run ci
 - [Dependency policy](docs/dependencies.md)
 - [Contributor and agent guide](AGENTS.md)
 
-The game is a guest preview. Account recovery, data deletion, complete history, moderation, push and production delivery are future work. Avoid real personal data.
+This is a private preview. Account deletion, abuse controls, retention, production identity, delivery providers and signed store builds still need release review. Avoid real personal data.
