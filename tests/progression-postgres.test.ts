@@ -265,3 +265,86 @@ test('the anonymous top twenty uses stable IDs to break ties at the cutoff', db,
   const outside = await rewards.rankings(player('30'), start);
   assert.ok(outside.entries.every((row) => row.rank === 1 && !row.mine));
 });
+
+test(
+  'only accepted friends see scored rounds, across groups and in either direction',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    const f = player('f');
+    await rewards.pool.query(
+      `INSERT INTO friendships VALUES
+    ($1,$2,$1,'friends'), ($2,$3,$2,'friends'), ($2,$4,$4,'pending')`,
+      [a, b, c, f],
+    );
+    for (const playerId of [a, b, c, f]) {
+      await rewards.consume(fact('answered', { playerId }));
+      await rewards.consume(fact('daily_completed', { playerId }));
+    }
+    const board = async () => (await rewards.rankings(b, start, 'friends')).entries;
+    assert.deepEqual(await board(), []);
+    assert.deepEqual((await rewards.rankings(b, start)).entries, []);
+    for (const playerId of [a, b, c, f]) await rewards.consume(fact('won', { playerId }));
+    await rewards.consume(fact('judged', { playerId: c, circleId: 'other' }));
+    // An old, anonymous-only Daily score must never appear next to a name.
+    await rewards.pool.query("UPDATE progression_scores SET score=score+100 WHERE scope=''");
+    assert.deepEqual(await board(), [
+      { name: 'Player', score: 65, rank: 1, mine: false },
+      { name: 'Player', score: 50, rank: 2, mine: false },
+      { name: 'Player', score: 50, rank: 2, mine: true },
+    ]);
+    await rewards.pool.query(
+      "UPDATE friendships SET status='blocked' WHERE low_id=$1 AND high_id=$2",
+      [b, c],
+    );
+    await rewards.pool.query('DELETE FROM friendships WHERE low_id=$1', [a]);
+    assert.deepEqual(await board(), [{ name: 'Player', score: 50, rank: 1, mine: true }]);
+    assert.deepEqual((await rewards.rankings(b, Date.parse('2024-02-01Z'), 'friends')).entries, []);
+  },
+);
+
+test(
+  'display changes cannot grant XP, overwrite newer selections or dismiss unseen rewards',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    const view = () => rewards.profile(a, start);
+    const first = fact('answered');
+    await rewards.consume(first);
+    const before = await view();
+    const wear = { kind: 'wear', id: 'debut', previous: null } as const;
+    assert.equal(await rewards.display(a, start, { ...wear, id: 'legend' }), false);
+    assert.equal(await rewards.display(b, start, wear), false);
+    assert.deepEqual(await view(), before);
+    await Promise.all([
+      rewards.consume(first),
+      rewards.consume(fact('won')),
+      rewards.display(a, start, wear),
+    ]);
+    assert.equal((await view()).featured, 'debut');
+    assert.equal(await rewards.display(a, start, wear), true);
+    assert.equal(await rewards.display(a, start, { kind: 'dismiss', xp: before.xp }), false);
+    assert.deepEqual((await view()).recap, {
+      xp: 60,
+      levels: 0,
+      titles: ['Wordsmith', 'Crown Keeper'],
+    });
+    assert.equal(
+      await rewards.display(a, start, { ...wear, id: 'winner', previous: 'debut' }),
+      true,
+    );
+    assert.equal(await rewards.display(a, start, wear), false);
+    for (let i = 0; i < 2; i++)
+      assert.equal(await rewards.display(a, start, { kind: 'dismiss', xp: 60 }), true);
+    assert.equal((await view()).recap, undefined);
+    await rewards.consume(fact('judged'));
+    const after = await view();
+    assert.equal(after.featured, 'winner');
+    assert.equal(after.xp, 75);
+    assert.deepEqual(after.recap, { xp: 15, levels: 0, titles: ['The Decider'] });
+    const remove = { ...wear, id: null, previous: 'winner' };
+    assert.equal(await rewards.display(a, start, remove), true);
+    assert.equal(await rewards.display(a, start, remove), true);
+    assert.equal((await view()).featured, null);
+  },
+);

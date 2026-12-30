@@ -30,7 +30,8 @@ async function journey(dispatch: Dispatch, persistent = false) {
     );
     assert.equal(response.status, status, path);
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    return (response.status === 204 ? undefined : await response.json()) as T;
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
   }
   const enter = async (name: string, invite?: string) =>
     (await call<Session>('', 'sessions', { name, invite }, 201)).token;
@@ -70,6 +71,21 @@ async function journey(dispatch: Dispatch, persistent = false) {
   const firstView = await move(first, a.circleId, play);
   const sent = firstView.seats.find((s) => s.id === left)?.turn;
   assert.ok(sent?.kind === 'sent');
+  if (original.pilot) {
+    const friend = (await home(first)).profile.id;
+    const { code } = await call<{ code: string }>(first, 'friends/code', {}, 201);
+    await call(owner, 'friends', { code, action: 'request' }, 204);
+    await call(first, 'friends', { playerId: original.profile.id, action: 'accept' }, 204);
+    const privateReward = await call<ProfileRewards>(first, 'rewards');
+    assert.equal(privateReward.xp, 10);
+    assert.deepEqual(privateReward.recap?.titles, ['Wordsmith']);
+    const wear = { kind: 'wear', id: 'debut', previous: null };
+    await call(first, 'rewards/display', { ...wear, playerId: friend }, 400);
+    await call(first, 'rewards/display', { ...wear, id: 'legend' }, 409);
+    await call(first, 'rewards/display', wear, 204);
+    await call(first, 'rewards/display', { kind: 'dismiss', xp: 10 }, 204);
+    assert.deepEqual((await call<SeasonRankings>(owner, 'rewards/rankings/friends')).entries, []);
+  }
   await move(second, a.circleId, play);
   const both = await home(owner);
   assert.equal(both.games.length, 2);
@@ -119,7 +135,13 @@ async function journey(dispatch: Dispatch, persistent = false) {
     ),
   );
   const rewards = () => call<ProfileRewards>(first, 'rewards');
-  assert.equal((await rewards()).xp, 65);
+  const collected = await rewards();
+  assert.equal(collected.xp, 65);
+  assert.equal(collected.featured, 'debut');
+  assert.deepEqual(collected.recap, { xp: 55, levels: 0, titles: ['Crown Keeper'] });
+  const peers = await call<SeasonRankings>(owner, 'rewards/rankings/friends');
+  assert.deepEqual(peers.entries, [{ name: 'Blue', score: 55, rank: 1, mine: false }]);
+  assert.deepEqual((await call<SeasonRankings>(late, 'rewards/rankings/friends')).entries, []);
   assert.equal((await rewards()).xp, 65);
   const board = await call<SeasonRankings>(owner, `rewards/rankings/${a.circleId}`);
   assert.equal(board.entries.find((e) => e.name === 'Blue')?.score, 55);
@@ -150,6 +172,8 @@ async function journey(dispatch: Dispatch, persistent = false) {
   const solo = (await call<Session>('', 'sessions', { name: 'Solo', practice: true }, 201)).token;
   for (const path of ['rewards', 'activity', 'daily', 'shop'])
     await call(solo, path, undefined, 401);
+  await call(solo, 'rewards/display', { kind: 'dismiss', xp: 10 }, 401);
+  await call(solo, 'rewards/rankings/friends', undefined, 401);
   await call(solo, history, undefined, 404);
   const sharing = `groups/${a.circleId}/sharing`;
   await call(host, sharing, { allow: true }, 404);

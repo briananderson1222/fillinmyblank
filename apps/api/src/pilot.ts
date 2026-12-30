@@ -141,6 +141,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     rewardsApi({
       rewards: {
         rankings: rewards.rankings,
+        display: rewards.display,
         async profile(player, now) {
           // Catch up only this player's committed rewards on a deliberate visit.
           await consume(player);

@@ -190,6 +190,22 @@ test(
     await button(restored, /Home/).click();
     await button(restored, 'Rewards & standings').click();
     await expect(restored.getByText('Level 1')).toBeVisible();
+    await expect(restored.getByText(/Unlocked The Decider · Hot Off the Press/)).toBeVisible();
+    await button(restored, 'Got it').click();
+    await expect(button(restored, 'Got it')).toHaveCount(0);
+    await button(restored, 'Ribbons').click();
+    await button(restored, /Wear The Decider/).click();
+    await expect(restored.getByText('Wearing The Decider')).toBeVisible();
+    await expect(restored.getByText('Most Unhinged')).toBeVisible();
+    await expect.poll(() => restored.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await button(restored, 'Ranks').click();
+    await expect(restored.getByText(/You · 15 points/)).toBeVisible();
+    await button(restored, 'Anonymous top 20').click();
+    await expect(restored.getByText(/· Season/)).toBeVisible();
+    await back(restored);
+    await button(restored, 'Rewards & standings').click();
+    await expect(restored.getByText('Wearing The Decider')).toBeVisible();
+    await expect(button(restored, 'Got it')).toHaveCount(0);
     await back(restored);
     await button(restored, 'Badge shop').click();
     await expect(button(restored, /Mint condition/)).toBeVisible();
@@ -363,5 +379,44 @@ test(
     await expect(fresh).toHaveURL(`${origin}?delete=1`);
     await expect(button(fresh, 'Keep my account')).toBeEnabled();
     await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
+  },
+);
+
+test(
+  'a solo player can earn a first ribbon through Daily and recover from a failed save',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool);
+    const { context, button } = await pilotBrowser(t, () => app);
+    const page = await context.newPage();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('https://fillinmyblank.com/');
+    await page.getByPlaceholder('Your nickname').fill('Sky');
+    await button(page, /Start a game/).click();
+    await button(page, 'Rewards & standings').click();
+    await expect(page.getByText(/Earn your first ribbon/)).toBeVisible();
+    await button(page, 'Open Daily Blank →').click();
+    await page.locator('[aria-pressed]').first().click();
+    await button(page, 'Submit my entry').click();
+    await expect(page.getByText(/Entry saved/)).toBeVisible();
+    await button(page, 'Back to rewards').click();
+    await expect(page.getByText(/Unlocked Hot Off the Press/)).toBeVisible();
+    await button(page, 'Ribbons').click();
+    await page.route('**/v1/rewards/display', async (route) => {
+      if (route.request().method() === 'POST') return route.abort();
+      return route.fallback();
+    });
+    await button(page, /Wear Hot Off the Press/).click();
+    await expect(page.getByText(/Couldn’t confirm your change/)).toBeVisible();
+    await expect(page.getByText('Wearing Hot Off the Press')).toHaveCount(0);
+    await page.unroute('**/v1/rewards/display');
+    await button(page, 'Refresh rewards').click();
+    await button(page, /Wear Hot Off the Press/).click();
+    await expect(page.getByText('Wearing Hot Off the Press')).toBeVisible();
+    await expect(page.getByText(/100 XP · 150 to level 2/)).toBeVisible();
+    await button(page, /Remove Hot Off the Press/).click();
+    await expect(page.getByText('Wearing Hot Off the Press')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
   },
 );
