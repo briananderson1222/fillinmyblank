@@ -33,7 +33,7 @@ export async function deleteProfile(
   // Membership alone misses departed entries, old winners and titles. Legacy
   // verdicts with no remaining author have only a name, never an ID. Retire
   // those orphaned labels without guessing which profile used a nickname.
-  const key = '%"' + id + '"%';
+  const key = `%"${id}"%`;
   const affected = practice
     ? 'id IN (SELECT circle FROM memberships WHERE player=$1)'
     : `NOT state ? 'bots' AND (state::text LIKE $1 OR EXISTS (

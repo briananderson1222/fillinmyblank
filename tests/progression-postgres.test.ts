@@ -10,7 +10,7 @@ const connectionString = process.env.TEST_DATABASE_URL;
 const db = { skip: !connectionString };
 const day = 86_400_000;
 const start = Date.parse('2024-01-01T00:00:00Z');
-const player = (suffix: string) => '00000000-0000-4000-8000-' + suffix.padStart(12, '0');
+const player = (suffix: string) => `00000000-0000-4000-8000-${suffix.padStart(12, '0')}`;
 const a = player('a');
 const b = player('b');
 const c = player('c');
