@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Animated, BackHandler, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
+import { DeleteAccount, PrivacyLink } from '../social/Privacy';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { Crown } from '../crown';
 import { Guide } from '../guide';
@@ -10,7 +11,7 @@ import { features, type Feature } from './features';
 import { type Seat, type Target, turns } from './feed';
 import type { useSession } from './use-session';
 
-type Place = 'home' | 'profile' | Feature | { circleId: string; seatId?: string };
+type Place = 'home' | 'profile' | 'delete' | Feature | { circleId: string; seatId?: string };
 
 function Section({ title }: { title: string }) {
   return (
@@ -188,7 +189,7 @@ export function Dashboard({
       ? game?.inbox.seats.find((s) => (place.seatId ? s.id === place.seatId : s.mine))
       : undefined;
   const Screen =
-    typeof place === 'string' && place !== 'home' && place !== 'profile'
+    typeof place === 'string' && place !== 'home' && place !== 'profile' && place !== 'delete'
       ? features[place]?.Screen
       : undefined;
   const key = typeof place === 'string' ? place : JSON.stringify([place.circleId, seat?.id]);
@@ -259,6 +260,13 @@ export function Dashboard({
             This round is no longer available. Choose another game.
           </Text>
         ))}
+      {place === 'delete' && (
+        <DeleteAccount
+          session={session}
+          name={feed.profile.name}
+          cancel={() => navigate('profile')}
+        />
+      )}
       {place === 'profile' && (
         <>
           <Text style={[s.h2, { color: paper }]}>{feed.profile.name}</Text>
@@ -271,6 +279,13 @@ export function Dashboard({
             token={token}
             name={feed.profile.name}
             back={back}
+          />
+          <PrivacyLink />
+          <Button
+            title="Delete account"
+            color={paper}
+            disabled={busy}
+            act={() => navigate('delete')}
           />
           {!!feed.games.length && <Section title="GROUPS & INVITATIONS" />}
           {feed.games.map(({ circleId, title, inbox }) => (
@@ -427,7 +442,7 @@ export function Dashboard({
             )}
         </>
       )}
-      {place !== 'home' && !Screen && (
+      {place !== 'home' && place !== 'delete' && !Screen && (
         <Button
           title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
           disabled={busy}

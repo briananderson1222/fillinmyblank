@@ -196,7 +196,7 @@ export function SeatPanel({
           <Text style={s.body}>You played “{turn.card}”. Waiting for the verdict.</Text>
         </>
       )}
-      {ready && (
+      {(ready || turn.kind === 'judge' || turn.kind === 'answer') && (
         <Hand
           key={seat.id + turn.kind}
           seat={seat}

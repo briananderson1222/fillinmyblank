@@ -194,6 +194,9 @@ test(
     await pool.query(`CREATE SCHEMA ${schema}`);
     await migrate(pool);
     await migrate(pool);
+    await pool.query("INSERT INTO players(id,name) SELECT id,'Player' FROM unnest($1::uuid[]) id", [
+      players,
+    ]);
     await pool.query('CREATE TABLE daily_test_outbox (id text PRIMARY KEY, fact jsonb)');
     const store = dailyPostgres(pool, async (tx, fact) => {
       await tx.query('INSERT INTO daily_test_outbox VALUES ($1,$2)', [fact.id, fact]);

@@ -1,4 +1,5 @@
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { deleteProfile } from './social/delete.ts';
 import { activityBatch } from './activity/events.ts';
 import type { GameEvent } from './events.ts';
 import type { Store } from './store.ts';
@@ -51,7 +52,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
   }
   async function actor(db: Pool | PoolClient, digest: string, lock = false) {
     return human(
-      (await query<Actor>(db, actorSql + (lock ? ' FOR UPDATE OF p' : ''), [digest]))[0],
+      (await query<Actor>(db, actorSql + (lock ? ' FOR NO KEY UPDATE OF p' : ''), [digest]))[0],
     );
   }
   async function lookup(db: Pool | PoolClient, digest: string, id?: string, lock = false) {
@@ -245,7 +246,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           tx,
           `
           SELECT p.id,p.name,p.practice,p.requests,p.id=s.player AS me FROM sessions s
-          JOIN players p ON p.id IN (s.player,$2) WHERE s.digest=$1 ORDER BY p.id FOR UPDATE OF p`,
+          JOIN players p ON p.id IN (s.player,$2) WHERE s.digest=$1 ORDER BY p.id FOR NO KEY UPDATE OF p`,
           [digest, edit.playerId],
         );
         const me = human(rows.find((p) => p.me));
@@ -266,6 +267,9 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           );
         else await query(tx, 'DELETE FROM friendships WHERE low_id=$1 AND high_id=$2', ids);
       });
+    },
+    deleteProfile(digest, practice, clock) {
+      return transaction((tx) => deleteProfile(tx, digest, practice, clock));
     },
     async recovery(digest, hash) {
       const [row] = await query(

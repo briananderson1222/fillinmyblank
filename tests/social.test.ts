@@ -163,6 +163,80 @@ async function journey(dispatch: Dispatch) {
   assert.equal((await read<Inbox>('inbox', recovered.token)).invite, replacement.invite);
 }
 
+async function deletion(dispatch: Dispatch) {
+  const { send, read, create, home, join } = client(dispatch);
+  const erase = (token: string, body: unknown = { confirm: 'DELETE' }) =>
+    send('profile', token, body, 'DELETE');
+  const owner = (await read<Session>('sessions', '', { name: 'River', title: 'River group' }))
+    .token;
+  const {
+    profile,
+    games: [{ circleId, inbox }],
+  } = await home(owner);
+  const invite = inbox.invite;
+  const judge = await create('Judge');
+  const peer = await create('Friend');
+  const late = await create('Late');
+  for (const token of [judge, peer]) assert.equal((await join(token, invite)).status, 201);
+  const solo = await create('Solo', true);
+  const practice = { confirm: 'DELETE PRACTICE' };
+  assert.equal((await erase(solo)).status, 403);
+  assert.equal((await send('inbox', solo)).status, 200);
+  assert.equal((await erase(solo, practice)).status, 204);
+  assert.equal((await send('inbox', solo)).status, 401);
+  assert.equal((await erase(owner, practice)).status, 403);
+  assert.equal((await erase('')).status, 401);
+  for (const body of [
+    null,
+    {},
+    { confirm: true },
+    { confirm: 'delete' },
+    { confirm: 'DELETE', playerId: profile.id },
+  ])
+    assert.equal((await erase(owner, body)).status, 400);
+  const code = await read<{ code: string }>('profile/recovery', owner, {}, 201);
+  const { token } = await read<Session>('sessions/recover', '', code, 201);
+  assert.equal((await erase(owner)).status, 401);
+  const activeCode = await read<{ code: string }>('profile/recovery', token, {}, 201);
+  const group = async (who: string) => {
+    const game = (await home(who)).games.find((game) => game.circleId === circleId);
+    assert.ok(game);
+    return game;
+  };
+  const path = 'games/' + circleId + '/moves';
+  const seat = (await group(judge)).inbox.seats[1].id;
+  await read(path, judge, { kind: 'post', seat, index: 0 }, 200);
+  const play = { kind: 'play', seat, index: 0 };
+  const sent = (await read<Inbox>(path, token, play, 200)).seats[1].turn;
+  assert.ok(sent.kind === 'sent');
+  const ballot = (await read<Inbox>(path, peer, play, 200)).seats[1].turn;
+  assert.equal(ballot.kind, 'sent');
+  const before = (await group(judge)).inbox.seats[1].turn;
+  assert.ok(before.kind === 'judge');
+  const selected = before.answers.find((a) => a.card === sent.card);
+  assert.ok(selected);
+  assert.equal((await join(late, invite)).status, 201);
+  const otherGroup = await read<GroupInfo>('groups', token, { title: 'Only me' });
+  assert.equal((await erase(token)).status, 204);
+  assert.equal((await erase(token)).status, 401);
+  assert.equal((await send('sessions/recover', '', activeCode)).status, 401);
+  assert.equal((await send('home', token)).status, 401);
+  for (const dead of [invite, otherGroup.invite])
+    assert.equal((await send('sessions', '', { name: 'New', invite: dead })).status, 404);
+  const after = await group(judge);
+  assert.doesNotMatch(JSON.stringify(after), /River|departed|lastWinner|lastAudience/);
+  assert.equal(after.inbox.invite, '');
+  assert.deepEqual(after.inbox.seats[0].turn, before);
+  assert.equal((await read<GroupInfo>('groups/' + circleId, judge)).owner, true);
+  const crown = { kind: 'crown', seat, answer: selected.id };
+  const result = (await read<Inbox>(path, judge, crown, 200)).seats[0];
+  assert.equal(result.last?.winner, 'Deleted player');
+  assert.equal(result.turn.kind, 'choose');
+  assert.equal((await send(path, judge, crown)).status, 409);
+  assert.equal((await group(late)).inbox.seats[0].last, undefined);
+  assert.equal((await group(peer)).inbox.stars, 0);
+}
+
 async function relationships(dispatch: Dispatch) {
   const { send, read, create, home, join } = client(dispatch);
   const a = await create('Ash');
@@ -210,6 +284,9 @@ test('social journey and privacy in memory', async () => {
   assert.equal(facts.filter((f) => f.kind === 'answered').length, 3);
   assert.equal(new Set(facts.map((f) => f.id)).size, facts.length);
   assert.ok(facts.every((f) => !f.automated && f.mode === 'friends'));
+  const start = facts.length;
+  await deletion(dispatch);
+  assert.ok(!facts.slice(start).some((f) => f.kind === 'won'));
 });
 
 const url = process.env.TEST_DATABASE_URL;
@@ -222,6 +299,7 @@ test('social journey on Postgres and bundled workerd', { skip: !url }, async (t)
   const dispatch: Dispatch = async (path, init) => app.request(path, init);
   await journey(dispatch);
   await relationships(dispatch);
+  await deletion(dispatch);
   const mf = new Miniflare({
     workers: [
       {
@@ -259,4 +337,5 @@ test('social journey on Postgres and bundled workerd', { skip: !url }, async (t)
   };
   await journey(worker);
   await relationships(worker);
+  await deletion(worker);
 });

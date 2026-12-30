@@ -21,6 +21,7 @@ export interface Store {
   profile(digest: string, patch?: ProfileEdit): Promise<Profile>;
   friends(digest: string, page: Page): Promise<Contacts>;
   friend(digest: string, edit: FriendEdit): Promise<void>;
+  deleteProfile(digest: string, practice: boolean, clock: Clock): Promise<void>;
   recovery(digest: string, codeHash: string): Promise<void>;
   recover(codeHash: string, digest: string): Promise<void>;
 }

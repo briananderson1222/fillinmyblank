@@ -1,4 +1,5 @@
 import type { MatchingCommand, MatchingView, MatchGame, Result } from '@fimb/contracts';
+import { erasePlayer } from '../leave.ts';
 import {
   advance,
   type Circle,
@@ -45,6 +46,48 @@ const owner = (room: Room) => room.circle.players[0].id;
 const contains = (room: Room, id: string) => room.circle.players.some((p) => p.id === id);
 const unavailable = () => new RuleError('Game unavailable. Refresh your games.');
 
+function reset(q: Ticket, random: Random) {
+  q.refs = { [owner(q)]: random.id() };
+  q.circle.players.length = 1;
+  q.bots = [];
+  delete q.pending;
+}
+function cancel(q: Ticket, random: Random) {
+  const judge = q.circle.players[0];
+  reset(q, random);
+  q.circle = empty();
+  join(q.circle, judge.id, judge.name, random);
+}
+// A leave or safety change cancels affected deals. Never swap a new player into a frozen hand.
+function removeGuest(p: Party, id: string, random: Random) {
+  delete p.refs[id];
+  p.circle.players = p.circle.players.filter((x) => x.id !== id);
+  p.circle.seats = p.circle.seats.filter((s) => s.owner !== id);
+  for (const seat of p.circle.seats) {
+    if (!seat.entries.some((e) => e.player === id)) continue;
+    const replacement = empty();
+    join(replacement, seat.owner, 'Judge', random);
+    p.circle.seats[p.circle.seats.indexOf(seat)] = replacement.seats[0];
+  }
+}
+
+export function eraseMatching(state: MatchingState, id: string, random: Random, now: number) {
+  state.quick = state.quick.filter((q) => owner(q) !== id);
+  for (const q of state.quick) {
+    if (contains(q, id)) cancel(q, random);
+    // After a verdict the players list resets, but the previous audience remains.
+    erasePlayer(q.circle, id, now);
+  }
+  state.parties = state.parties.filter((p) => owner(p) !== id);
+  for (const p of state.parties) {
+    if (contains(p, id)) removeGuest(p, id, random);
+    erasePlayer(p.circle, id, now);
+  }
+  const unrelated = (pair: Pair) => pair.from !== id && pair.to !== id;
+  state.blocks = state.blocks.filter(unrelated);
+  state.reports = state.reports.filter(unrelated);
+}
+
 // One bounded cohort is the unit of atomicity. No partially admitted players, timers or live counts.
 export function match(
   state: MatchingState,
@@ -81,36 +124,12 @@ export function match(
     join(circle, actor, player(actor).name, random);
     return { id: random.id(), refs: { [actor]: random.id() }, circle, expiresAt: now + 7 * day };
   }
-  function reset(q: Ticket) {
-    q.refs = { [owner(q)]: random.id() };
-    q.circle.players.length = 1;
-    q.bots = [];
-    delete q.pending;
-  }
-  function cancel(q: Ticket) {
-    const judge = q.circle.players[0];
-    reset(q);
-    q.circle = empty();
-    join(q.circle, judge.id, judge.name, random);
-  }
-  // A leave or safety change cancels affected deals. Never swap a new player into a frozen hand.
-  function removeGuest(p: Party, id: string) {
-    delete p.refs[id];
-    p.circle.players = p.circle.players.filter((x) => x.id !== id);
-    p.circle.seats = p.circle.seats.filter((s) => s.owner !== id);
-    for (const seat of p.circle.seats) {
-      if (!seat.entries.some((e) => e.player === id)) continue;
-      const replacement = empty();
-      join(replacement, seat.owner, 'Judge', random);
-      p.circle.seats[p.circle.seats.indexOf(seat)] = replacement.seats[0];
-    }
-  }
   function clean() {
     state.parties = state.parties.filter((p) => p.expiresAt > now && allowed.has(owner(p)));
     for (const p of state.parties) {
       const kept: string[] = [];
       for (const { id } of p.circle.players) {
-        if (!allowed.has(id) || !compatible(id, kept)) removeGuest(p, id);
+        if (!allowed.has(id) || !compatible(id, kept)) removeGuest(p, id, random);
         else kept.push(id);
       }
     }
@@ -122,7 +141,7 @@ export function match(
         (q.pending && q.pending.since + day <= now) ||
         inbox(q.circle, owner(q), '', now).seats[0].turn.kind === 'expired'
       )
-        cancel(q);
+        cancel(q, random);
     }
   }
   function loads() {
@@ -224,7 +243,7 @@ export function match(
       if (command.kind === 'leave') {
         if (q && owner(q) === actor) state.quick = state.quick.filter((x) => x !== q);
         else if (p && owner(p) === actor) state.parties = state.parties.filter((x) => x !== p);
-        else if (p) removeGuest(p, actor);
+        else if (p) removeGuest(p, actor, random);
         else throw unavailable();
       } else if (command.kind === 'block' || command.kind === 'report') {
         const target = room.circle.players.find(
@@ -234,7 +253,7 @@ export function match(
         const pair = { from: actor, to: target.id };
         if (command.kind === 'block') {
           state.blocks.push(pair);
-          if (p && owner(p) !== actor) removeGuest(p, actor);
+          if (p && owner(p) !== actor) removeGuest(p, actor, random);
         } else {
           state.reports = state.reports.filter((r) => r.from !== actor || r.to !== target.id);
           state.reports.push({ ...pair, circleId: room.id, at: now, reason: command.reason });
@@ -266,7 +285,7 @@ export function match(
               const participant = ticket(x.id);
               if (participant) participant.latest = q.circle.seats[0].last;
             }
-            reset(q);
+            reset(q, random);
           }
         }
       }
