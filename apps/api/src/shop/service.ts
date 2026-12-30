@@ -19,7 +19,8 @@ export interface VerifiedReceipt extends Receipt {
 // Each renewal must have its own transaction ID and a verified end time.
 export interface EntitlementProvider {
   readonly id: string;
-  // Trusted deployment settings, independent of the proof. Live grants are disabled.
+  // Trusted deployment settings, independent of the proof. Default to sandbox for local providers.
+  readonly environment?: 'sandbox' | 'live';
   readonly expectedAppId: string;
   readonly expectedAccountId: string;
   verify(proof: unknown): Promise<VerifiedReceipt | null>;
@@ -53,7 +54,8 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
 
   async function view(playerId: string): Promise<ShopView> {
     const wallet = await store.wallet(playerId);
-    return { ...wallet, badges, ...(await packs([playerId])) };
+    const products = await store.activeProducts([playerId], clock());
+    return { ...wallet, badges, products, packs: accessiblePacks(products) };
   }
 
   return {
@@ -68,7 +70,7 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
       await requirePlayer(playerId);
       if (!command) return view(playerId);
       const item = badges.find((b) => b.id === command.itemId);
-      if (command.itemId !== null && !item) throw new ShopError('Unknown badge', 400);
+      if (command.itemId !== null && !item) throw new ShopError('Unknown item', 400);
       if (command.kind === 'buy') {
         if (!item || item.price !== command.expectedPrice)
           throw new ShopError('Price changed. Refresh the shop.');
@@ -77,8 +79,10 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         if (!result.owned.includes(item.id)) throw new ShopError('Not enough Laugh Coins.');
         return result;
       }
-      if (!(await store.equip(playerId, command.itemId)))
-        throw new ShopError('Unlock that badge first.');
+      const slot = command.slot ?? item?.slot ?? 'equipped';
+      if (item && (item.slot ?? 'equipped') !== slot) throw new ShopError('Wrong slot', 400);
+      if (!(await store.equip(playerId, command.itemId, slot)))
+        throw new ShopError('Unlock that item first.');
       return view(playerId);
     },
 
@@ -89,7 +93,7 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
       return packs(members);
     },
 
-    // The Node sandbox routes supply trusted adapters. No generic receipt endpoint.
+    // The Node billing routes supply trusted adapters. No generic receipt endpoint.
     async reconcile(provider: EntitlementProvider, proof: unknown, expectedPlayerId?: string) {
       const r = await provider.verify(proof);
       const product = products.find((p) => p.id === r?.product);
@@ -101,7 +105,7 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         !validId(provider.expectedAccountId) ||
         r.appId !== provider.expectedAppId ||
         r.accountId !== provider.expectedAccountId ||
-        r.environment !== 'sandbox' ||
+        r.environment !== (provider.environment ?? 'sandbox') ||
         !validId(r.transactionId) ||
         !validId(r.playerId) ||
         typeof r.refunded !== 'boolean' ||
@@ -113,7 +117,9 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         throw new ShopError('Invalid purchase verification', 400);
       if (!r.refunded) await requirePlayer(r.playerId);
       const scope = JSON.stringify([provider.id, r.accountId, r.appId, r.environment]);
-      if (!(await store.record(scope, r))) throw new ShopError('Conflicting purchase verification');
+      const status = await store.record(scope, r);
+      if (status === 'conflict') throw new ShopError('Conflicting purchase verification');
+      return status === 'active' && (r.expiresAt === null || r.expiresAt > clock());
     },
   };
 }

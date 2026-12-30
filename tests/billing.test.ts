@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
 import type { BillingOptions, ShopView } from '@fimb/contracts';
-import { sandbox } from '../apps/api/src/billing/config.ts';
+import { configure, sandbox } from '../apps/api/src/billing/config.ts';
 import { billingRouter, routes } from '../apps/api/src/billing/index.ts';
 import { stripeStore } from '../apps/api/src/billing/stripe.ts';
 import { references, type Store } from '../apps/api/src/billing/store.ts';
@@ -34,6 +34,14 @@ test('each provider requires explicit sandbox configuration and a bounded player
     BILLING_STRIPE_ORIGIN: config.origin,
   };
   assert.equal(sandbox({ ...env, BILLING_MODE: 'live' }), undefined);
+  const live = { ...env, BILLING_MODE: 'live', BILLING_STRIPE: 'live', BILLING_PLAYERS: 'all' };
+  assert.throws(() => configure(live));
+  assert.equal(
+    configure({ ...live, BILLING_STRIPE_SECRET: 'rk_live_fixture' })?.stores[0].mode,
+    'live',
+  );
+  assert.throws(() => configure({ ...env, BILLING_STRIPE_PASS: 'price_season' }));
+  assert.throws(() => configure({ ...env, BILLING_STRIPE_CLUB: config.price }));
   assert.deepEqual(sandbox({ ...env, BILLING_STRIPE: 'live' })?.stores, []);
   assert.deepEqual(
     sandbox(env)?.stores.map((s) => s.id),
@@ -312,5 +320,209 @@ test(
     await pool.query('DELETE FROM players WHERE id=$1', [a.id]);
     assert.deepEqual((await refs.list(bound)).handles, []);
     assert.equal((await post(restore)).status, 401);
+  },
+);
+
+test('Stripe Club resolves the latest paid invoice, bound portal, renewal and revocation', async () => {
+  const { session, price, charge } = checkoutFixture();
+  const binding = randomUUID();
+  session.client_reference_id = binding;
+  session.mode = 'subscription';
+  price.id = 'price_club';
+  price.type = 'recurring';
+  Object.assign(price, { recurring: { interval: 'month', interval_count: 1 } });
+  Object.assign(session, { customer: 'cus_fixture', subscription: 'sub_fixture' });
+  const item = { price, quantity: 1, current_period_end: Math.floor(Date.now() / 1000) + 60000 };
+  const line = {
+    pricing: { price_details: { price: price.id } },
+    period: { end: item.current_period_end },
+  };
+  const invoice = {
+    id: 'in_fixture',
+    livemode: false,
+    status: 'paid',
+    amount_paid: 125,
+    currency: 'usd',
+    parent: { subscription_details: { subscription: 'sub_fixture' } },
+    lines: { has_more: false, data: [line] },
+  };
+  const sub = {
+    id: 'sub_fixture',
+    customer: 'cus_fixture',
+    status: 'active',
+    livemode: false,
+    items: { data: [item] },
+    latest_invoice: invoice,
+  };
+  const payment = {
+    invoice: invoice.id,
+    livemode: false,
+    amount_paid: 125,
+    payment: { payment_intent: session.payment_intent },
+  };
+  const webhooks = new Stripe(config.secret).webhooks;
+  const mock = {
+    accounts: { retrieveCurrent: async () => ({ id: config.accountId }) },
+    prices: { retrieve: async () => price },
+    webhooks,
+    checkout: {
+      sessions: {
+        create: async (
+          input: Stripe.Checkout.SessionCreateParams,
+          options: Stripe.RequestOptions,
+        ) => {
+          assert.equal(input.mode, 'subscription');
+          assert.equal(options.idempotencyKey, 'one');
+          return session;
+        },
+        retrieve: async () => session,
+        list: async ({ subscription }: { subscription: string }) => {
+          assert.equal(subscription, sub.id);
+          return { has_more: false, data: [session] };
+        },
+      },
+    },
+    billingPortal: {
+      sessions: {
+        create: async ({ customer }: { customer: string }) => {
+          assert.equal(customer, sub.customer);
+          return { url: 'https://billing.stripe.com/session' };
+        },
+      },
+    },
+    subscriptions: { retrieve: async () => sub },
+    invoicePayments: { list: async () => ({ has_more: false, data: [payment] }) },
+  } as unknown as Stripe;
+  const store = stripeStore({ ...config, club: price.id }, mock);
+  assert.ok(store.checkout && store.portal && store.webhook);
+  const { reference } = await store.checkout(binding, 'club', { nonce: 'one', expires: 123 });
+  const read = () => store.lookup({ reference, subscription: false });
+  assert.equal((await read())?.expiresAt, item.current_period_end * 1000);
+  await assert.rejects(store.portal(randomUUID(), reference));
+  assert.equal(await store.portal(binding, reference), 'https://billing.stripe.com/session');
+  invoice.status = 'open';
+  await assert.rejects(read());
+  invoice.status = 'paid';
+  item.current_period_end += 10000;
+  await assert.rejects(read());
+  line.period.end = item.current_period_end;
+  session.payment_intent.id = charge.payment_intent = 'pi_renewal';
+  const body = JSON.stringify({
+    object: 'event',
+    type: 'invoice.paid',
+    livemode: false,
+    data: { object: invoice },
+  });
+  const signature = webhooks.generateTestHeaderString({
+    payload: body,
+    secret: config.webhookSecret,
+  });
+  assert.equal(await store.webhook(body, signature), reference);
+  assert.equal((await read())?.transactionId, 'pi_renewal');
+  charge.amount_refunded = 25;
+  assert.equal((await read())?.refunded, true);
+  charge.amount_refunded = 0;
+  sub.status = 'canceled';
+  assert.equal((await read())?.refunded, true);
+});
+
+test(
+  'live endpoints require linked login on every call, notifications bind across renewal and deletion',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const player = randomUUID(),
+      token = randomUUID();
+    await pool.query("INSERT INTO players(id,name) VALUES ($1,'Player')", [player]);
+    await pool.query('INSERT INTO sessions(digest,player) VALUES ($1,$2)', [
+      await hash(token),
+      player,
+    ]);
+    const key = randomBytes(32);
+    let binding = '',
+      refunded = false,
+      order = 'order1',
+      acknowledged = 0;
+    const store: Store = {
+      id: 'play',
+      mode: 'live',
+      appId: 'fixture',
+      accountId: 'publisher',
+      offers: [{ product: 'club', sku: 'monthly' }],
+      async notification() {
+        return { subscription: true, reference: 'token' };
+      },
+      async lookup() {
+        return {
+          binding,
+          refunded,
+          product: 'club',
+          transactionId: order,
+          expiresAt: expiry,
+          async acknowledge() {
+            assert.equal(
+              (
+                await pool.query(
+                  'SELECT FROM shop_receipt WHERE player_id=$1 AND transaction_id=$2',
+                  [player, order],
+                )
+              ).rowCount,
+              1,
+            );
+            acknowledged++;
+          },
+        };
+      },
+    };
+    const expiry = Date.now() + 60000;
+    const config = { key, players: undefined, stores: [store] };
+    const app = pilot(pool).route('/', routes(pool, config, ['google']));
+    const headers = { authorization: `Bearer ${token}` };
+    const path = '/v1/billing/play';
+    const verify = () =>
+      app.request(path, {
+        headers,
+        method: 'POST',
+        body: JSON.stringify({ kind: 'verify', reference: 'token', subscription: true }),
+      });
+    const notify = () => app.request('/webhooks/play', { method: 'POST', body: 'fixture' });
+    const owned = async () =>
+      ((await (await app.request('/v1/shop', { headers })).json()) as ShopView).products;
+    assert.equal((await routes(pool, config).request(path, { headers })).status, 403);
+    assert.equal((await app.request(path, { headers })).status, 403);
+    assert.equal((await pool.query('SELECT FROM billing_binding')).rowCount, 0);
+    await pool.query(
+      "INSERT INTO identities(player, provider, subject) VALUES ($1,'apple','fixture')",
+      [player],
+    );
+    assert.equal((await verify()).status, 403);
+    await pool.query("UPDATE identities SET provider='google' WHERE player=$1", [player]);
+    assert.equal((await routes(pool, config).request(path, { headers })).status, 403);
+    const options = (await (await app.request(path, { headers })).json()) as BillingOptions;
+    assert.equal(options.mode, 'live');
+    binding = options.binding;
+    const refs = references(pool, key);
+    const attempts = await Promise.all(
+      Array.from({ length: 6 }, () => refs.attempt(binding, 'club')),
+    );
+    assert.equal(new Set(attempts.map((a) => a.nonce)).size, 1);
+    assert.equal((await verify()).status, 200);
+    assert.equal(acknowledged, 1);
+    await pool.query('DELETE FROM identities WHERE player=$1', [player]);
+    assert.equal((await verify()).status, 403);
+    refunded = true;
+    assert.equal((await notify()).status, 204);
+    assert.deepEqual(await owned(), []);
+    refunded = false;
+    assert.equal((await notify()).status, 204);
+    assert.deepEqual(await owned(), []);
+    assert.equal(acknowledged, 1);
+    order = 'order2';
+    assert.equal((await notify()).status, 204);
+    assert.deepEqual(await owned(), ['club']);
+    await pool.query('DELETE FROM players WHERE id=$1', [player]);
+    assert.equal((await notify()).status, 204);
+    assert.equal((await pool.query('SELECT FROM billing_attempt')).rowCount, 0);
+    assert.equal((await pool.query('SELECT FROM billing_reference')).rowCount, 0);
   },
 );

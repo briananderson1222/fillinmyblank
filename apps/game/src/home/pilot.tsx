@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Text, View } from 'react-native';
 import { request } from '../client';
 import { paper, gold } from '../card-motion';
-import { ShopScreen, ProfileBadge } from '../shop';
+import { ShopScreen, ProfileBadge, ShopAvatar, CardBack } from '../shop';
 import { ActivityScreen } from '../activity/ActivityScreen';
 import { DailyScreen, dailyClient } from '../daily';
 import { Highlights } from '../highlights';
@@ -220,6 +220,12 @@ function Wallet({ token }: { token: string }) {
   const badge = shop?.badges.find((b) => b.id === shop.equipped);
   return shop ? (
     <>
+      {(shop.avatar || shop.cardBack) && (
+        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
+          <ShopAvatar id={shop.avatar} />
+          <CardBack id={shop.cardBack} />
+        </View>
+      )}
       {badge && <ProfileBadge badge={badge} />}
       <Text style={s.label}>{shop.balance} Laugh Coins</Text>
     </>

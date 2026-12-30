@@ -56,7 +56,7 @@ test('StoreKit requires a signed first-party sandbox lookup with exact app, prod
   const { x5c, signer } = certificates(t);
   const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const accountId = randomUUID();
-  const store = appleStore({
+  const settings = {
     appId,
     accountId,
     pack,
@@ -64,7 +64,10 @@ test('StoreKit requires a signed first-party sandbox lookup with exact app, prod
     keyId: 'fixture',
     root: x5c[2],
     privateKey: keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
-  });
+    pass: 'season',
+    endsAt: Date.now() + 86400000,
+  };
+  const store = appleStore(settings);
   const reference = '123456';
   const base = {
     signedDate: Date.now(),
@@ -78,9 +81,10 @@ test('StoreKit requires a signed first-party sandbox lookup with exact app, prod
     type: 'Non-Consumable',
     purchaseDate: Date.now() - 1000,
   };
-  let signedTransactionInfo = '';
+  let signedTransactionInfo = '',
+    host = 'api.storekit-sandbox.apple.com';
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-    assert.equal(url, 'https://api.storekit-sandbox.apple.com/inApps/v1/transactions/123456');
+    assert.equal(url, `https://${host}/inApps/v1/transactions/123456`);
     assert.equal(init.redirect, 'error');
     const jwt = new Headers(init.headers).get('authorization')?.slice(7);
     assert.ok(jwt);
@@ -122,6 +126,33 @@ test('StoreKit requires a signed first-party sandbox lookup with exact app, prod
   await assert.rejects(read(subscription, true));
   const expiresDate = Date.now() + 1000;
   assert.equal((await read({ ...subscription, expiresDate }, true))?.expiresAt, expiresDate);
+  assert.equal(
+    (await read({ productId: 'season', type: 'Non-Renewing Subscription' }))?.expiresAt,
+    settings.endsAt,
+  );
+  const live = appleStore({ ...settings, mode: 'live' });
+  host = 'api.storekit.apple.com';
+  await assert.rejects(live.lookup({ reference, subscription: false }));
+  signedTransactionInfo = await new SignJWT({
+    ...base,
+    environment: 'Production',
+    revocationDate: Date.now(),
+  })
+    .setProtectedHeader({ alg: 'ES256', x5c })
+    .sign(signer);
+  const signedPayload = await new SignJWT({
+    signedDate: Date.now(),
+    data: { signedTransactionInfo, bundleId: appId, environment: 'Production' },
+  })
+    .setProtectedHeader({ alg: 'ES256', x5c })
+    .sign(signer);
+  assert.ok(live.notification && store.notification);
+  const notice = JSON.stringify({ signedPayload });
+  await assert.rejects(store.notification(notice));
+  await assert.rejects(live.notification(JSON.stringify({ signedPayload: `${signedPayload}x` })));
+  const handle = await live.notification(notice);
+  assert.deepEqual(handle, { reference, subscription: false });
+  assert.equal((await live.lookup(handle))?.refunded, true);
 });
 
 test('Play requires test instrument, package-scoped OAuth lookup, order, product, binding and settled state', async (t) => {
@@ -230,7 +261,7 @@ test('Play requires test instrument, package-scoped OAuth lookup, order, product
   }
 });
 
-test('native checkout waits for sandbox and server checks before finishing, Play is restore only', async () => {
+test('native checkout waits for sandbox and server checks before finishing, sandbox Play is restore only', async () => {
   const { nativeFlow } = await import('../apps/game/src/billing/flow.ts');
   const options = { binding, appId, offers: [{ product: 'detour-pack' as const, sku: pack }] };
   let environment = 'Production',
@@ -244,6 +275,8 @@ test('native checkout waits for sandbox and server checks before finishing, Play
     purchaseState: 'purchased',
   };
   const sdk = {
+    purchaseUpdatedListener: () => ({ remove() {} }),
+    purchaseErrorListener: () => ({ remove() {} }),
     initConnection: async () => true,
     endConnection: async () => calls.push('end'),
     getAppTransactionIOS: async () => ({ environment, bundleId: appId }),
@@ -294,4 +327,155 @@ test('native checkout waits for sandbox and server checks before finishing, Play
     current,
   );
   assert.deepEqual(calls.splice(0), ['restore', 'end']);
+});
+
+test('Play live uses the bound monthly base plan, waits for the event and never finishes pending purchases', async () => {
+  const { nativeFlow } = await import('../apps/game/src/billing/flow.ts');
+  const options = {
+    binding,
+    appId,
+    mode: 'live' as const,
+    offers: [{ product: 'club' as const, sku: club }],
+  };
+  let state = 'purchased';
+  const calls: string[] = [];
+  let emit: (p: object) => void;
+  const sdk = {
+    initConnection: async () => true,
+    endConnection: async () => calls.push('end'),
+    fetchProducts: async () => [
+      {
+        id: club,
+        subscriptionOffers: [
+          {
+            offerTokenAndroid: 'monthly',
+            pricingPhasesAndroid: { pricingPhaseList: [{ billingPeriod: 'P1M' }] },
+          },
+        ],
+      },
+    ],
+    purchaseUpdatedListener(listener: typeof emit) {
+      emit = listener;
+      return { remove: () => calls.push('off') };
+    },
+    purchaseErrorListener: () => ({ remove() {} }),
+    async requestPurchase(input: unknown) {
+      assert.deepEqual(input, {
+        type: 'subs',
+        request: {
+          google: {
+            skus: [club],
+            obfuscatedAccountId: binding,
+            subscriptionOffers: [{ sku: club, offerToken: 'monthly' }],
+          },
+        },
+      });
+      setImmediate(() =>
+        emit({ productId: club, storeId: 'google', purchaseState: state, purchaseToken: 'opaque' }),
+      );
+      return [];
+    },
+    finishTransaction: async () => calls.push('device finish'),
+  } as unknown as Parameters<typeof nativeFlow>[0];
+  const buy = () =>
+    nativeFlow(
+      sdk,
+      'play',
+      options,
+      'club',
+      async (ref, sub) => {
+        assert.ok(sub);
+        calls.push(ref);
+      },
+      () => true,
+    );
+  await buy();
+  assert.deepEqual(calls.splice(0), ['off', 'opaque', 'end']);
+  state = 'pending';
+  await assert.rejects(buy());
+  assert.deepEqual(calls, ['off', 'end']);
+});
+
+test('Play authenticates push identity and binds live acknowledgement to the verified order', async (t) => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const push = { email: 'pubsub@test.invalid', audience: 'https://test.invalid/webhooks/play' };
+  const store = playStore(
+    {
+      appId,
+      accountId: 'test@fixture.iam.gserviceaccount.com',
+      pack,
+      club,
+      mode: 'live',
+      push,
+      privateKey: keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+    },
+    async () => keys.publicKey,
+  );
+  const notice = store.notification;
+  assert.ok(notice);
+  const reference = 'token.test';
+  const body = JSON.stringify({
+    message: {
+      data: Buffer.from(
+        JSON.stringify({
+          packageName: appId,
+          subscriptionNotification: { purchaseToken: reference },
+        }),
+      ).toString('base64'),
+    },
+  });
+  const jwt = async (email: string) =>
+    'Bearer ' +
+    (await new SignJWT({ email, email_verified: true })
+      .setIssuer('https://accounts.google.com')
+      .setAudience(push.audience)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .setProtectedHeader({ alg: 'RS256' })
+      .sign(keys.privateKey));
+  await assert.rejects(notice(body, await jwt('other@test.invalid')));
+  await assert.rejects(notice(body));
+  assert.deepEqual(await notice(body, await jwt(push.email)), { reference, subscription: true });
+  let testPurchase: object | undefined = {};
+  let acknowledgements = 0,
+    orderState = 'PROCESSED';
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url === 'https://oauth2.googleapis.com/token')
+      return Response.json({ access_token: 'access' });
+    if (url.endsWith('/orders/paid?fields=orderId,purchaseToken,state'))
+      return Response.json({ orderId: 'paid', purchaseToken: reference, state: orderState });
+    if (url.endsWith(':acknowledge')) {
+      assert.ok(url.endsWith('/subscriptions/test.club/tokens/token.test:acknowledge'));
+      assert.equal(init.method, 'POST');
+      acknowledgements++;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({
+      testPurchase,
+      acknowledgementState: 'ACKNOWLEDGEMENT_STATE_PENDING',
+      externalAccountIdentifiers: { obfuscatedExternalAccountId: binding },
+      subscriptionState: 'SUBSCRIPTION_STATE_ACTIVE',
+      lineItems: [
+        {
+          productId: club,
+          expiryTime: new Date(Date.now() + 60000).toISOString(),
+          latestSuccessfulOrderId: 'paid',
+        },
+      ],
+    });
+  });
+  const lookup = () => store.lookup({ reference, subscription: true });
+  await assert.rejects(lookup());
+  testPurchase = undefined;
+  const data = await lookup();
+  assert.equal(data?.binding, binding);
+  assert.equal(acknowledgements, 0);
+  await data?.acknowledge?.();
+  assert.equal(acknowledgements, 1);
+  orderState = 'PENDING';
+  await assert.rejects(lookup());
+  orderState = 'REFUNDED';
+  const refund = await lookup();
+  assert.equal(refund?.refunded, true);
+  assert.equal(refund?.acknowledge, undefined);
 });
