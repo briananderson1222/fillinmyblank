@@ -42,6 +42,7 @@ test(
       window.open = () => null;
     });
     const root = resolve('apps/game/dist');
+    let signIns = 0;
     let posts = 0;
     let navigations = 0;
     let invalid = true;
@@ -57,6 +58,7 @@ test(
         return route.fulfill({ contentType: 'text/html', body: 'Admin fixture' });
       }
       if (url.origin === 'https://accounts.google.com') {
+        signIns++;
         fixture.nonce = url.searchParams.get('nonce') ?? '';
         const params = new URLSearchParams({
           state: url.searchParams.get('state') ?? '',
@@ -93,13 +95,16 @@ test(
           body: await response.text(),
         });
       }
-      const path = resolve(root, url.pathname.slice(1) || 'index.html');
+      const path = resolve(
+        root,
+        url.pathname === '/profile' ? 'index.html' : url.pathname.slice(1) || 'index.html',
+      );
       if (url.origin !== game || !path.startsWith(root + sep)) return route.abort();
       return route.fulfill({ path });
     });
-    const page = await context.newPage();
+    let page = await context.newPage();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
-    const proceed = button('Continue to admin');
+    let proceed = button('Continue to admin');
     await page.goto(`${game}/#admin=invalid`);
     await expect(button('Sign in with Google')).toBeVisible();
     await expect(page).toHaveURL(`${game}/`);
@@ -125,6 +130,13 @@ test(
     expect(posts).toBe(0);
     await button('Back to game').click();
     await expect(button('Sky Profile & invites')).toBeVisible();
+    // The public site's My account link and a fresh admin tab both reuse the game login.
+    const account = await context.newPage();
+    await account.goto(game + '/profile');
+    await expect(account.getByRole('button', { name: 'Account & privacy' })).toBeVisible();
+    await page.close();
+    page = await context.newPage();
+    proceed = button('Continue to admin');
     await page.goto(`${game}/#admin=${nonce}`);
     await expect(proceed).toBeVisible();
     expect(posts).toBe(0);
@@ -160,5 +172,15 @@ test(
     expect(await page.evaluate(() => history.length)).toBe(before);
     expect(posts).toBe(2);
     expect(navigations).toBe(1);
+    expect(signIns).toBe(1);
+    expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+    const pending = await context.newPage();
+    await pending.goto(game + '/#admin=' + randomBytes(32).toString('base64url'));
+    await expect(pending.getByText(/Continue as Sky/)).toBeVisible();
+    for (const name of ['Account & privacy', 'Sign out', 'Confirm sign out'])
+      await account.getByRole('button', { name, exact: true }).click();
+    await expect(pending.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+    await expect(pending.getByText(/Continue as Sky/)).toHaveCount(0);
+    expect(posts).toBe(2);
   },
 );
