@@ -3,6 +3,20 @@
   "private": true,
   "version": "0.1.0",
   "main": "src/main.tsx",
+  "expo": {
+    "autolinking": {
+      "apple": {
+        "searchPaths": [
+          "./ios/fimb-modules"
+        ]
+      },
+      "android": {
+        "searchPaths": [
+          "./android/fimb-modules"
+        ]
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "web": "expo start --web",

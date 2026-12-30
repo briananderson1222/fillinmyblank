@@ -10,6 +10,7 @@ export function bundledWorker(
   t: TestContext,
   connectionString: string,
   matching?: { MATCHING_PLAYERS: string; MATCHING_QUEUE: string },
+  games?: { GAME_CENTER_BUNDLE_ID: string; GAME_CENTER_CERTIFICATES: string },
 ): Dispatch {
   const mf = new Miniflare({
     workers: [
@@ -28,6 +29,18 @@ export function bundledWorker(
             },
           },
           env: {
+            ...(games
+              ? {
+                  GAME_CENTER_BUNDLE_ID: {
+                    type: 'text' as const,
+                    value: games.GAME_CENTER_BUNDLE_ID,
+                  },
+                  GAME_CENTER_CERTIFICATES: {
+                    type: 'text' as const,
+                    value: games.GAME_CENTER_CERTIFICATES,
+                  },
+                }
+              : {}),
             ...(matching
               ? {
                   MATCHING_PLAYERS: { type: 'text' as const, value: matching.MATCHING_PLAYERS },

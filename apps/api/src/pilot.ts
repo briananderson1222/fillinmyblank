@@ -10,6 +10,8 @@ import { dailyPostgres, dailyRouter } from './daily/index.ts';
 import { friendsAccess } from './highlights/friends.ts';
 import { highlightsRouter } from './highlights/index.ts';
 import { postgresHighlights } from './highlights/postgres.ts';
+import { gameServices } from './game-services/index.ts';
+import type { GameSettings } from './game-services/providers.ts';
 import { identityRouter } from './identity/index.ts';
 import { httpsOrigin, type IdentitySettings } from './identity/providers.ts';
 import { api } from './http.ts';
@@ -20,7 +22,8 @@ import { progression, rewardsApi } from './progression/index.ts';
 import { postgresShop, shopRouter, shopService } from './shop/index.ts';
 import { hash, sessionDigest } from './social/router.ts';
 
-export type PilotSettings = IdentitySettings &
+export type PilotSettings = GameSettings &
+  IdentitySettings &
   PushSettings & {
     MATCHING_PLAYERS?: string;
     MATCHING_QUEUE?: string;
@@ -96,6 +99,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     gate?.access === 'bots',
   );
   ratings(app, pool, clock);
+  app.route('/v1/game-services', gameServices(pool, settings, clock));
   app.route('/v1/identity', identityRouter(pool, settings, clock));
   // The client signals a genuine foreground visit. Recompute availability
   // from the authorized page. Ignore ambiguous empty pages and all client text.

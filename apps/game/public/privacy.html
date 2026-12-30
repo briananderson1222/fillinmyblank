@@ -111,6 +111,20 @@
         your account removes the sign-in link. Separate rate limits use temporary digests that
         expire and are cleaned up in batches. Resend may retain delivery logs.
       </p>
+      <h2>Optional gaming profiles</h2>
+      <p>
+        On supported devices, you can connect Game Center or Google Play Games under Account &amp;
+        privacy after signing in. Apple or Google verifies the gaming profile. We use that proof to
+        store a digest of the gaming ID and the service name. Other players cannot see these links.
+        They cannot sign you in, recover your account or post your scores. Verify the same gaming
+        profile to disconnect it. Removing your last sign-in or deleting your account also removes
+        these links. This leaves your device accounts unchanged.
+      </p>
+      <p>
+        To prevent reuse, we keep a separate digest of each verified Game Center signature without a
+        player reference. It expires after two minutes. We remove expired records in batches during
+        later verifications.
+      </p>
       <h2>What the game uses</h2>
       <ul>
         <li>
