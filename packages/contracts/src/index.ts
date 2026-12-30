@@ -1,14 +1,15 @@
 import { z } from 'zod';
 
-const name = z
-  .string()
-  .trim()
-  .min(1)
-  .max(20)
-  .regex(/^[\p{L}\p{M}\p{N} .'-]+$/u);
+import { nickname as name, identifier, groupCreate } from './social';
+export * from './social';
 export const enter = z
-  .strictObject({ name, invite: z.uuid().optional(), practice: z.literal(true).optional() })
-  .refine((input) => !(input.practice && input.invite));
+  .strictObject({
+    name,
+    invite: identifier.optional(),
+    practice: z.literal(true).optional(),
+    title: groupCreate.shape.title.optional(),
+  })
+  .refine((input) => [input.practice, input.invite, input.title].filter(Boolean).length <= 1);
 export const move = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('post'), seat: z.uuid(), index: z.int().min(0).max(2) }),
   z.strictObject({ kind: z.literal('play'), seat: z.uuid(), index: z.int().min(0).max(3) }),

@@ -1,0 +1,189 @@
+import type {
+  Contact,
+  Contacts,
+  FriendEdit,
+  GameMode,
+  GroupInfo,
+  HomeFeed,
+  Page,
+  Profile,
+} from '@fimb/contracts';
+import {
+  empty,
+  inbox,
+  join,
+  leave,
+  RuleError,
+  startPractice,
+  type Circle,
+  type Random,
+} from '@fimb/engine';
+
+export class SocialError extends Error {
+  constructor(
+    public status: 401 | 403 | 404,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export function missing(): never {
+  throw new SocialError(404, 'Unavailable');
+}
+export function authenticated<T>(row: T | undefined): T {
+  if (!row) throw new SocialError(401, 'Session not found');
+  return row;
+}
+export function human<T extends { practice: boolean }>(row: T | undefined): T {
+  const actor = authenticated(row);
+  if (actor.practice) throw new SocialError(403, 'Practice is solo');
+  return actor;
+}
+
+export const random: Random = {
+  id: () => crypto.randomUUID(),
+  index: (max) => Math.floor(Math.random() * max),
+};
+export type Actor = Profile & { practice: boolean };
+export type Group = {
+  id: string;
+  title: string;
+  mode: GameMode;
+  circle: Circle;
+  invite: string | null;
+  expires: number | null;
+};
+export type Membership = Group & { player: string };
+export type Entry = {
+  session: string;
+  guest?: { name: string; practice?: true };
+  invite?: string;
+  title?: string;
+  name?: string;
+};
+export type GroupAction = 'read' | 'rotate' | 'revoke' | 'leave';
+export type Clock = () => number;
+const week = 604800000;
+export function newGroup(entry: Entry, now: number): Group {
+  return {
+    id: random.id(),
+    title: entry.title ?? 'Friends',
+    mode: 'friends',
+    circle: empty(),
+    invite: entry.guest?.practice ? null : random.id(),
+    expires: entry.guest?.practice ? null : now + week,
+  };
+}
+export function admit(group: Group | undefined, entry: Entry, actor: Actor, now: number) {
+  if (
+    !group ||
+    (entry.invite &&
+      (group.invite !== entry.invite ||
+        !group.expires ||
+        group.expires <= now ||
+        group.mode !== 'friends'))
+  )
+    return missing();
+  join(group.circle, actor.id, entry.name ?? actor.name, random);
+  if (actor.practice) startPractice(group.circle, random);
+  return group;
+}
+export function info(group: Group, player: string, now: number): GroupInfo {
+  const owner = group.circle.players[0]?.id === player;
+  const expiresAt = owner && group.expires && group.expires > now ? group.expires : undefined;
+  return {
+    circleId: group.id,
+    title: group.title,
+    owner,
+    invite: expiresAt ? (group.invite ?? '') : '',
+    expiresAt,
+  };
+}
+export function changeGroup(row: Membership, action: GroupAction, now: number) {
+  if (action === 'leave') {
+    if (row.circle.players[0]?.id === row.player) {
+      row.invite = null;
+      row.expires = null;
+    }
+    leave(row.circle, row.player, now);
+  }
+  if (action === 'rotate' || action === 'revoke') {
+    if (row.mode !== 'friends' || !info(row, row.player, now).owner)
+      throw new SocialError(403, 'Owner required');
+    row.invite = action === 'rotate' ? random.id() : null;
+    row.expires = row.invite ? now + week : null;
+  }
+}
+export function view(row: Membership, now: number) {
+  return inbox(row.circle, row.player, info(row, row.player, now).invite, now);
+}
+export function feed(
+  profile: HomeFeed['profile'],
+  rows: Group[],
+  limit: number,
+  now: number,
+): HomeFeed {
+  const games = rows.slice(0, limit).map((group) => ({
+    circleId: group.id,
+    title: group.title,
+    mode: group.mode,
+    inbox: view({ ...group, player: profile.id }, now),
+  }));
+  return {
+    profile: { id: profile.id, name: profile.name },
+    games,
+    nextCursor: rows.length > limit ? games.at(-1)?.circleId : undefined,
+  };
+}
+
+export type Relation = { actor: string; status: 'pending' | 'friends' | 'blocked' | 'mutual' };
+export function blocked(pair?: Relation) {
+  return pair?.status === 'blocked' || pair?.status === 'mutual';
+}
+export function transition(
+  id: string,
+  target: Actor | undefined,
+  action: FriendEdit['action'],
+  current?: Relation,
+): Relation | undefined {
+  if (!target || target.practice || id === target.id) return missing();
+  const mine = current?.actor === id;
+  if (action === 'block') {
+    if (current?.status === 'mutual') return current;
+    return { actor: id, status: blocked(current) && !mine ? 'mutual' : 'blocked' };
+  }
+  if (action === 'unblock') {
+    if (current?.status === 'mutual') return { actor: target.id, status: 'blocked' };
+    if (current?.status === 'blocked' && mine) return;
+    return missing();
+  }
+  if (blocked(current)) return missing();
+  if (action === 'request') {
+    if (!target.requests) return missing();
+    if (current) throw new RuleError('Already connected or pending');
+    return { actor: id, status: 'pending' };
+  }
+  if (!current) return missing();
+  if (action === 'remove') return;
+  if (current.status !== 'pending' || mine) throw new RuleError('No incoming request');
+  return { actor: id, status: 'friends' };
+}
+export function contacts(
+  id: string,
+  rows: (Relation & { id: string; name: string })[],
+  page: Page,
+): Contacts {
+  const contacts = rows.slice(0, page.limit).map(({ actor, status, id: other, name }): Contact => ({
+    id: other,
+    name: status === 'blocked' || status === 'mutual' ? '' : name,
+    status:
+      status === 'pending'
+        ? actor === id
+          ? 'outgoing'
+          : 'incoming'
+        : status === 'friends'
+          ? 'friends'
+          : 'blocked',
+  }));
+  return { contacts, nextCursor: rows.length > page.limit ? contacts.at(-1)?.id : undefined };
+}

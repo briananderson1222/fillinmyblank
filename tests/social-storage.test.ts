@@ -1,0 +1,153 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { Pool } from 'pg';
+import { empty, join, startPractice } from '@fimb/engine';
+import { api } from '../apps/api/src/http.ts';
+import { migrate } from '../apps/api/src/migrate.ts';
+import { postgres } from '../apps/api/src/postgres.ts';
+import { Memory, type Store } from '../apps/api/src/store.ts';
+import { random } from '../apps/api/src/social/model.ts';
+import { hash, secret } from '../apps/api/src/social/router.ts';
+import { turn } from '../apps/api/src/social/turn.ts';
+import budget from '../scripts/budgets.json' with { type: 'json' };
+
+const connectionString = process.env.TEST_DATABASE_URL;
+const pg = { skip: !connectionString };
+
+async function membership(store: Store) {
+  let now = 1000;
+  const clock = () => now;
+  const owner = await store.enter({ session: secret(), guest: { name: 'Test' } }, clock);
+  const guest = async (name: string, invite: string) =>
+    store.enter({ session: secret(), guest: { name }, invite }, clock);
+  now = owner.expiresAt ?? 0;
+  assert.equal(now, 604801000);
+  await assert.rejects(guest('Expired', owner.invite), { status: 404 });
+  const token = secret();
+  const session = await hash(token);
+  const group = await store.enter({ session, guest: { name: 'Owner' } }, clock);
+  const results = await Promise.allSettled(
+    Array.from({ length: 9 }, (_, i) => guest(`Guest ${i}`, group.invite)),
+  );
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 7);
+  for (const r of results)
+    if (r.status === 'rejected') assert.equal(r.reason.message, 'Circle full');
+  const full = await store.get(session);
+  assert.equal(full.circle.players.length, 8);
+  const code = secret();
+  await store.recovery(session, await hash(code));
+  const newer = secret();
+  await store.recovery(session, await hash(newer));
+  await assert.rejects(store.recover(await hash(code), secret()), { status: 401 });
+  now = group.expiresAt ?? 0;
+  const app = api(store, false, clock);
+  const res = await app.request('/v1/inbox', { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(((await res.json()) as { invite: string }).invite, '');
+  await assert.rejects(guest('Cannot join', group.invite), { status: 404 });
+  const replacement = await store.group(session, group.circleId, 'rotate', clock);
+  assert.notEqual(replacement.invite, group.invite);
+  assert.equal(replacement.expiresAt, now + 604800000);
+}
+test('invite expiry, recovery replacement and concurrent capacity in memory', () =>
+  membership(new Memory()));
+
+test('upgrade from 001 preserves human and practice bearers and legacy invite', pg, async (t) => {
+  const schema = `social_${crypto.randomUUID().replaceAll('-', '')}`;
+  const admin = new Pool({ connectionString, max: 1 });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new Pool({ connectionString, max: 1, options: `-c search_path=${schema}` });
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  });
+  const original = readFileSync('apps/api/migrations/001_circles.sql', 'utf8');
+  await pool.query(original);
+  await pool.query('CREATE TABLE schema_migrations(name text PRIMARY KEY,digest text NOT NULL)');
+  await pool.query('INSERT INTO schema_migrations VALUES ($1,$2)', [
+    '001_circles.sql',
+    createHash('sha256').update(original).digest('hex'),
+  ]);
+  async function seed(practice: boolean) {
+    const state = empty(),
+      id = random.id(),
+      invite = random.id(),
+      session = await hash(secret());
+    join(state, id, 'Legacy', random);
+    if (practice) startPractice(state, random);
+    await pool.query('INSERT INTO circles(invite,state) VALUES ($1,$2)', [invite, state]);
+    await pool.query('INSERT INTO sessions(digest,player,invite) VALUES ($1,$2,$3)', [
+      session,
+      id,
+      invite,
+    ]);
+    return { session, id, invite, state };
+  }
+  const player = await seed(false),
+    solo = await seed(true);
+  await migrate(pool);
+  await migrate(pool);
+  const store = postgres(pool);
+  const feed = await store.home(player.session, { limit: 1 }, Date.now);
+  assert.equal(feed.profile.id, player.id);
+  assert.equal(feed.games[0].inbox.invite, player.invite);
+  assert.notEqual(feed.games[0].circleId, player.invite);
+  assert.deepEqual((await store.get(player.session)).circle, player.state);
+  await store.enter(
+    { guest: { name: 'Guest' }, invite: player.invite, session: secret() },
+    Date.now,
+  );
+  assert.deepEqual((await store.get(solo.session)).circle, solo.state);
+  await assert.rejects(store.home(solo.session, { limit: 1 }, Date.now), { status: 403 });
+  await assert.rejects(
+    store.enter({ guest: { name: 'Guest' }, invite: solo.invite, session: secret() }, Date.now),
+    { status: 404 },
+  );
+});
+
+test('Postgres capacity, query budgets and atomic game event handoff', pg, async (t) => {
+  const pool = new Pool({ connectionString, max: 3 });
+  t.after(() => pool.end());
+  await migrate(pool);
+  let queries = 0;
+  const store = postgres(pool, () => queries++);
+  await membership(store);
+  const session = secret();
+  const group = await store.enter({ session, guest: { name: 'Teacher' } }, Date.now);
+  for (const name of ['One', 'Two'])
+    await store.enter({ session: secret(), guest: { name }, invite: group.invite }, Date.now);
+  for (let i = 0; i < 8; i++) await store.enter({ session, title: `Group ${i}` }, Date.now);
+  queries = 0;
+  const home = await store.home(session, { limit: 8 }, Date.now);
+  assert.equal(home.games.length, 8);
+  assert.ok(home.nextCursor);
+  assert.equal(queries, budget.inboxQueries);
+  const seat = (await store.get(session)).circle.seats[0].id;
+  const edit = (row: Parameters<typeof turn>[0]) =>
+    turn(row, { kind: 'post', seat, index: 0 }, 100);
+  const failing = postgres(pool, undefined, async (tx, facts) => {
+    assert.equal(facts.length, 2);
+    assert.ok(
+      facts.every(
+        (f) => f.kind === 'turn_ready' && f.circleId === group.circleId && f.occurredAt === 100,
+      ),
+    );
+    const [locked] = (
+      await tx.query("SELECT state->'seats'->0->>'prompt' AS prompt FROM circles WHERE id=$1", [
+        group.circleId,
+      ])
+    ).rows;
+    assert.ok(locked.prompt);
+    throw new Error('Outbox unavailable');
+  });
+  await assert.rejects(failing.get(session, edit, group.circleId), /Outbox unavailable/);
+  assert.equal((await store.get(session)).circle.seats[0].prompt, undefined);
+  queries = 0;
+  await store.get(session, edit, group.circleId);
+  assert.equal(queries, budget.moveQueries);
+  t.diagnostic(
+    `Eight games ${Buffer.byteLength(JSON.stringify(home))} bytes, one SELECT, ${queries} statements for scoped post`,
+  );
+});
