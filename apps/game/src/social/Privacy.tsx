@@ -6,10 +6,11 @@ import type { useSession } from '../home/use-session';
 
 export function PrivacyLink() {
   const [failed, setFailed] = useState(false);
-  const policy =
+  const origin =
     Platform.OS === 'web'
-      ? `${window.location.origin}/privacy.html`
-      : 'https://fillinmyblank.com/privacy.html';
+      ? window.location.origin
+      : (process.env.EXPO_PUBLIC_API_URL ?? 'https://fillinmyblank.com');
+  const policy = `${origin.replace(/\/$/, '')}/privacy.html`;
   return (
     <>
       <Button
