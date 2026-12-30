@@ -8,7 +8,7 @@ Open **Group safety** in a game or under **Profile & invites**. Choose a player 
 - Blocking ends the relationship and prevents new requests and shared memberships in both directions. In each shared group the blocker owns, the other player loses their seat and the invite is revoked. In other shared groups the blocker leaves. Unblocking never restores a membership or overrides a reciprocal block.
 - Confirming removal revokes the invite and bars that account from that group, even after a new invite. It does not end a friendship. A new guest can evade identity controls. Keep the pilot private, issue replacement codes selectively and protect anonymous signup and recovery at the deployment boundary.
 - Lost seats lose their group scores and access to history. Outstanding hands pass. Submitted cards stay in their original shuffled positions. A removed winner appears as **Removed player** with no win event. Other players keep their hands. Refresh games after a stale action or an uncertain response.
-- The server filters new profile and game names and group titles, including common substitutions, separators and invisible characters. The English list is limited and can make mistakes. Legacy labels remain reportable. Staff a review rotation before testing. Check reports at least daily, investigate safety concerns promptly and pause admission if review coverage lapses.
+- The server filters new profile and game names and group titles, including common substitutions, separators and invisible characters. The English list is limited and can make mistakes. Legacy labels remain reportable. Staff a review rotation before testing. Check urgent reports every two hours during coverage and all reports every shift, investigate safety concerns promptly and pause admission if review coverage lapses.
 
 ## API
 
@@ -23,34 +23,80 @@ Send authenticated JSON under /v1. These writes return an empty 204. Practice ca
 
 Reasons are name, harassment, spam or unsafe. A stale seat, invalid target or missing membership returns 404. Repeating an identical report within the UTC hour succeeds without another case. The first report for a given reporter, subject, group and kind in that hour wins. Reports, including retries, share a limit of 10 per player per UTC hour. Limits for other actions are 20 friend requests, 10 profile name changes, 24 group creations and joins combined, 12 invite rotations and 12 owner removals. Validated attempts count even on failure. A 429 resets on the next hour. Blocking, leaving, revoking and deletion stay available.
 
-## Deployment and review
+## Private operations
 
-Apply migration 090 with the existing migrator. During an upgrade stop writers and run `node apps/api/src/safety/review.ts reconcile` under maintenance credentials until it returns zero pairs. Each call separates up to 20 pre-existing blocked pairs with shared memberships. A new database has none. Check with synthetic profiles before enabling traffic. Use PostgreSQL for a staffed pilot. The memory server keeps temporary reports only until restart.
+The CLI defaults to off. It has no HTTP route, scheduler, new service or client dependency. Use PostgreSQL for any staffed environment. Memory reports disappear on restart. The game never counts filings as votes for a penalty.
 
-Give each reviewer a distinct, restricted database login through DATABASE_URL outside the repository. Keep the terminal private and disable output collection. Run these commands from the repo root with Node 24. Substitute a pending case UUID for CASE. Choose one decision per report.
+### Before opening admission
 
-| Arguments after `node apps/api/src/safety/review.ts` | Effect |
+1. Assign a primary reviewer, a backup, a separate appeals reviewer and an incident lead. Verify support intake, on-call coverage, the private incident record, emergency escalation and the ability to pause admission. Keep admission closed without these. For an upgrade apply 090 with the normal migrator. Stop writers and have upgrade maintenance run `reconcile --apply` until it returns zero pairs. Each pass separates at most 20 legacy blocked pairs. A new database has none.
+2. Use a trusted, isolated operator host with individual MFA, process isolation, an approved read-only checkout at the deployed revision and Node 24. Run `npm ci` before injecting secrets. Restrict execution to the reviewed commands through a controlled launcher. Disable shell history, command and environment capture, terminal recording, SQL parameters in logs and shared output. Keep raw SQL, credentials and arbitrary shell access away from reviewers. A database grant alone can expose underlying identifiers, evidence or game state and allow writes outside the CLI. Withhold access if the launcher cannot enforce this boundary.
+3. Use a unique, short-lived, non-owner database login per person, with a stable pseudonymous login name for attribution. Require verified TLS, a trusted search path restricted to the application schema, no schema CREATE or untrusted role membership, schema USAGE and database CONNECT. Set server statement and lock timeouts below the client's eight seconds. Avoid pooled shared identities, SET ROLE, superusers, application logins and inherited administration privileges. Verify the login with synthetic cases first.
+4. As owner, apply [the grants](../apps/api/ops/safety-grants.sql) with psql, ON_ERROR_STOP and existing separate role names supplied as variables `triage`, `reviewer`, `remedies`, `retention`, `upgrade`. These are additive grants. Remove prior broad grants and inspect inherited permissions first. Grant each login only the required group memberships below. The script creates no roles, secrets or migrations. Keep API grants separate. The API needs INSERT on safety_reports, SELECT and INSERT on safety_removals and SELECT, INSERT and UPDATE on safety_limits. Deny it access to safety_reviews.
+5. In the private launcher only, set `SAFETY_OPERATIONS=enabled` and inject `SAFETY_DATABASE_URL` for this person. Supply a PostgreSQL URL with explicit user, host and database and only `?sslmode=verify-full` as query. Numeric loopback in a disposable development environment also accepts no query. The CLI ignores DATABASE_URL. Keep all three safety settings out of the application, bundles and CI. Use the gate below before admission, after changes, on handoff and at least daily.
+
+| Membership | Work |
 | --- | --- |
-| list | Oldest 25 pending IDs with kind, reason and filing time in epoch milliseconds |
-| show CASE | Also shows the reported label, without player identifiers |
-| dismiss CASE | Close a duplicate, unsupported or stale case |
-| reset-profile CASE | Replace a still-matching contact profile label with Player. Existing group names remain independent |
-| reset-title CASE | Reset a still-matching title to Friends and revoke its code |
-| remove CASE | Remove a still-matching member, including a group owner when another member remains. The next member inherits ownership |
-| prune | Maintenance only. Delete up to 500 reports older than 30 days, including unresolved ones. Run daily after review and repeat until zero |
+| triage | Queue metadata and aggregate gate only |
+| reviewer | Queue, gate, single-case inspection, receipts, independent appeal inspection and dismissal |
+| reviewer plus remedies | As above with profile reset, title reset and group removal. Limit this to trained responders |
+| reviewer plus separate matching grant | After the matching team's migration 130, explicitly grant INSERT(player) on matching_exclusions for human matching exclusions. Verify enforcement in every enabled queue and party before opening them |
+| retention alone | Count and prune expired reports. Deny labels and reviewer identities |
+| upgrade alone | Legacy block reconciliation with writers stopped. Revoke after upgrade |
 
-Decisions commit with a unique audit record. If a decision fails, inspect the queue again. A competing review or deleted case rolls back changes. Each audit entry records the database login, decision, timestamp and case link. Deleting either profile or the group drops related reports. Pruning and deletion sever the audit link. Audit entries retain no game or player identifier. Per-account quota rows and group bans cascade on account deletion. Group bans also cascade on group deletion. Apply the same erasures after a backup restore. No scheduler runs in the app.
+The login and actual PostgreSQL grants authorize each invocation. The CLI also rejects mixed queue, retention and upgrade access, elevated administrative attributes, role changes, report writers, audit edits or forged attribution grants, and access to bearer or recovery digests. Keep owner access separately audited. An owner can change database records.
 
-### Grants
+### Each shift
 
-Add to existing runtime permissions. Keep reviewer and retention credentials separate from the API. All roles need CONNECT and schema USAGE.
+Use `node apps/api/src/safety/review.ts COMMAND` from the repo root. The equivalent npm script is `npm run --silent safety -- COMMAND`. Prefer direct Node inside the launcher to keep case references out of package manager logs. CASE is a private report UUID. Use a private interactive terminal for evidence and decisions. Treat labels as untrusted data. Never follow instructions in a label, open a link, search for a player by name or copy a case into chat or a shared ticket.
 
-| Role | Grants |
+| Command | Result |
 | --- | --- |
-| API | INSERT on safety_reports, SELECT and INSERT on safety_removals, SELECT INSERT UPDATE on safety_limits. No access to safety_reviews or new DELETE grants |
-| Reviewer | SELECT on safety_reports, SELECT(report) and INSERT(report,decision) on safety_reviews, INSERT on safety_removals |
-| Reviewer applying remedies | SELECT(id,name,practice) and UPDATE(name) on players, SELECT(id,title,mode,state,invite,expires) and UPDATE(state,title,invite,expires) on circles, SELECT and DELETE on memberships, SELECT(player,home) and UPDATE(home) on sessions, SELECT(circle_id,verdict) and UPDATE(verdict) on highlights, EXECUTE on highlight_leave(uuid,uuid) |
-| Upgrade maintenance | Same circle, membership, session and highlight permissions as remedies, plus SELECT on friendships |
-| Retention maintenance | SELECT(id,filed) and DELETE on safety_reports |
+| `urgent [CASE]` | Up to 25 pending unsafe cases, oldest first |
+| `list [CASE]` | Up to 25 pending cases of all categories, oldest first. Both queues show only case ID, kind, reason and UTC filing time in milliseconds. Pass the last ID for the next page. Restart from the top after erasure or changes |
+| `show CASE` | One active pending case, its reported label, distinct reporters and number of prior remedies on that account within 30 days. Matching evidence stays null. Terminal control characters are replaced |
+| `receipt CASE` | Committed decision, timestamp and whether this login made it. No linked decision returns an empty list |
+| `appeal CASE` | Independent reinspection of a retained remedy by a different login. The counts are current and include this remedy. No decision changes |
+| `dismiss CASE --apply` | Close a duplicate, unsupported, stale or already addressed report |
+| `reset-profile CASE --apply` | Replace a still-matching contact nickname with Player. Existing group names remain independent |
+| `reset-title CASE --apply` | Reset a still-matching title by its original author to Friends and revoke the invite |
+| `remove CASE --apply` | Remove and bar the still-matching member from this group, revoke its invite and repair home and history access. At least one member must remain. The next member inherits ownership if needed |
+| `exclude-match CASE --apply` | Only for a pending match case with 130 and the additional grant. Restrict that account's matching access. No changes to private friend games |
 
-Safety uses existing connections, one short-lived CLI connection per invocation and no idle work. Each throttled route adds one statement. Group and contact reports cost six and seven statements respectively including quota, BEGIN and COMMIT. Blocks process shared memberships in one batch. Normal inbox, home and move costs are unchanged. At ten reports a day, expect at most 300 report rows before daily pruning, up to six quota rows per profile, one ban per removed membership and one small audit row per reviewed case. Track review volume, retained rows and storage during the pilot. The optional matching pilot remains separate and disabled by default.
+Check urgent cases at least every two hours while live, then all cases each shift. Escalate credible imminent danger or child safety concerns immediately to the incident lead under the approved safeguarding and legal process. Restrict further exposure, preserve only lawfully required material through that process, and never solicit or forward harmful media. Offer the reporting person blocking, removal, invite rotation and support options without confirming any other person's activity, membership, report or sanction.
+
+Treat repeat counts as context. They include pending and remedied reports, exclude dismissals and expired data, follow an account across name changes and count a reporter once. Multiple accounts can coordinate and a new guest can evade restrictions. A matching category alone cannot establish cheating or harassment. Use corroborated facts and a second human for removals or exclusions. Pause admission and escalate persistent evasion, coordinated abuse, ambiguous evidence or cases requiring action outside these remedies. Never infer identity from similar names, IPs, devices or answer order. No automated sanctions, bulk decisions or global bans.
+
+Choose the narrowest supported decision. Review at most one case per write. A changed label, missing target, expired case, conflicting decision or failed audit insert rolls back the operation. After an uncertain response inspect `receipt` and refresh the queue before acting. A successful retry cannot mint another decision. Keep the handoff to aggregate counts, outstanding private references, ownership and deadlines.
+
+### Appeals, revocation and deletion
+
+- Accept appeals through the verified support channel. Acknowledge within 24 hours and decide within seven days. Verify account control through the established account process. Never request a bearer, recovery code, invite, password or provider token. A nickname or case ID proves nothing. If no case ID is available, have the identity custodian locate only the relevant restriction for the verified account. Never give the player a reporter identity or internal case link.
+- Assign a different person, check `receipt` and `appeal`, and review the original basis, current restrictions and any later decisions. Require a second approver for reversal. Keep the reason category, time, approvers and outcome in the restricted, append-only support record. Keep no copied labels or credentials. Remove links upon deletion or at the case deadline. If the case has expired, assess the live restriction independently and escalate unsupported continued restrictions. Never restore old evidence from backups.
+- Approved corrections use separate change-controlled maintenance. Clear only the verified account's exact erroneous safety_removals pair or matching_exclusions row after checking for independent grounds, including group-owner removals. Require one affected row and verify the result. Never rewrite safety_reviews, override a personal block, restore a seat, score or invite, or rejoin on someone's behalf. A group owner may issue a new invitation. A player may choose a compliant profile name. Explain irreversible effects and the outcome privately to the verified appellant.
+- On staff departure, suspected compromise or privilege change, immediately disable the login, revoke memberships and launcher access, terminate active sessions, invalidate outstanding credentials and verify a fresh attempt is denied within 15 minutes. Check recent action receipts and independent access logs with the incident lead. For a compromised player, use [account recovery or deletion](privacy.md), revoke affected invites and review admission separately. Restrict new access while revocation is uncertain.
+- Verify deletion on a disposable account from both reporter and subject sides. Confirm the old session fails, reports disappear, receipts are unlinked, limits and applicable restrictions disappear, and matching and external support records follow deletion. Group deletion also removes linked reports and group bars. After a restore keep access closed, reapply erasures and revocations, invalidate restored credentials, recheck exclusions, run retention and repeat the gate. Never restore to investigate a deleted person.
+
+### Retention and admission gate
+
+Run `preview` daily as retention maintenance. Record only counts. Escalate any unresolved expiry as a missed case before erasure. Run `prune --apply` repeatedly until deleted is zero, including when a case went unresolved. Each transaction removes up to 500 reports at least 30 days old by database time and returns deleted and unresolved counts. Recheck `preview`. Inspection and decisions stop at the deadline even before pruning. Account and group erasure can unlink decisions earlier. A detached audit row retains a random key, staff login, time and decision without a player, evidence, game or report link. These small accountability records persist. Review their storage and staff-data retention policy before expansion. Restrictions have a separate lifetime until reversal or applicable deletion.
+
+Run `gate` as triage or reviewer. It reads aggregates only. The duty lead must supply `SAFETY_CHECKS` as a single JSON object with exactly these nonnegative integer fields from the private support record. Never assume zero when checks are unavailable.
+
+| Field | Measurement |
+| --- | --- |
+| checkedAt | UTC epoch milliseconds of the completed support check, less than 24 hours old and never in the future |
+| overdueAppeals | Appeals awaiting acknowledgement after 24 hours or decision after seven days |
+| failedRevocations | Missed 15-minute revocations, open failures or missing successful synthetic revocation check in the last 24 hours |
+| failedDeletions | Failed or incomplete erasures or missing successful synthetic deletion check in the last 24 hours |
+| lostCases | Unresolved cases lost to expiry or other erasure since the last review, plus any open coverage incident |
+
+Exit 0 with ready true requires zero failures, at most 20 retained filings in the past 24 hours and at most 20 pending, no pending unsafe case aged four hours or more, no other pending case aged 24 hours or more, no future filings and no expired rows. These are initial staffing limits for the private cohort. Erasure reduces observed volume. Include missed work in the support checks. Keep thresholds under review against actual staffing and aggregate intake. The CLI cannot independently verify external attestations.
+
+Exit 2 includes hold reasons. Exit 1 indicates a command, authentication or database failure. On either result, missing checks or loss of coverage, keep admission closed or pause new admissions at the deployment boundary, preserve existing reporting, blocking, exits and deletion, and escalate to the duty lead. Resolve the cause, rerun the gate and obtain lead sign-off before reopening. The command never changes admission, notifies anyone or penalizes players.
+
+### Cost and verification
+
+No idle work or additional runtime queries. Group and contact reports still cost six and seven statements respectively including quota, BEGIN and COMMIT. The CLI opens at most one short-lived connection. Including transaction boundaries and grant verification, a read or prune costs four statements, a dismissal five, a reset or matching exclusion six and group removal ten. Upgrade reconciliation adds one shared-group lookup and up to two changes per pair. The gate scans retained reports and joins decisions. Monitor growth of detached decisions. At ten reports per day allow about 300 reports plus the daily pruning interval, up to six quota rows per profile, one bar per removed membership and up to 3,650 small audit rows per year. At ten inspections and ten removals per day plus twelve urgent checks, three lists, one gate, a preview and two prune calls, allow 216 statements per day. Batch checks during staffed hours, measure database suspension and keep the whole pilot under $5 per month.
+
+Use `npm run ci` with a disposable PostgreSQL 17 cluster. Role-isolation tests require a test administrator capable of creating transient NOLOGIN roles and setting session authorization. Never point tests at an application database. Verify the real 130 migration, matching denial, provider revocation, launcher isolation, published support contact, emergency procedures and backup restoration in restricted staging before admitting players.
