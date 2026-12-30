@@ -67,3 +67,9 @@ export {
   type MatchingView,
   type MatchGame,
 } from './matching/index';
+export {
+  notificationPreferences,
+  type NotificationPreferences,
+  type ActivityItem,
+  type ActivityFeed,
+} from './activity';
