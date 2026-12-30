@@ -1,7 +1,9 @@
 import { cardKey, safeLabel, dayMs, dailyChallenge, packCatalog } from '@fimb/engine';
-import { packs } from '../../packages/engine/src/evergreen.ts';
+import { slots } from '../../packages/engine/src/evergreen.ts';
 
 type Copy = { prompts: readonly string[]; answers: readonly string[] };
+
+export const wordingKey = (text: string) => cardKey(text.replace(/^(?:a|an|my|the) /i, ''));
 
 // A triage aid. A human still has to judge context, provenance and taste.
 export function checkLines(copy: Copy) {
@@ -28,22 +30,30 @@ export function checkLines(copy: Copy) {
         )
           throw new Error('Use one inline noun phrase without a fixed article or number');
       } else if (/_|[.!?,]$/.test(text)) throw new Error('Use an inline answer');
-      const key = cardKey(text.replace(/^(?:a|an|my|the) /i, ''));
+      const key = wordingKey(text);
       if (!key || seen.has(key)) throw new Error('Duplicate wording');
       seen.add(key);
     }
   }
 }
 
-const pool = { prompts: packs.flatMap((p) => p.prompts), answers: packs.flatMap((p) => p.answers) };
-export function reviewCards(packId?: string) {
+export function activeCards(source: typeof slots) {
+  return {
+    prompts: source.flatMap((p) => p.prompts).filter((text) => text !== null),
+    answers: source.flatMap((p) => p.answers).filter((text) => text !== null),
+  };
+}
+
+export function reviewCards(packId?: string, source = slots) {
+  const pool = activeCards(source);
   const cards = [];
-  for (const pack of packs) {
+  for (const pack of source) {
     if (packId && pack.id !== packId) continue;
     for (const field of ['prompts', 'answers'] as const) {
       const isPrompt = field === 'prompts';
       const matches = isPrompt ? pool.answers : pool.prompts;
       for (const [index, text] of pack[field].entries()) {
+        if (text === null) continue;
         const id = `${pack.id}-${isPrompt ? 'p' : 'a'}${index + 1}`;
         const sentences = Array.from({ length: 10 }, (_, i) => {
           const other =
@@ -73,6 +83,7 @@ export function edition() {
 }
 
 export function audit(exhaustive = false) {
+  const pool = activeCards(slots);
   checkLines(pool);
   const cards = reviewCards();
   const challenges = edition();

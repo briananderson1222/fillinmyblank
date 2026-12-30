@@ -1,5 +1,5 @@
 import type { DailyPack as Pack } from '@fimb/contracts';
-import { answers, prompts, packs } from '../evergreen.ts';
+import { answers, prompts, reservedCopy } from '../evergreen.ts';
 import { draw } from '../draw.ts';
 import { dailyChallenge } from './rotation.ts';
 import type { Random } from '../index.ts';
@@ -17,7 +17,7 @@ let evergreen: Set<string> | undefined;
 
 function freshCards(scheduled: Pack[], field: 'prompts' | 'answers') {
   if (!scheduled.length) return [];
-  evergreen ??= new Set(packs.flatMap((p) => [...p.prompts, ...p.answers]).map(cardKey));
+  evergreen ??= new Set(reservedCopy().map(cardKey));
   const seen = new Set<string>();
   const cards: Card[] = [];
   for (const pack of scheduled) {

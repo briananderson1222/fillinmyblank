@@ -1,3 +1,5 @@
+import type { CatalogProposal } from '@fimb/contracts';
+import updates from './packs/updates.json' with { type: 'json' };
 import camp from './packs/camp.json' with { type: 'json' };
 import castle from './packs/castle.json' with { type: 'json' };
 import city from './packs/city.json' with { type: 'json' };
@@ -110,7 +112,7 @@ const originalAnswers: readonly string[] = [
 ];
 
 // Append-only within each pack. Original cards retain their positions and saved text.
-export const packs = [
+export const originalPacks = [
   { id: 'starter', name: 'House mix', prompts: originalPrompts, answers: originalAnswers },
   camp,
   castle,
@@ -130,6 +132,51 @@ export const packs = [
   sports,
 ] as const;
 const restricted = ['detour', 'snow-day'];
+type Slot = string | null;
+type Pack = { id: string; name: string; prompts: Slot[]; answers: Slot[] };
+
+// Copy on replay. Retiring an ID never renumbers later cards or rewrites history.
+export function catalogSlots(history: readonly CatalogProposal[]) {
+  const slots: Pack[] = originalPacks.map(({ id, name, prompts, answers }) => ({
+    id,
+    name,
+    prompts: [...prompts],
+    answers: [...answers],
+  }));
+  for (const batch of history) {
+    for (const { pack, field, index, before, after } of batch.changes) {
+      const lines = slots.find((p) => p.id === pack)?.[field];
+      if (!lines) throw new Error('Unknown pack');
+      if (index !== null) {
+        if (lines[index] !== before) throw new Error('Slot is missing, retired or changed');
+        lines[index] = null;
+      }
+      if (after !== null) lines.push(after);
+    }
+    for (const pack of batch.newPacks) {
+      if (slots.some((p) => p.id === pack.id)) throw new Error('Duplicate pack ID');
+      slots.push({ ...pack, prompts: [...pack.prompts], answers: [...pack.answers] });
+    }
+  }
+  return slots;
+}
+
+const batches = updates as CatalogProposal[];
+export const slots = catalogSlots(batches);
+export function reservedCopy() {
+  return [
+    ...packs.flatMap((p) => [...p.prompts, ...p.answers]),
+    ...batches.flatMap((batch) =>
+      batch.changes.flatMap((c) => (c.before === null ? [] : [c.before])),
+    ),
+  ];
+}
+export const packs = slots.map(({ id, name, prompts, answers }) => ({
+  id,
+  name,
+  prompts: prompts.filter((s) => s !== null),
+  answers: answers.filter((s) => s !== null),
+}));
 export const packCatalog = Object.freeze(
   packs.map(({ id, name, prompts, answers }) => ({
     id,
