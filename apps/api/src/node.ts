@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { billingRouter } from './billing/index.ts';
 import { connect } from './pool.ts';
 import { api } from './http.ts';
 import { pilot } from './pilot.ts';
@@ -26,6 +27,7 @@ const app = pool
       local,
     )
   : api(new Memory(), local);
+if (pool && process.env.BILLING_MODE === 'sandbox') app.route('/', billingRouter(pool, process.env));
 const server = serve(
   {
     fetch: app.fetch,

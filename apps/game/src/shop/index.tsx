@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { gold, ink, mint, paper } from '../card-motion';
+import { Billing } from '../billing';
 import { Crown } from '../crown';
 import { useDismissOnBack } from '../feedback/back';
 import { ProfileBadge } from './badge';
@@ -11,6 +12,7 @@ export { ProfileBadge };
 
 interface Props {
   playerId: string;
+  token?: string;
   request: (command?: ShopCommand) => Promise<ShopView>;
   onClose: () => void;
 }
@@ -42,7 +44,7 @@ export function ShopScreen(props: Props) {
   return <Counter key={props.playerId} {...props} />;
 }
 
-function Counter({ request, onClose }: Props) {
+function Counter({ request, onClose, token }: Props) {
   const [view, setView] = useState<ShopView>();
   const [selected, setSelected] = useState<string>();
   const [message, setMessage] = useState('');
@@ -51,16 +53,26 @@ function Counter({ request, onClose }: Props) {
   const pending = useRef(false);
   const generation = useRef(0);
   const send = useCallback(
-    async (command?: ShopCommand) => {
+    async (command?: ShopCommand, billing?: (current: () => boolean) => Promise<string>) => {
       if (pending.current) return;
       pending.current = true;
       const current = ++generation.current;
       setBusy(true);
       setMessage('');
       try {
+        let feedback = '';
+        if (billing) {
+          try {
+            feedback = await billing(() => current === generation.current);
+          } catch {
+            feedback = 'Couldn’t confirm all purchases. Try restoring again.';
+          }
+          if (current !== generation.current) return;
+        }
         const next = await request(command);
         if (current !== generation.current) return;
         setView(next);
+        if (feedback) setMessage(feedback);
         if (command) {
           const name = next.badges.find((b) => b.id === command.itemId)?.name;
           if (command.kind === 'buy') setMessage(`${name} unlocked. Ready to equip!`);
@@ -201,6 +213,9 @@ function Counter({ request, onClose }: Props) {
               </View>
             );
           })}
+          {token && process.env.EXPO_PUBLIC_BILLING_MODE === 'sandbox' && (
+            <Billing token={token} disabled={busy} run={(action) => send(undefined, action)} />
+          )}
           {view.packs.length > 0 && (
             <>
               <Text style={s.section}>PACKS YOU SHARE WITH FRIENDS</Text>

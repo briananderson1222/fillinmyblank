@@ -89,7 +89,7 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
       return packs(members);
     },
 
-    // No HTTP route. Restore, signed notifications and purchase verification share one boundary.
+    // The Node sandbox routes supply trusted adapters. No generic receipt endpoint.
     async reconcile(provider: EntitlementProvider, proof: unknown, expectedPlayerId?: string) {
       const r = await provider.verify(proof);
       const product = products.find((p) => p.id === r?.product);
