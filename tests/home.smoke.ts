@@ -1,3 +1,4 @@
+import { MemoryShop, shopService } from '../apps/api/src/shop/index.ts';
 import { test, type TestContext } from 'node:test';
 import { resolve, sep } from 'node:path';
 import { chromium, expect, type Page, type Route } from '@playwright/test';
@@ -314,4 +315,152 @@ test('a real guest judges, plays available groups and returns from practice', as
   } else {
     await expect(page.getByText(/won!/)).toBeVisible();
   }
+});
+
+test('feedback is opt-in, local, quiet on lost responses and silent during replay', async (t) => {
+  const target = game('one', 'Weekend', true);
+  let offline = false;
+  let writes = 0;
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') {
+      if (offline) return route.abort();
+      return reply(route, { profile, games: [target] });
+    }
+    writes++;
+    if (offline) return route.abort();
+    target.inbox.seats[0] = {
+      id: 'next',
+      owner: profile.name,
+      mine: true,
+      turn: { kind: 'choose', prompts: ['A ____', 'B ____', 'C ____'] },
+      last: { prompt, card: 'a marching band', winner: 'Cal' },
+    };
+    return reply(route, target.inbox);
+  });
+  const effects: string[] = [];
+  await page.exposeFunction('recordEffect', (value: string) => effects.push(value));
+  const observe = () => {
+    const record = (globalThis as typeof globalThis & { recordEffect: (event: string) => void })
+      .recordEffect;
+    Object.defineProperty(navigator, 'vibrate', {
+      value(n: number) {
+        record(`tap ${n}`);
+      },
+    });
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      this.addEventListener(
+        'playing',
+        () => record(this.src.includes('flick.') ? 'flick' : 'stamp'),
+        { once: true },
+      );
+      return play.call(this);
+    };
+  };
+  await page.addInitScript(observe);
+  await page.evaluate(observe);
+  const setting = (name: string) => page.getByRole('switch', { name });
+  await button(page, /Pick a winner/).click();
+  await button(page, 'a marching band').click();
+  await button(page, /All games/).click();
+  await button(page, /Game feedback/).click();
+  await expect(setting('Card sounds')).not.toBeChecked();
+  await expect(setting('Haptic taps')).not.toBeChecked();
+  expect(effects).toEqual([]);
+  await setting('Card sounds').click();
+  await expect.poll(() => effects).toEqual(['flick']);
+  await setting('Haptic taps').click();
+  await expect.poll(() => effects).toEqual(['flick', 'tap 10']);
+  await setting('Always reduce motion').click();
+  await page.reload();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await button(page, /Game feedback/).click();
+  for (const label of ['Card sounds', 'Haptic taps', 'Always reduce motion'])
+    await expect(setting(label)).toBeChecked();
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  await button(page, /Pick a winner/).click();
+  await button(page, 'a marching band').click();
+  await expect(
+    page.getByText(prompt.replace('____', 'a marching band'), { exact: true }).locator('..'),
+  ).toHaveCSS('transform', 'none');
+  await expect.poll(() => effects.slice(2)).toEqual(['tap 10', 'flick']);
+  offline = true;
+  await button(page, 'Crown a winner').click();
+  await expect(page.getByRole('alert')).toContainText('refresh before trying again');
+  await expect(button(page, 'a marching band')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Refresh games').click();
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  expect(writes).toBe(1);
+  expect(effects).toHaveLength(4);
+  offline = false;
+  await button(page, 'Refresh games').click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await button(page, 'Crown a winner').click();
+  await expect(page.getByText('Cal won!')).toBeVisible();
+  await expect.poll(() => effects.slice(4)).toEqual(['tap 22', 'stamp']);
+  await expect(button(page, /Replay reveal/)).toHaveCount(0);
+  await button(page, /All games/).click();
+  await button(page, /Game feedback/).click();
+  await setting('Always reduce motion').click();
+  await button(page, /Cal won/).click();
+  await button(page, /Replay reveal/).click();
+  await button(page, /All games/).click();
+  await button(page, /Game feedback/).click();
+  await setting('Card sounds').click();
+  await setting('Haptic taps').click();
+  await button(page, /Cal won/).click();
+  await button(page, 'A ____').click();
+  expect(effects).toHaveLength(6);
+  expect(writes).toBe(2);
+});
+
+test('earned pins stay on the player’s own Rewards page and off anonymous ballots', async (t) => {
+  const target = game('one', 'Weekend', true);
+  const service = shopService(new MemoryShop(), {
+    isPlayer: async (id) => id === profile.id,
+    members: async () => [],
+  });
+  await service.award(profile.id, 5, 'earned');
+  const page = await browserFixture(t, async (route, url) => {
+    switch (url.pathname) {
+      case '/v1/home':
+        return reply(route, { profile, games: [target], pilot: { matching: false } });
+      case '/v1/activity/visit':
+        return reply(route, {});
+      case '/v1/shop':
+        return reply(
+          route,
+          await service.shop(profile.id, route.request().postDataJSON() ?? undefined),
+        );
+      case '/v1/rewards':
+        return reply(route, {
+          level: 1,
+          xp: 20,
+          nextLevelXp: 100,
+          streak: { days: 1 },
+          challenges: [],
+          achievements: [],
+        });
+      case '/v1/rewards/rankings':
+        return reply(route, { entries: [], season: 'This month' });
+      default:
+        return route.abort();
+    }
+  });
+  await button(page, 'Badge shop').click();
+  for (const name of ['Night owl', 'Double take', 'Sunny side up'])
+    await expect(button(page, name)).toBeVisible();
+  await button(page, 'Sunny side up').click();
+  await button(page, 'Buy for 5 coins').click();
+  await button(page, 'Equip badge').click();
+  await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
+  await button(page, /Back/).click();
+  await button(page, 'Rewards & standings').click();
+  await expect(page.getByLabel('Equipped badge, Sunny side up')).toBeVisible();
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  await button(page, /All games/).click();
+  await button(page, /Pick a winner/).click();
+  await expect(button(page, 'a marching band')).toBeVisible();
+  await expect(page.getByText('Sunny side up')).toHaveCount(0);
+  await expect(page.getByLabel(/Equipped badge/)).toHaveCount(0);
 });

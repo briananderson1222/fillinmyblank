@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { feedback } from '../feedback';
+import { useDismissOnBack } from '../feedback/back';
 import type { Inbox, Move } from '@fimb/contracts';
 import { Choice, Preview, WinningLine, ink, mint, gold, paper } from '../card-motion';
 
@@ -58,6 +60,7 @@ function Hand({
   const { turn, id } = seat;
   const [pick, setPick] = useState(draft?.pick);
   const [passing, setPassing] = useState(false);
+  useDismissOnBack(passing && !busy, () => setPassing(false));
   if (turn.kind !== 'choose' && turn.kind !== 'answer' && turn.kind !== 'judge') return null;
   const choices =
     turn.kind === 'choose'
@@ -97,9 +100,12 @@ function Hand({
             title={title}
             index={index}
             selected={pick === index}
+            reduce={reduce}
             onPress={() => {
               const next = pick === index ? undefined : index;
+              setPassing(false);
               setPick(next);
+              feedback('pick');
               draft?.save(next);
             }}
             disabled={busy}
@@ -108,11 +114,12 @@ function Hand({
       </View>
       {turn.kind === 'answer' && passing ? (
         <>
-          <Text style={s.body}>
+          <Text accessibilityLiveRegion="polite" style={s.body}>
             A pass is final. If fewer than two friends can answer, this blank ends without a star.
           </Text>
           <Button
-            title="Confirm pass"
+            title={sending ? 'Passing…' : 'Confirm pass'}
+            sending={sending}
             disabled={busy}
             color={gold}
             act={() => play({ kind: 'pass', seat: id })}
@@ -169,7 +176,11 @@ export function SeatPanel({
         <Text style={s.h2}>{ready ? 'Pick a blank' : 'Invite two friends'}</Text>
       )}
       {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
-      {turn.kind === 'passed' && <Text style={s.body}>You passed this round.</Text>}
+      {turn.kind === 'passed' && (
+        <Text accessibilityLiveRegion="polite" style={s.body}>
+          You passed this round.
+        </Text>
+      )}
       {turn.kind === 'expired' && (
         <>
           <Text style={s.body}>This blank ended without a star.</Text>
@@ -193,7 +204,9 @@ export function SeatPanel({
       {turn.kind === 'sent' && (
         <>
           <Text style={s.h2}>{seat.prompt}</Text>
-          <Text style={s.body}>You played “{turn.card}”. Waiting for the verdict.</Text>
+          <Text accessibilityLiveRegion="polite" style={s.body}>
+            You played “{turn.card}”. Waiting for the verdict.
+          </Text>
         </>
       )}
       {(ready || turn.kind === 'judge' || turn.kind === 'answer') && (

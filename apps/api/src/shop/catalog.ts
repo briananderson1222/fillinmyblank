@@ -5,6 +5,9 @@ export const badges: ShopBadge[] = [
   { id: 'pop', name: 'Punchline', price: 10, color: '#ff9479', mark: '?!' },
   { id: 'orbit', name: 'Space cadet', price: 15, color: '#c0b2ff', mark: '✦' },
   { id: 'encore', name: 'Encore', price: 20, color: '#ffce46', mark: '★' },
+  { id: 'sunny', name: 'Sunny side up', price: 5, color: '#ffb79c', mark: '☀' },
+  { id: 'owl', name: 'Night owl', price: 10, color: '#c6c4ff', mark: 'OO' },
+  { id: 'double', name: 'Double take', price: 20, color: '#92daff', mark: '×2' },
 ];
 
 const packs = [
