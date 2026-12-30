@@ -53,7 +53,7 @@ export const FoldPreview = createContext<((line?: Line) => void) | undefined>(un
 
 // A partially folded window can have the same bounds as a flat one.
 // Keep the active scroll view mounted on one uninterrupted surface.
-export function useDivision() {
+export function useDivision(reduce: boolean) {
   const [division, setDivision] = useState<LayoutRectangle>();
   const [line, showLine] = useState<Line>();
   const vertical = !!division && division.height > division.width;
@@ -92,7 +92,12 @@ export function useDivision() {
             maxWidth: 450,
           }}
         >
-          <Preview prompt={line.prompt} card={line.card} reduce />
+          <Preview
+            key={line.card ?? line.prompt}
+            prompt={line.prompt}
+            card={line.card}
+            reduce={reduce}
+          />
         </View>
       ) : (
         <Text numberOfLines={1} allowFontScaling={false} style={styles.brand}>

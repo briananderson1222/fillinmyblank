@@ -1,13 +1,64 @@
 import type { ShopView } from '@fimb/contracts';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { actionTarget } from '../action-target';
-import { gold, ink, mint, paper, useReducedMotion } from '../card-motion';
-import { Bounce } from '../home/avatar';
+import { gold, ink, mint, paper, useEntrance, useReducedMotion } from '../card-motion';
 
 type Gift = NonNullable<ShopView['gift']>;
+// Mount only for a confirmed claim made while this gift was on screen.
+function OpenGift({ coins, color, reduce }: { coins: number; color: string; reduce: boolean }) {
+  const t = useEntrance(!reduce, 820);
+  if (reduce) return <View style={[s.lid, { backgroundColor: color }, s.open]} />;
+  const inputRange = [0, 0.14, 0.42, 0.67, 1];
+  const lift = t.interpolate({ inputRange, outputRange: [0, 3, -22, -9, -11] });
+  const tilt = t.interpolate({
+    inputRange,
+    outputRange: ['0deg', '5deg', '-30deg', '-10deg', '-16deg'],
+  });
+  const slide = t.interpolate({ inputRange, outputRange: [0, 0, -9, -5, -6] });
+  const opacity = t.interpolate({ inputRange, outputRange: [0, 0, 1, 1, 0] });
+  return (
+    <>
+      <Animated.View
+        style={[
+          s.lid,
+          {
+            backgroundColor: color,
+            transform: [{ translateY: lift }, { translateX: slide }, { rotate: tilt }],
+          },
+        ]}
+      />
+      {Array.from({ length: coins }, (_, n) => {
+        const dx = (n - (coins - 1) / 2) * 19;
+        const x = t.interpolate({ inputRange, outputRange: [0, 0, dx * 0.65, dx, dx * 1.15] });
+        const y = t.interpolate({
+          inputRange,
+          outputRange: [0, 0, -17, -42 + Math.abs(dx) * 0.36, -24],
+        });
+        const scale = t.interpolate({ inputRange, outputRange: [0.35, 0.35, 1.2, 1, 0.6] });
+        return (
+          <Animated.View
+            testID="gift-coin"
+            key={dx}
+            style={[
+              s.coin,
+              { opacity, transform: [{ translateX: x }, { translateY: y }, { scale }] },
+            ]}
+          >
+            <Text allowFontScaling={false} style={s.star}>
+              ★
+            </Text>
+          </Animated.View>
+        );
+      })}
+    </>
+  );
+}
 export function DailyGift({ gift, busy, open }: { gift: Gift; busy: boolean; open: () => void }) {
   const reduce = useReducedMotion();
   const { claimed, theme, coins } = gift;
+  const [requested, setRequested] = useState(false);
+  const reveal = requested && claimed;
   const labels = {
     daily: 'Daily gift',
     weekend: 'Weekend gift',
@@ -18,22 +69,24 @@ export function DailyGift({ gift, busy, open }: { gift: Gift; busy: boolean; ope
   const reward = `${coins} Laugh Coin${coins === 1 ? '' : 's'}`;
   return (
     <View style={s.wrap}>
-      <View style={s.art} aria-hidden>
-        <Bounce key={`${gift.day}-${claimed}`} reduce={reduce || !claimed}>
-          <View style={[s.box, { backgroundColor: color }]}>
-            <View style={s.ribbon} />
+      <View style={s.art} aria-hidden pointerEvents="none">
+        <View style={[s.box, { backgroundColor: color }]}>
+          <View style={s.ribbon} />
+          {reveal ? (
+            <OpenGift coins={Math.min(3, coins)} color={color} reduce={reduce} />
+          ) : (
             <View style={[s.lid, { backgroundColor: color }, claimed && s.open]} />
-            {theme === 'event' && !claimed ? (
-              <View style={s.eclipse}>
-                <View style={s.moon} />
-              </View>
-            ) : (
-              <Text style={[s.mark, claimed && s.check]} allowFontScaling={false}>
-                {claimed ? '✓' : theme === 'holiday' ? '✦' : '★'}
-              </Text>
-            )}
-          </View>
-        </Bounce>
+          )}
+          {theme === 'event' && !claimed ? (
+            <View style={s.eclipse}>
+              <View style={s.moon} />
+            </View>
+          ) : (
+            <Text style={[s.mark, claimed && s.check]} allowFontScaling={false}>
+              {claimed ? '✓' : theme === 'holiday' ? '✦' : '★'}
+            </Text>
+          )}
+        </View>
       </View>
       <View style={{ flex: 1, gap: 3 }}>
         <Text style={[s.kicker, { color }]}>{labels[theme]}</Text>
@@ -44,7 +97,10 @@ export function DailyGift({ gift, busy, open }: { gift: Gift; busy: boolean; ope
           </Text>
         ) : (
           <Pressable
-            onPress={open}
+            onPress={() => {
+              setRequested(!reduce);
+              open();
+            }}
             accessibilityRole="button"
             disabled={busy}
             style={({ pressed }) => [s.button, (pressed || busy) && { opacity: 0.6 }]}
@@ -85,7 +141,21 @@ const s = StyleSheet.create({
     borderRadius: 4,
     borderWidth: 2,
   },
-  open: { top: -16, transform: [{ rotate: '-16deg' }, { translateX: -6 }] },
+  open: { top: -16, transform: [{ translateX: -6 }, { rotate: '-16deg' }] },
+  coin: {
+    position: 'absolute',
+    top: 2,
+    width: 19,
+    height: 19,
+    borderRadius: 10,
+    borderColor: ink,
+    borderWidth: 1.5,
+    backgroundColor: gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+  },
+  star: { fontSize: 12, lineHeight: 14, color: ink, fontWeight: '900' },
   ribbon: { position: 'absolute', width: 10, top: 0, bottom: 0, backgroundColor: paper },
   eclipse: { width: 22, height: 22, borderRadius: 11, backgroundColor: paper, marginTop: 5 },
   moon: { width: 21, height: 21, borderRadius: 11, backgroundColor: ink, marginLeft: 4 },

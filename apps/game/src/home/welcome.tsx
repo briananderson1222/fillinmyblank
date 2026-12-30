@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { gold, ink, mint, paper } from '../card-motion';
-import { CardFace, Crown } from '../crown';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { gold, ink, mint, paper, Reaction, useLift } from '../card-motion';
+import { Crown } from '../crown';
 import { feedback } from '../feedback';
 import { Avatar, Bounce } from './avatar';
 import { s } from './play';
@@ -24,6 +24,39 @@ export function Cast({ reduce }: { reduce: boolean }) {
 
 const answers = ['a tiny lawyer', 'three raccoons'];
 
+function SampleCard({
+  answer,
+  selected,
+  reduce,
+  pick,
+}: {
+  answer: string;
+  selected: boolean;
+  reduce: boolean;
+  pick: () => void;
+}) {
+  const level = useLift(selected, reduce);
+  const angle = answer === answers[0] ? '-2deg' : '2deg';
+  const rotate = level.interpolate({ inputRange: [0, 1], outputRange: [angle, '0deg'] });
+  const translateY = level.interpolate({ inputRange: [0, 1], outputRange: [0, -5] });
+  return (
+    <Animated.View style={[styles.slot, !reduce && { transform: [{ rotate }, { translateY }] }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        onPress={pick}
+        style={({ pressed }) => [
+          styles.answer,
+          selected && { backgroundColor: mint },
+          pressed && { opacity: 0.8 },
+        ]}
+      >
+        <Text style={s.label}>{answer}</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 export function Sample({ reduce }: { reduce: boolean }) {
   const [pick, setPick] = useState<string>();
   return (
@@ -32,7 +65,7 @@ export function Sample({ reduce }: { reduce: boolean }) {
       <View style={styles.front}>
         <View style={styles.masthead}>
           <View style={styles.rule} />
-          <CardFace laughing={!!pick} width={70} />
+          <Reaction key={pick ?? 'empty'} picked={!!pick} reduce={reduce} />
           <View style={styles.rule} />
         </View>
         <Bounce key={pick ?? 'empty'} reduce={!pick || reduce}>
@@ -47,23 +80,16 @@ export function Sample({ reduce }: { reduce: boolean }) {
         </Text>
         <View style={styles.options}>
           {answers.map((answer) => (
-            <Pressable
+            <SampleCard
               key={answer}
-              accessibilityRole="button"
-              accessibilityState={{ selected: pick === answer }}
-              onPress={() => {
+              answer={answer}
+              selected={pick === answer}
+              reduce={reduce}
+              pick={() => {
                 feedback('pick');
                 setPick(pick === answer ? undefined : answer);
               }}
-              style={({ pressed }) => [
-                styles.answer,
-                { transform: [{ rotate: answer === answers[0] ? '-2deg' : '2deg' }] },
-                pick === answer && { backgroundColor: mint, transform: [{ translateY: -3 }] },
-                pressed && { opacity: 0.8 },
-              ]}
-            >
-              <Text style={s.label}>{answer}</Text>
-            </Pressable>
+            />
           ))}
         </View>
       </View>
@@ -112,9 +138,9 @@ const styles = StyleSheet.create({
   sentence: { ...s.h2, textAlign: 'center', marginBottom: 4 },
   fill: { color: '#ae2b30', fontStyle: 'italic', textDecorationLine: 'underline' },
   options: { flexDirection: 'row', alignSelf: 'stretch', gap: 8, flexWrap: 'wrap' },
+  slot: { flexGrow: 1, flexBasis: 95 },
   answer: {
     flexGrow: 1,
-    flexBasis: 95,
     minHeight: 58,
     padding: 7,
     borderWidth: 2,
