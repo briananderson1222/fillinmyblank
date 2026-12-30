@@ -31,6 +31,8 @@ export interface SeasonRankings {
 
 export interface Ribbon {
   id: string;
+  // Only repeatable ribbons have an edition. The stable ID remains wearable.
+  edition?: { number: number; progress: number; target: number };
   title: string;
   name: string;
   progress: number;

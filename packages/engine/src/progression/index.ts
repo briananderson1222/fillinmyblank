@@ -115,6 +115,9 @@ const ribbons = [
   ['legend', 'Comedy Legend', 'Win 10 rounds', 'won', 10],
 ] as const;
 
+// Keep one ribbon per track. Old accounts get credit from existing totals,
+// without reading receipts, issuing more coins or changing a leaderboard.
+const repeating = new Set(['favorite', 'daily', 'judge', 'unhinged', 'legend']);
 const levelNames = ['Open Mic', 'Warm-up Act', 'Scene Stealer', 'Headliner', 'Hall of Fame'];
 const levelAt = (xp: number) => 1 + Math.floor(xp / rewardRules.levelSize);
 
@@ -133,19 +136,28 @@ export function profileRewards(
   const upcoming: ProfileRewards['upcoming'] = [];
   const titles: string[] = [];
   for (const [id, title, name, kind, target] of ribbons) {
-    const progress = Math.min(target, counts[kind] ?? 0);
+    const total = counts[kind] ?? 0;
+    const progress = Math.min(target, total);
     const ribbon = { id, title, name, progress, target };
     if (progress < target) upcoming.push(ribbon);
     else {
-      achievements.push(ribbon);
-      if ((seen?.counts[kind] ?? 0) < target) titles.push(title);
+      const step = repeating.has(id);
+      const number = step ? Math.floor(total / target) : 1;
+      const label = number > 1 ? `${title} ×${number}` : title;
+      achievements.push({
+        ...ribbon,
+        title: label,
+        ...(step && { edition: { number, progress: total % target, target } }),
+      });
+      if ((seen?.counts[kind] ?? 0) < number * target) titles.push(label);
     }
   }
   const previous = seen?.xp ?? 0;
   return {
     xp,
     level,
-    levelTitle: levelNames[Math.min(level - 1, levelNames.length - 1)],
+    levelTitle:
+      level <= levelNames.length ? levelNames[level - 1] : `Encore ${level - levelNames.length}`,
     nextLevelXp: level * rewardRules.levelSize,
     streak: { days: latest && gap <= 2 ? latest.days : 0, inGrace: gap === 2 },
     challenges: challenges(day, week, days),

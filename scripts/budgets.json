@@ -5,6 +5,8 @@
   "iosBytecode": 2750000,
   "androidBytecode": 2750000,
   "homePageBytes": 24576,
+  "rewardProfileBytes": 3072,
+  "rewardProfileQueries": 1,
   "inboxBytes": 6144,
   "inboxQueries": 1,
   "moveQueries": 4

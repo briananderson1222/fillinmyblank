@@ -293,6 +293,12 @@ export function ProfileAwards({
                   <View style={s.details}>
                     <Text style={s.bold}>{ribbon.title}</Text>
                     <Text style={s.note}>{ribbon.name}</Text>
+                    {ribbon.edition && (
+                      <Text style={s.bold}>
+                        Next ×{ribbon.edition.number + 1} · {ribbon.edition.progress} /{' '}
+                        {ribbon.edition.target}
+                      </Text>
+                    )}
                     <Text style={s.label}>{selected ? 'Remove ribbon' : 'Wear ribbon →'}</Text>
                   </View>
                 </Pressable>
