@@ -6,6 +6,14 @@ export function calendarDeck(input: unknown, locale = 'en-US') {
   return editorialDeck(dailyCalendar.parse(input), locale);
 }
 
+// Parse once on startup in each Node process or Worker isolate.
+export function releaseDeck(input: unknown) {
+  const packs = dailyCalendar.parse(input);
+  if (packs.some((pack) => pack.release.status === 'draft'))
+    throw new Error('Keep drafts outside the release calendar');
+  return editorialDeck(packs);
+}
+
 export function editCalendar(
   input: unknown,
   id: string,

@@ -10,7 +10,7 @@ import {
   editorialDeck,
 } from '@fimb/engine';
 import { answers, prompts } from '../packages/engine/src/evergreen.ts';
-import { calendarDeck, editCalendar } from '../apps/api/src/daily/calendar.ts';
+import { calendarDeck, editCalendar, releaseDeck } from '../apps/api/src/daily/calendar.ts';
 import drafts from '../docs/daily-calendar.json' with { type: 'json' };
 
 const random = { id: () => crypto.randomUUID(), index: (max: number) => max - 1 };
@@ -124,4 +124,15 @@ test('deal stays pinned across calendar edits, emergency withdrawal voids the ro
     DailyConflict,
   );
   assert.deepEqual(recalled.forDaily(now + 1, random), editorialDeck().forDaily(now + 1, random));
+});
+
+test('release calendar rejects drafts and recognizes scheduled and recalled packs', () => {
+  assert.throws(() => releaseDeck(drafts), /drafts/);
+  const scheduled = [sample(season)];
+  const daily = releaseDeck(scheduled).forDaily(season.startsAt, random);
+  assert.equal(daily.prompt, season.prompts[0]);
+  assert.deepEqual(daily.packIds, [season.id]);
+  const recalled = editCalendar(scheduled, season.id, 'withdraw', season.startsAt + 1);
+  assert.equal(releaseDeck(recalled).withdrawn(daily.packIds, season.startsAt + 1), true);
+  assert.deepEqual(releaseDeck([]).forDaily(season.startsAt, random).packIds, []);
 });
