@@ -256,3 +256,14 @@ export function playTurn(state: Circle, actor: string, move: Move, random: Rando
   advance(state, actor, move, random, state.bots ? 0 : now);
   if (state.bots) playBots(state, random);
 }
+
+export {
+  earnReward,
+  profileRewards,
+  rewardPeriod,
+  rewardRules,
+  type PlayRun,
+  type RewardKind,
+  type RewardTotals,
+  type RewardWeek,
+} from './progression/index.ts';
