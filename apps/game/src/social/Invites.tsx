@@ -72,16 +72,19 @@ export function ShareInvite({
   busy: boolean;
   showCode?: boolean;
 }) {
-  const url = inviteLink(code, origin);
   const [revealed, reveal] = useState(false);
   const web = Platform.OS === 'web';
+  const shareable = inviteCode(code, origin) === code.toLowerCase();
+  const url = inviteLink(code, origin);
   return (
     <>
-      <PrivateShare
-        value={url ?? code}
-        label={url ? 'private invite' : 'invite code'}
-        busy={busy}
-      />
+      {shareable && (
+        <PrivateShare
+          value={url ?? code}
+          label={url ? 'private invite' : 'invite code'}
+          busy={busy}
+        />
+      )}
       {showCode && !web && (
         <Pressable
           accessibilityRole="button"

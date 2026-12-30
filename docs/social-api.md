@@ -43,6 +43,8 @@ On PostgreSQL, open **Winning moments** for a group to react or filter private s
 
 ## Verified links and web fallback
 
+Internal builds and private web hosts share only the invite code. Never derive an outgoing link from a server address. An existing same-origin link can still be pasted into the game. Both players need access to the same deployment.
+
 Keep the game at `https://fillinmyblank.com` with the production API at `https://api.fillinmyblank.com`. Internally serve the exported game index at **/join** with HTTP 200, no redirect, preserving the fragment in the browser. Share `https://fillinmyblank.com/join#join=<invite>`. Both the old root fragment and `fillinmyblank://join#<invite>` are still accepted. The fragment is removed from browser history on receipt. Confirm the nickname before joining. Never log the full URL or pass it to analytics, shorteners or redirects. A recipient can paste a link or code if the messaging client drops the fragment.
 
 Serve both files directly over HTTPS without redirects, authentication, cookies or the SPA fallback. Use `application/json`. Supply the real signed identifiers outside git.

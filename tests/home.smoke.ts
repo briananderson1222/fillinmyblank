@@ -52,6 +52,7 @@ async function browserFixture(
   t: TestContext,
   handle: (route: Route, url: URL) => Promise<void>,
   guestToken = 'local',
+  gameOrigin = 'https://fillinmyblank.com',
 ) {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
@@ -79,13 +80,12 @@ async function browserFixture(
       return handle(route, url);
     }
     const path = resolve(root, url.pathname.slice(1) || 'index.html');
-    if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(root + sep))
-      return route.abort();
+    if (url.origin !== gameOrigin || !path.startsWith(root + sep)) return route.abort();
     return route.fulfill({ path });
   });
   if (guestToken)
     await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), guestToken);
-  await page.goto('https://fillinmyblank.com/');
+  await page.goto(gameOrigin + '/');
   return page;
 }
 
@@ -725,4 +725,43 @@ test('a busy inbox opens more turns without another request', async (t) => {
   await expect(button(page, /Bea · Club 4/)).toHaveCount(0);
   expect(calls).toBe(1);
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+});
+
+test('private game shares and copies just the invite code without its host', async (t) => {
+  const group = game('one', 'Book club', false);
+  const code = '9188c2ba-79ae-4cf2-8a45-d0dede59f035';
+  group.inbox.invite = code;
+  const page = await browserFixture(
+    t,
+    (route) => reply(route, { profile, games: [group] }),
+    'local',
+    'https://pilot.example.org:1234',
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (data: ShareData) => {
+        document.body.dataset.shared = JSON.stringify(data);
+      },
+    });
+  });
+  await button(page, /Profile & invites/).click();
+  await button(page, /^Manage Book club/).click();
+  await button(page, 'Share invite code').click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared', JSON.stringify({ text: code }));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', { value: undefined });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (value: string) => {
+          document.body.dataset.copied = value;
+        },
+      },
+    });
+  });
+  await button(page, /All games/).click();
+  await button(page, /Profile & invites/).click();
+  await button(page, /^Manage Book club/).click();
+  await button(page, 'Copy invite code').click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied', code);
 });

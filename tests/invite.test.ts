@@ -31,3 +31,19 @@ test('invites use only the game origin, a fragment and a single opaque code', ()
     assert.equal(inviteCode(url, origin), undefined);
   }
 });
+
+test('a private build accepts legacy links but never shares its server address', () => {
+  const code = '9188c2ba-79ae-4cf2-8a45-d0dede59f035';
+  for (const origin of [
+    gameOrigin('https://pilot.example.org:1234'),
+    'https://fillinmyblank.com.example.org',
+    'https://fillinmyblank.com:444',
+    'https://api.fillinmyblank.com',
+    'https://fillinmyblank.com@elsewhere.example',
+    'http://localhost:8081',
+  ]) {
+    assert.equal(inviteLink(code, origin), undefined);
+    assert.equal(inviteCode(`${origin}/join#join=${code}`, origin), code);
+    assert.equal(inviteCode(code, origin), code);
+  }
+});

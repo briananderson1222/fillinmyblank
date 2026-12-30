@@ -9,6 +9,7 @@ export function inviteCode(input: string, origin: string) {
 }
 
 export function inviteLink(code: string, origin: string) {
-  if (!origin.startsWith('https://') || !uuid.test(code) || code.length !== 36) return;
-  return `${origin}/join#join=${code}`;
+  // A private API or browser origin may identify the operator's network.
+  if (origin !== 'https://fillinmyblank.com' || !uuid.test(code) || code.length !== 36) return;
+  return `https://fillinmyblank.com/join#join=${code}`;
 }
