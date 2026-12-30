@@ -69,6 +69,10 @@ export {
 } from './matching/index.ts';
 export {
   notificationPreferences,
+  pushDevice,
+  removePushDevice,
+  type PushDevice,
+  type PushRegistration,
   type NotificationPreferences,
   type ActivityItem,
   type ActivityFeed,

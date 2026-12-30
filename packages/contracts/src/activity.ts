@@ -21,6 +21,25 @@ export interface ActivityItem {
   circleId?: string;
 }
 export interface ActivityFeed {
+  push?: { projectId: string; appId: string; registered: boolean };
   preferences: NotificationPreferences;
   items: ActivityItem[];
 }
+
+export const pushDevice = z.strictObject({
+  projectId: z.uuid(),
+  appId: z
+    .string()
+    .max(160)
+    .regex(/^[A-Za-z][\w-]*(?:\.[A-Za-z][\w-]*)+$/),
+  platform: z.enum(['ios', 'android']),
+  permission: z.literal('granted'),
+  revision: z.int().positive(),
+  token: z
+    .string()
+    .max(256)
+    .regex(/^Expo(?:nent)?PushToken\[[\w-]{16,220}\]$/),
+});
+export type PushDevice = z.infer<typeof pushDevice>;
+export const removePushDevice = z.strictObject({ registration: z.uuid() });
+export type PushRegistration = z.infer<typeof removePushDevice>;
