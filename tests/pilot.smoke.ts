@@ -1,0 +1,176 @@
+import { test } from 'node:test';
+import { chromium, expect, type Page } from '@playwright/test';
+import { resolve, sep } from 'node:path';
+import type { HomeFeed, Session } from '@fimb/contracts';
+import { pilot } from '../apps/api/src/pilot.ts';
+import { pilotDatabase } from './pilot-fixture.ts';
+
+test(
+  'Expo private pilot with independent guests, invitations, recovery, rewards and gated games',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    let app = pilot(pool);
+    const browser = await chromium.launch({ channel: 'chrome' });
+    t.after(() => browser.close());
+    const context = await browser.newContext({
+      viewport: { width: 320, height: 740 },
+      reducedMotion: 'reduce',
+    });
+    context.setDefaultTimeout(6500);
+    const dir = resolve('apps/game/dist');
+    const errors: string[] = [];
+    context.on('weberror', () => errors.push('page error'));
+    t.after(() => expect(errors).toEqual([]));
+    await context.route('**/*', async (route) => {
+      const r = route.request();
+      const url = new URL(r.url());
+      if (url.origin === 'https://api.fillinmyblank.com') {
+        const response = await app.request(r.url(), {
+          method: r.method(),
+          headers: r.headers(),
+          body: r.postData() ?? undefined,
+        });
+        return route.fulfill({
+          status: response.status,
+          headers: Object.fromEntries(response.headers),
+          body: await response.text(),
+        });
+      }
+      const path = resolve(dir, url.pathname.slice(1) || 'index.html');
+      if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(dir + sep))
+        return route.abort();
+      return route.fulfill({ path });
+    });
+    const button = (p: Page, name: string | RegExp) =>
+      p.getByRole('button', { name, exact: typeof name === 'string' });
+    const open = async () => {
+      const p = await context.newPage();
+      await p.goto('https://fillinmyblank.com/');
+      return p;
+    };
+    async function start(name: string) {
+      const p = await open();
+      await p.getByPlaceholder('Your nickname').fill(name);
+      await button(p, /Start a game/).click();
+      await expect(button(p, /Profile & invites/)).toBeVisible();
+      return p;
+    }
+    const guest = await start('Sky');
+    const peer = await start('Blue');
+    const back = async (p: Page) => button(p, /All games/).click();
+    await button(peer, 'Friends & requests').click();
+    const playerId = await peer.getByText(/^[a-f0-9-]{36}$/).innerText();
+    await button(guest, 'Friends & requests').click();
+    await guest.getByPlaceholder('Friend’s player ID').fill(playerId);
+    await button(guest, 'Send request').click();
+    await expect(guest.getByText('Request sent')).toBeVisible();
+    await button(peer, 'Refresh friends').click();
+    await button(peer, 'Accept').click();
+    await expect(button(peer, 'Remove friend')).toBeVisible();
+    await button(peer, 'Block').click();
+    await expect(button(peer, 'Unblock')).toBeVisible();
+    await button(peer, 'Unblock').click();
+    await expect(peer.getByText(/No requests/)).toBeVisible();
+    await back(guest);
+    await button(guest, /Profile & invites/).click();
+    await guest.getByLabel('Profile name').fill('Cloud');
+    await button(guest, 'Save profile name').click();
+    await expect(guest.getByText('Cloud', { exact: true })).toBeVisible();
+    await button(guest, 'Revoke invite').click();
+    await button(guest, 'Create invite').click();
+    await expect(button(guest, 'Replace invite')).toBeVisible();
+    await guest.getByPlaceholder('Group name').fill('Weekend');
+    await button(guest, 'Create private group').click();
+    await expect(button(guest, /Weekend 1 players?/)).toBeVisible();
+    await guest.reload();
+    await button(guest, /Profile & invites/).click();
+    await expect(button(guest, 'Open group →')).toHaveCount(2);
+    await button(guest, 'Create recovery code').click();
+    const code = await guest.getByText(/^[a-f0-9-]{72}$/).innerText();
+    const restored = await open();
+    await restored.getByPlaceholder('One-time recovery code').fill(code);
+    await button(restored, 'Recover profile').click();
+    await expect(button(restored, /Cloud Profile/)).toBeVisible();
+    await button(guest, 'Refresh games').click();
+    await expect(guest.getByPlaceholder('Your nickname')).toBeVisible();
+    await button(restored, /Profile & invites/).click();
+    await button(restored, 'Leave group').first().click();
+    await button(restored, 'Confirm leave').click();
+    await expect(button(restored, /Profile & invites/)).toBeVisible();
+    await button(restored, /Profile & invites/).click();
+    await expect(button(restored, 'Open group →')).toHaveCount(1);
+    await back(restored);
+    await expect(button(restored, 'Quick play & parties')).toHaveCount(0);
+    const token = await restored.evaluate(() => sessionStorage.getItem('fimb.guest.v1'));
+    const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const feed = (await (await app.request('/v1/home', { headers: auth })).json()) as HomeFeed;
+    const [group] = feed.games;
+    const friends = await Promise.all(
+      ['North', 'South'].map(async (name) => {
+        const response = await app.request('/v1/sessions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name, invite: group.inbox.invite }),
+        });
+        return ((await response.json()) as Session).token;
+      }),
+    );
+    // All responses come from independently authenticated fixture players.
+    async function move(bearer: string, body: unknown) {
+      const r = await app.request(`/v1/games/${group.circleId}/moves`, {
+        method: 'POST',
+        headers: { ...auth, authorization: `Bearer ${bearer}` },
+        body: JSON.stringify(body),
+      });
+      expect(r.status).toBe(200);
+    }
+    if (!token) throw new Error('Session missing');
+    const seat = group.inbox.seats[0].id;
+    await move(token, { kind: 'post', seat, index: 0 });
+    for (const friend of friends) await move(friend, { kind: 'play', seat, index: 0 });
+    await button(restored, 'Refresh games').click();
+    await button(restored, /Pick a winner/).click();
+    await restored.locator('[aria-pressed]').first().click();
+    await button(restored, 'Crown a winner').click();
+    await button(restored, 'See winning moments').click();
+    await button(restored, /React hilarious/)
+      .first()
+      .click();
+    await button(restored, /Favorite moment/).click();
+    await expect(button(restored, /Remove favorite/)).toBeVisible();
+    await button(restored, 'Preview share card').click();
+    await expect(restored.getByText(/Nothing is sent/)).toBeVisible();
+    await back(restored);
+    await button(restored, 'Daily Blank').click();
+    await restored.locator('[aria-pressed]').first().click();
+    await button(restored, 'Submit my entry').click();
+    await expect(restored.getByText(/Entry saved/)).toBeVisible();
+    await button(restored, /Home/).click();
+    await button(restored, 'Rewards & standings').click();
+    await expect(restored.getByText('Level 1')).toBeVisible();
+    await back(restored);
+    await button(restored, 'Badge shop').click();
+    await expect(button(restored, /Mint condition/)).toBeVisible();
+    await button(restored, /Back/).click();
+    await button(restored, 'Activity & reminders').click();
+    await expect(restored.getByText('You picked a winner')).toBeVisible();
+    await button(restored, 'Notification settings').click();
+    await restored.getByRole('switch', { name: 'Remind me after two hours' }).click();
+    await button(restored, 'Save settings').click();
+    await expect(restored.getByText('Preferences saved.')).toBeVisible();
+    await back(restored);
+    app = pilot(pool, { MATCHING_PLAYERS: feed.profile.id, MATCHING_QUEUE: 'available' });
+    await button(restored, 'Refresh games').click();
+    await button(restored, 'Quick play & parties').click();
+    await button(restored, 'Join people only').click();
+    await button(restored, 'Pick a blank').click();
+    await restored.locator('[aria-pressed]').first().click();
+    await button(restored, 'Post my blank').click();
+    await expect(restored.getByText(/waiting for a match/i)).toBeVisible();
+    await button(restored, /Lobby/).click();
+    await button(restored, 'Create party').click();
+    await expect(restored.getByText(/^Party code /)).toBeVisible();
+    await expect.poll(() => restored.evaluate(() => document.body.scrollWidth)).toBe(320);
+  },
+);

@@ -51,8 +51,8 @@ export function Activity({ feed, token, openGame, refresh }: Props) {
   );
 }
 
-export function History({ feed, token }: Props) {
-  const [selected, setSelected] = useState(feed.games[0]?.circleId);
+export function History({ feed, token, initialCircle }: Props) {
+  const [selected, setSelected] = useState(initialCircle ?? feed.games[0]?.circleId);
   const send = useCallback(
     (path: string, body?: HighlightAction) => request<HighlightResponse>(path, token, body),
     [token],
@@ -77,8 +77,8 @@ export function History({ feed, token }: Props) {
 }
 
 export function Awards({ token, feed }: Props) {
-  const [scope, setScope] = useState('');
-  const [reload, setReload] = useState(0);
+  const [selection, select] = useState({ scope: '' });
+  const { scope } = selection;
   const [result, setResult] = useState<{
     profile: ProfileRewards;
     shop: ShopView;
@@ -94,7 +94,10 @@ export function Awards({ token, feed }: Props) {
       if (!active) return;
       const [shop, board] = await Promise.all([
         request<ShopView>('shop', token),
-        request<SeasonRankings>(scope ? `rewards/rankings/${scope}` : 'rewards/rankings', token),
+        request<SeasonRankings>(
+          selection.scope ? `rewards/rankings/${selection.scope}` : 'rewards/rankings',
+          token,
+        ),
       ]);
       if (active) setResult({ profile, shop, board });
     }
@@ -104,7 +107,7 @@ export function Awards({ token, feed }: Props) {
     return () => {
       active = false;
     };
-  }, [token, scope, reload]);
+  }, [token, selection]);
   const badge = result?.shop.badges.find((b) => b.id === result.shop.equipped);
   return (
     <>
@@ -124,19 +127,19 @@ export function Awards({ token, feed }: Props) {
           <ProfileAwards rewards={result.profile} />
         </>
       )}
-      <Button
-        title="Refresh rewards"
-        disabled={!result && !failed}
-        act={() => setReload((n) => n + 1)}
-      />
+      <Button title="Refresh rewards" disabled={!result && !failed} act={() => select({ scope })} />
       <Text style={[s.kicker, { color: gold }]}>MONTHLY STANDINGS</Text>
-      <Button color={!scope ? gold : paper} title="Anonymous top 20" act={() => setScope('')} />
+      <Button
+        color={!scope ? gold : paper}
+        title="Anonymous top 20"
+        act={() => select({ scope: '' })}
+      />
       {feed.games.map((g) => (
         <Button
           key={g.circleId}
           color={scope === g.circleId ? gold : paper}
           title={g.title}
-          act={() => setScope(g.circleId)}
+          act={() => select({ scope: g.circleId })}
         />
       ))}
       {result && (

@@ -7,6 +7,7 @@ import type { HomeFeed } from '@fimb/contracts';
 // into a route, a URL or persisted navigation state.
 export interface HomeFeatureProps {
   feed: HomeFeed;
+  initialCircle?: string;
   token: string;
   reduce: boolean;
   refresh: () => Promise<void>;

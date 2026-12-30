@@ -148,6 +148,7 @@ export function Dashboard({
   reduce: boolean;
   top: () => void;
 }) {
+  const [historyGroup, setHistoryGroup] = useState<string>();
   const [place, setPlace] = useState<Place>('home');
   // Only keep reversible picks for the rounds still present on this page.
   const [drafts] = useState(() => new Map<string, number>());
@@ -157,6 +158,7 @@ export function Dashboard({
   }, [drafts, feed]);
   const { pending, operation, busy, play, refresh } = session;
   function navigate(next: Place) {
+    if (next !== 'highlights') setHistoryGroup(undefined);
     setPlace(next);
     top();
   }
@@ -201,6 +203,7 @@ export function Dashboard({
       )}
       {Screen && (
         <Screen
+          initialCircle={historyGroup}
           feed={feed}
           token={token}
           reduce={reduce}
@@ -239,7 +242,13 @@ export function Dashboard({
                 />
               ))}
             {feed.pilot && seat.last && (
-              <Button title="See winning moments" act={() => navigate('highlights')} />
+              <Button
+                title="See winning moments"
+                act={() => {
+                  setHistoryGroup(game.circleId);
+                  navigate('highlights');
+                }}
+              />
             )}
             {!!game.inbox.invite && (
               <Button title="Profile & invitations" act={() => navigate('profile')} />
@@ -268,7 +277,8 @@ export function Dashboard({
             <View style={[s.seat, { backgroundColor: paper }]} key={circleId}>
               <Text style={s.h2}>{title}</Text>
               <Text style={s.body}>
-                {inbox.name} ★ {inbox.stars} · {inbox.seats.length} players
+                {inbox.name} ★ {inbox.stars} · {inbox.seats.length}{' '}
+                {inbox.seats.length === 1 ? 'player' : 'players'}
               </Text>
               {!!inbox.invite && (
                 <Text selectable style={s.body}>
@@ -377,7 +387,7 @@ export function Dashboard({
                     ? 'Sending…'
                     : mine?.turn.kind === 'collect'
                       ? summary(mine, game)
-                      : `${game.inbox.seats.length} players · ★ ${game.inbox.stars}`
+                      : `${game.inbox.seats.length} ${game.inbox.seats.length === 1 ? 'player' : 'players'} · ★ ${game.inbox.stars}`
                 }
                 act={() => openGame(game.circleId)}
               />

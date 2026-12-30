@@ -7,7 +7,7 @@ const labels: Record<ActivityItem['kind'], string> = {
   answered: 'You sent a card',
   judged: 'You picked a winner',
   won: 'Your card won!',
-  reaction_received: 'Someone reacted to your win',
+  reaction_received: 'Someone reacted to your card',
   daily_completed: 'You finished the daily challenge',
   turn_ready: 'A turn opened up',
 };

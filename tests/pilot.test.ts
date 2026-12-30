@@ -4,11 +4,19 @@ import type { HomeFeed, HomeGame, Inbox, Move, Session } from '@fimb/contracts';
 import { api } from '../apps/api/src/http.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { connect } from '../apps/api/src/pool.ts';
-import { postgres } from '../apps/api/src/postgres.ts';
+import { pilot } from '../apps/api/src/pilot.ts';
+import type {
+  DailyFeed,
+  Highlight,
+  ProfileRewards,
+  ShopView,
+  ActivityFeed,
+  SeasonRankings,
+} from '@fimb/contracts';
 import { Memory } from '../apps/api/src/store.ts';
 import { bundledWorker, type Dispatch } from './pilot-fixture.ts';
 
-async function journey(dispatch: Dispatch) {
+async function journey(dispatch: Dispatch, persistent = false) {
   async function call<T>(token: string, path: string, body?: unknown, status = 200) {
     const response = await dispatch(
       new Request(`http://localhost/v1/${path}`, {
@@ -46,6 +54,7 @@ async function journey(dispatch: Dispatch) {
   }
   const owner = await enter('Sky');
   const original = await home(owner);
+  assert.equal(!!original.pilot, persistent);
   const [a] = original.games;
   assert.notEqual(a.circleId, a.inbox.invite);
   const first = await enter('Blue', a.inbox.invite);
@@ -54,6 +63,7 @@ async function journey(dispatch: Dispatch) {
   const [b] = (await home(host)).games;
   await enter('Rain', b.inbox.invite);
   await call(owner, 'groups/join', { invite: b.inbox.invite }, 201);
+  const history = `games/${a.circleId}/highlights`;
   const left = await post(owner, a);
   const right = await post(host, b);
   const play = { kind: 'play', seat: left, index: 0 } as const;
@@ -78,6 +88,7 @@ async function journey(dispatch: Dispatch) {
     card: hand.cards[0],
   });
   assert.deepEqual(mine(find(await home(owner), a.circleId)).turn, ballot);
+  if (original.pilot) assert.deepEqual(await call(owner, history), { rounds: [] });
   const verdict = { kind: 'crown', seat: left, answer: pick.id } as const;
   const next = mine(await move(owner, a.circleId, verdict));
   assert.equal(next.last?.winner, 'Blue');
@@ -87,6 +98,59 @@ async function journey(dispatch: Dispatch) {
   assert.equal(find(await home(first), a.circleId).stars, 1);
   assert.equal((await home(host)).games.length, 1);
   assert.equal(find(await home(owner), b.circleId).stars, 0);
+  if (!original.pilot) return;
+  const [{ winner, roundId }] = (await call<{ rounds: Highlight[] }>(owner, history)).rounds;
+  assert.equal(winner.author, 'Blue');
+  assert.equal(roundId, left);
+  const late = await enter('Late', a.inbox.invite);
+  assert.deepEqual(await call(late, history), { rounds: [] });
+  await call(host, history, undefined, 404);
+  const react = { kind: 'react', answer: winner.id, reaction: 'hilarious' };
+  for (let i = 0; i < 2; i++) await call(owner, `${history}/${roundId}`, react);
+  assert.deepEqual(
+    await call(owner, `${history}/${roundId}`, { kind: 'preview', includeLine: true }),
+    { preview: { redacted: true } },
+  );
+  const activity = await call<ActivityFeed>(first, 'activity');
+  assert.equal(activity.items.filter((i) => i.kind === 'reaction_received').length, 1);
+  assert.ok(
+    activity.items.every((i) =>
+      Object.keys(i).every((k) => ['kind', 'circleId', 'occurredAt'].includes(k)),
+    ),
+  );
+  const rewards = () => call<ProfileRewards>(first, 'rewards');
+  assert.equal((await rewards()).xp, 65);
+  assert.equal((await rewards()).xp, 65);
+  const board = await call<SeasonRankings>(owner, `rewards/rankings/${a.circleId}`);
+  assert.equal(board.entries.find((e) => e.name === 'Blue')?.score, 55);
+  await call(host, `rewards/rankings/${a.circleId}`, undefined, 404);
+  for (const judge of [owner, second]) {
+    const current = find(await home(judge), a.circleId);
+    const seat = mine(current).id;
+    await move(judge, a.circleId, { kind: 'post', seat, index: 0 });
+    await move(first, a.circleId, { kind: 'play', seat, index: 0 });
+  }
+  assert.equal((await rewards()).xp, 85);
+  assert.equal((await rewards()).xp, 85);
+  const shop = (body?: unknown) => call<ShopView>(first, 'shop', body);
+  assert.equal((await shop()).balance, 5);
+  for (let i = 0; i < 2; i++)
+    assert.equal((await shop({ kind: 'buy', itemId: 'mint', expectedPrice: 5 })).balance, 0);
+  assert.equal((await shop({ kind: 'equip', itemId: 'mint' })).equipped, 'mint');
+  assert.deepEqual((await shop()).owned, ['mint']);
+  assert.deepEqual(await call(first, `shop/groups/${a.circleId}`), { packs: [] });
+  await call(host, `shop/groups/${a.circleId}`, undefined, 403);
+  const { today } = await call<DailyFeed>(first, 'daily');
+  assert.ok(today.turn.kind === 'enter');
+  const daily = { kind: 'enter', round: today.id, card: today.turn.cards[0].id };
+  await call(first, 'daily/moves', daily);
+  await call(first, 'daily/moves', daily, 409);
+  assert.equal((await rewards()).xp, 185);
+  assert.equal((await shop()).balance, 0);
+  const solo = (await call<Session>('', 'sessions', { name: 'Solo', practice: true }, 201)).token;
+  for (const path of ['rewards', 'activity', 'daily', 'shop'])
+    await call(solo, path, undefined, 401);
+  await call(solo, history, undefined, 404);
 }
 
 test('play two groups with one identity in memory', async () => {
@@ -102,9 +166,9 @@ test(
     const pool = connect(url, 2);
     t.after(() => pool.end());
     await migrate(pool);
-    const node = api(postgres(pool));
+    const node = pilot(pool);
     const worker = bundledWorker(t, url);
     let count = 0;
-    await journey(async (req) => (++count % 2 ? node.fetch(req) : worker(req)));
+    await journey(async (req) => (++count % 2 ? node.fetch(req) : worker(req)), true);
   },
 );

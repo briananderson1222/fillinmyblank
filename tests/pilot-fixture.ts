@@ -1,3 +1,5 @@
+import { Pool } from 'pg';
+import { migrate } from '../apps/api/src/migrate.ts';
 import { readFileSync } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { Miniflare } from 'miniflare';
@@ -40,4 +42,21 @@ export function bundledWorker(t: TestContext, connectionString: string): Dispatc
       status: response.status,
     });
   };
+}
+
+export async function pilotDatabase(t: TestContext) {
+  const connectionString = process.env.TEST_DATABASE_URL;
+  if (!connectionString) throw new Error('Test database required');
+  const schema = `pilot_${crypto.randomUUID().replaceAll('-', '')}`;
+  const pool = new Pool({ connectionString, options: `-c search_path=${schema}`, max: 2 });
+  t.after(async () => {
+    try {
+      await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    } finally {
+      await pool.end();
+    }
+  });
+  await pool.query(`CREATE SCHEMA ${schema}`);
+  await migrate(pool);
+  return pool;
 }
