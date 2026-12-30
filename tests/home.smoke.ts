@@ -740,7 +740,7 @@ test('private game shares and copies just the invite code without its host', asy
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'share', {
       configurable: true,
-      value: async (data: ShareData) => {
+      async value(data: ShareData) {
         document.body.dataset.shared = JSON.stringify(data);
       },
     });
@@ -753,7 +753,7 @@ test('private game shares and copies just the invite code without its host', asy
     Object.defineProperty(navigator, 'share', { value: undefined });
     Object.defineProperty(navigator, 'clipboard', {
       value: {
-        writeText: async (value: string) => {
+        async writeText(value: string) {
           document.body.dataset.copied = value;
         },
       },
