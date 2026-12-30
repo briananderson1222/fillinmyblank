@@ -1,9 +1,10 @@
 import type { MatchingCommand, MatchingView, MatchGame } from '@fimb/contracts';
 import { useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { BotCard } from './Bots';
 export { BotSeats } from './Bots';
-import { gold, ink, mint, paper } from '../card-motion';
+import { Button, Tool } from '../home/play';
+import { gold, ink, paper } from '../card-motion';
 
 type Props = {
   view: MatchingView;
@@ -24,18 +25,10 @@ function Action({
   disabled: boolean;
   primary?: boolean;
 }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={act}
-      style={({ pressed }) => [
-        s.action,
-        { backgroundColor: primary ? gold : mint, opacity: disabled ? 0.5 : pressed ? 0.8 : 1 },
-      ]}
-    >
-      <Text style={s.label}>{title}</Text>
-    </Pressable>
+  return primary ? (
+    <Button compact title={title} color={gold} act={act} disabled={disabled} />
+  ) : (
+    <Tool start label={title} color="#104e55" act={act} disabled={disabled} />
   );
 }
 
@@ -159,8 +152,7 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                   You’ll play under a temporary alias for 7 days, and you can leave anytime.
                 </Text>
                 <Text style={s.body}>
-                  Fill empty spots with bots if needed? Pip loves odd characters and Dot loves food
-                  and everyday disasters. Bot-filled games are unranked.
+                  Let bots fill empty seats? Rounds with bots are unranked.
                 </Text>
                 <Switch
                   accessibilityLabel="Allow bot fill"
@@ -204,25 +196,27 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                   act={() => send({ kind: 'createParty' })}
                   disabled={busy}
                 />
-                <TextInput
-                  accessibilityLabel="Party code"
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  maxLength={12}
-                  placeholder="12-character code"
-                  style={s.input}
-                  value={code}
-                  editable={!busy}
-                  onChangeText={setCode}
-                />
-                <Action
-                  title="Join party"
-                  disabled={busy || !/^[a-f0-9]{12}$/i.test(code.trim())}
-                  act={() => {
-                    send({ kind: 'joinParty', code: code.trim() });
-                    setCode('');
-                  }}
-                />
+                <View style={s.join}>
+                  <TextInput
+                    accessibilityLabel="Party code"
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    maxLength={12}
+                    placeholder="12-character code"
+                    style={s.input}
+                    value={code}
+                    editable={!busy}
+                    onChangeText={setCode}
+                  />
+                  <Action
+                    title="Join party"
+                    disabled={busy || !/^[a-f0-9]{12}$/i.test(code.trim())}
+                    act={() => {
+                      send({ kind: 'joinParty', code: code.trim() });
+                      setCode('');
+                    }}
+                  />
+                </View>
               </>
             )}
           </Panel>
@@ -321,17 +315,11 @@ const s = StyleSheet.create({
   heading: { fontSize: 21, fontFamily: 'Slab', color: ink },
   body: { fontSize: 16, color: ink },
   label: { fontSize: 16, fontWeight: '800', color: ink },
-  action: {
-    borderColor: ink,
-    borderWidth: 2,
-    borderBottomWidth: 5,
-    minHeight: 48,
-    padding: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 12,
-  },
+  join: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   input: {
+    flexGrow: 1,
+    flexBasis: 150,
+    maxWidth: '100%',
     minHeight: 48,
     padding: 10,
     borderRadius: 10,

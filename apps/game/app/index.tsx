@@ -17,8 +17,8 @@ import { readGuest } from '../src/client';
 import { useDismissOnBack } from '../src/feedback/back';
 import { Sample } from '../src/home/welcome';
 import { AvatarPicker, parseAvatar, useAvatar, type AvatarId } from '../src/home/avatar';
-import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
-import { Button, SeatPanel, s } from '../src/home/play';
+import { useReducedMotion, ink, mint, gold, paper } from '../src/card-motion';
+import { Button, SeatPanel, s, Tool } from '../src/home/play';
 import { FoldPreview, useDivision } from '../src/home/system';
 import { Navigation, useLayout } from '../src/home/navigation';
 import { Dashboard } from '../src/home/dashboard';
@@ -198,7 +198,14 @@ export default function Home() {
                         }
                       />
                     )}
-                    <Button title="Not now" act={dismiss} disabled={busy} />
+                    <Tool
+                      label="Not now"
+                      symbol="xmark"
+                      fallback="×"
+                      color={ink}
+                      act={dismiss}
+                      disabled={busy}
+                    />
                   </View>
                 )}
                 {session.deleted && (
@@ -274,8 +281,10 @@ export default function Home() {
                   disabled={busy}
                   color={gold}
                 />
-                <Button
-                  title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+                <Tool
+                  label={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots'}
+                  symbol="graduationcap.fill"
+                  fallback="✦"
                   act={soloGame}
                   disabled={busy}
                 />
@@ -355,16 +364,13 @@ export default function Home() {
                 />
               </>
             ) : (
-              <Pressable
-                accessibilityRole="button"
+              <Tool
+                label="Have a recovery code?"
+                symbol="key.horizontal"
+                color="#c4dadb"
                 disabled={busy}
-                onPress={() => changeStep('recover')}
-                style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
-              >
-                <Text style={[s.light, { color: mint, fontWeight: '700' }]}>
-                  Have a recovery code?
-                </Text>
-              </Pressable>
+                act={() => changeStep('recover')}
+              />
             )}
             {intro && <Guide />}
             <PrivacyLink compact />
@@ -395,7 +401,13 @@ export default function Home() {
                 Invite code{'\n'}
                 {box.invite}
               </Text>
-              <Button title="Practice with 2 bots →" act={soloGame} disabled={busy} color={gold} />
+              <Tool
+                label="Practice with 2 bots"
+                symbol="graduationcap.fill"
+                fallback="✦"
+                act={soloGame}
+                disabled={busy}
+              />
             </>
           )}
           {(box.practice ? [box.seats[game]] : [...box.seats])
@@ -432,11 +444,14 @@ export default function Home() {
             />
           )}
           {box.practice && !deleting && fromStart && box.seats.some((seat) => seat.last) && (
-            <View style={[s.seat, { backgroundColor: paper }]}>
-              <Text style={s.h2}>Want to play with friends?</Text>
-              <Text style={s.body}>Starting a group ends practice and clears your score.</Text>
-              <Button
-                title="Start a group with friends →"
+            <View style={{ alignItems: 'center' }}>
+              <Text style={[s.light, { textAlign: 'center' }]}>
+                Starting a group ends practice and clears your score.
+              </Text>
+              <Tool
+                label="Start a group with friends"
+                symbol="person.2.fill"
+                fallback="+"
                 color={gold}
                 disabled={busy}
                 act={() => {
@@ -451,27 +466,27 @@ export default function Home() {
         </>
       )}
       {guest?.solo && (
-        <>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Exit practice & delete game"
-            disabled={busy}
-            onPress={exitPractice}
-            style={({ pressed }) => ({
-              minHeight: 52,
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: pressed || busy ? 0.55 : 1,
-            })}
-          >
-            <Text style={{ fontSize: 15, fontWeight: '600', color: '#ffc1b3' }}>
-              Exit practice &amp; delete game
-            </Text>
-            <Text style={{ color: '#c4dadb', fontSize: 13, textAlign: 'center' }}>
-              Only this practice game and score are deleted.
-            </Text>
-          </Pressable>
-        </>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Exit practice & delete game"
+          disabled={busy}
+          onPress={exitPractice}
+          style={({ pressed }) => ({
+            minHeight: 52,
+            alignSelf: 'center',
+            maxWidth: '100%',
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed || busy ? 0.55 : 1,
+          })}
+        >
+          <Text style={{ fontSize: 15, fontWeight: '600', color: '#ffc1b3' }}>
+            Exit practice &amp; delete game
+          </Text>
+          <Text style={{ color: '#c4dadb', fontSize: 13, textAlign: 'center' }}>
+            Only this practice game and score are deleted.
+          </Text>
+        </Pressable>
       )}
     </>,
   );

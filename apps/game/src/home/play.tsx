@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { FoldPreview } from './system';
+import { FoldPreview, SymbolIcon } from './system';
 import { Crown } from '../crown';
 import { feedback } from '../feedback';
 import { useDismissOnBack } from '../feedback/back';
@@ -13,12 +13,14 @@ export function Button({
   disabled = false,
   color = mint,
   sending = false,
+  compact = false,
 }: {
   title: string;
   act: () => void;
   disabled?: boolean;
   color?: string;
   sending?: boolean;
+  compact?: boolean;
 }) {
   return (
     <Pressable
@@ -29,6 +31,7 @@ export function Button({
       android_ripple={{ color: '#1427361a' }}
       style={({ pressed }) => [
         s.button,
+        compact && s.compact,
         {
           backgroundColor: color,
           ...(pressed && !disabled ? { borderBottomWidth: 2, marginTop: 3 } : {}),
@@ -38,6 +41,57 @@ export function Button({
     >
       <Text accessibilityLiveRegion="polite" style={s.label}>
         {title}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function Tool({
+  label,
+  symbol,
+  fallback,
+  act,
+  disabled = false,
+  color = mint,
+  expanded,
+  caption,
+  start,
+}: {
+  label: string;
+  symbol?: string;
+  fallback?: string;
+  start?: boolean;
+  act: () => void;
+  disabled?: boolean;
+  color?: string;
+  expanded?: boolean;
+  caption?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      aria-expanded={expanded}
+      disabled={disabled}
+      onPress={act}
+      style={({ pressed }) => [
+        s.tool,
+        start && { alignSelf: 'flex-start' },
+        (pressed || disabled) && { opacity: 0.55 },
+      ]}
+    >
+      {symbol && (
+        <SymbolIcon name={symbol} size={18} color={color}>
+          {fallback ? (
+            <Text aria-hidden style={{ color, fontSize: 18, fontWeight: '700' }}>
+              {fallback}
+            </Text>
+          ) : null}
+        </SymbolIcon>
+      )}
+      <Text accessibilityLiveRegion="polite" style={[s.toolLabel, { color }]}>
+        {caption ?? label}
       </Text>
     </Pressable>
   );
@@ -227,7 +281,14 @@ function Hand({
               color={gold}
               act={() => play({ kind: 'pass', seat: id })}
             />
-            <Button title="Keep playing" disabled={busy} act={() => setPassing(false)} />
+            <Tool
+              label="Keep playing"
+              symbol="arrow.uturn.backward"
+              fallback="↩"
+              color={ink}
+              disabled={busy}
+              act={() => setPassing(false)}
+            />
           </View>
         ) : (
           <>
@@ -446,7 +507,14 @@ const table = StyleSheet.create({
   locked: { backgroundColor: '#354d5c', borderColor: '#0a1b28' },
   muted: { color: '#ccdadb' },
   pressed: { borderBottomWidth: 2, marginTop: 7, minHeight: 51 },
-  link: { minWidth: 54, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  link: {
+    minWidth: 54,
+    minHeight: 44,
+    alignSelf: 'center',
+    maxWidth: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   linkText: { color: mint, fontSize: 16, fontWeight: '700', textAlign: 'center' },
   note: { fontSize: 14, lineHeight: 20, color: '#c4dadb', textAlign: 'center' },
   confirm: { padding: 14, borderRadius: 16, gap: 10, backgroundColor: paper },
@@ -480,6 +548,33 @@ export const s = StyleSheet.create({
   label: { fontSize: 16, fontWeight: '800', color: ink, textAlign: 'center' },
   seat: { borderRadius: 20, padding: 18, gap: 14 },
   field: { backgroundColor: paper, borderRadius: 13, color: ink, padding: 16, fontSize: 16 },
+  tool: {
+    minHeight: 48,
+    minWidth: 48,
+    maxWidth: '100%',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 4,
+  },
+  toolLabel: { fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    columnGap: 16,
+  },
+  compact: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
   button: {
     borderWidth: 2,
     borderColor: ink,

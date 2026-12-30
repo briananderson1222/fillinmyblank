@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
+import { InlineAction } from './InlineAction';
 import { gameOrigin } from './game-origin';
 import { linked, Pending } from '../identity';
 import { paper } from '../card-motion';
@@ -19,12 +20,17 @@ export function PrivacyLink({ compact = false }: { compact?: boolean }) {
         <Pressable
           accessibilityRole="link"
           onPress={open}
-          style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
+          style={{
+            minHeight: 48,
+            maxWidth: '100%',
+            justifyContent: 'center',
+            alignItems: 'center',
+          }}
         >
           <Text style={[s.light, { color: '#c4dadb', fontSize: 14 }]}>Privacy policy</Text>
         </Pressable>
       ) : (
-        <Button title="Privacy policy" color={paper} act={open} />
+        <Button compact title="Privacy policy" color={paper} act={open} />
       )}
       {failed && (
         <Text selectable style={s.light}>
@@ -77,7 +83,7 @@ export function DeleteAccount({
           autoCorrect={false}
           autoCapitalize="characters"
         />
-        <Button title="Keep my account" act={cancel} disabled={session.busy} />
+        <InlineAction title="Keep my account" act={cancel} disabled={session.busy} />
         <Button
           title={
             sending

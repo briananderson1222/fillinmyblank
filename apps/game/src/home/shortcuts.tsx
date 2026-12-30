@@ -29,33 +29,36 @@ function Pair() {
   );
 }
 
-export function QuickPlay({ bots, open }: { bots: boolean; open: () => void }) {
-  const label = bots ? 'Play with bots' : 'Quick play & parties';
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={open}
-      style={({ pressed }) => [styles.quick, pressed && styles.pressed]}
-    >
-      {bots ? <Pair /> : <CardFace laughing width={54} />}
-      <Text style={[styles.label, { flex: 1, textAlign: 'left', fontSize: 17 }]}>{label}</Text>
-      <Text aria-hidden style={styles.arrow}>
-        →
-      </Text>
-    </Pressable>
-  );
-}
-
 const links = [
   ['highlights', 'Winning moments', 'Moments'],
   ['shop', 'Shop', 'Shop'],
   ['activity', 'Activity & reminders', 'Activity'],
 ] as const;
 
-export function Extras({ open }: { open: (page: Feature) => void }) {
+export function Extras({
+  open,
+  matching,
+  bots,
+}: {
+  open: (page: Feature) => void;
+  matching?: boolean;
+  bots?: boolean;
+}) {
   return (
     <View style={styles.tools}>
+      {matching && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={bots ? 'Play with bots' : 'Quick play & parties'}
+          onPress={() => open('matching')}
+          style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+        >
+          <View style={styles.icon} aria-hidden>
+            {bots ? <Pair /> : <CardFace laughing width={40} />}
+          </View>
+          <Text style={styles.label}>{bots ? 'Bots' : 'Quick play'}</Text>
+        </Pressable>
+      )}
       {links.map(([id, title, label]) => (
         <Pressable
           key={id}
@@ -91,16 +94,6 @@ export function Extras({ open }: { open: (page: Feature) => void }) {
 }
 
 const styles = StyleSheet.create({
-  quick: {
-    minHeight: 68,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderRadius: 16,
-    backgroundColor: '#243f50',
-  },
   pair: { flexDirection: 'row', alignItems: 'center', paddingTop: 6 },
   head: {
     width: 31,
@@ -131,21 +124,26 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 4,
     backgroundColor: ink,
   },
-  arrow: { fontWeight: '900', color: mint, fontSize: 22 },
-  tools: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tools: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    padding: 4,
+    backgroundColor: '#203746',
+    borderRadius: 20,
+  },
   tile: {
     flexGrow: 1,
-    flexBasis: 82,
+    flexBasis: 68,
+    minWidth: 68,
     paddingVertical: 10,
     paddingHorizontal: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#243f50',
     borderRadius: 16,
     gap: 4,
   },
-  label: { textAlign: 'center', color: paper, fontWeight: '800', fontSize: 14 },
-  icon: { width: 44, height: 40, alignItems: 'center', justifyContent: 'center' },
+  label: { maxWidth: '100%', textAlign: 'center', color: paper, fontWeight: '800', fontSize: 14 },
+  icon: { width: 62, height: 40, alignItems: 'center', justifyContent: 'center' },
   bag: {
     width: 30,
     height: 24,

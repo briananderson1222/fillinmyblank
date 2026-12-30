@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Share, StyleSheet, Text } from 'react-native';
-import { Button, s } from '../home/play';
+import { InlineAction } from './InlineAction';
+import { s } from '../home/play';
 import { gameOrigin } from './game-origin';
 import { inviteCode, inviteLink } from './invite';
 
@@ -106,7 +107,7 @@ export function ShareInvite({
 }
 
 const styles = StyleSheet.create({
-  toggle: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  toggle: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', maxWidth: '100%' },
   label: { color: '#104e55', fontSize: 16, fontWeight: '600' },
   code: {
     backgroundColor: '#eee9dd',
@@ -140,7 +141,11 @@ export function PrivateShare({
         await navigator.share(value.startsWith('https://') ? { url: value } : { text: value });
       else {
         await navigator.clipboard.writeText(value);
-        setStatus('Copied! Send it only to people you want in the group.');
+        setStatus(
+          label === 'friend code'
+            ? 'Copied! Send it privately to a friend.'
+            : 'Copied! Send it only to people you want in the group.',
+        );
       }
     } catch (e) {
       if (!(e instanceof Error && e.name === 'AbortError'))
@@ -151,7 +156,8 @@ export function PrivateShare({
   }
   return (
     <>
-      <Button
+      <InlineAction
+        icon={copy ? 'doc.on.doc' : 'square.and.arrow.up'}
         title={`${copy ? 'Copy' : 'Share'} ${label}`}
         act={share}
         disabled={busy || sharing}

@@ -23,9 +23,9 @@ import { Navigation } from './navigation';
 import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
 import { Cast } from './welcome';
 import { CardFace, Crown } from '../crown';
-import { Extras, QuickPlay } from './shortcuts';
+import { Extras } from './shortcuts';
 import { Guide } from '../guide';
-import { Button, SeatPanel, s } from './play';
+import { Button, SeatPanel, Tool, s } from './play';
 import { features, type Feature } from './features';
 import { type Seat, type Target, turns, nextTurn, waitingOn } from './feed';
 import type { useSession } from './use-session';
@@ -97,18 +97,18 @@ function Row({
     <Pressable
       accessibilityRole="button"
       onPress={act}
-      style={({ pressed }) => [
-        styles.row,
-        quiet ? styles.quiet : styles.card,
-        pressed && styles.pressed,
-      ]}
+      style={({ pressed }) => [styles.row, styles.entry, pressed && styles.pressed]}
     >
       {art}
       <View style={styles.copy}>
-        <Text style={[styles.title, quiet && { color: paper }]}>{title}</Text>
-        <Text style={quiet ? s.light : s.body}>{detail}</Text>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={quiet ? styles.meta : s.light}>{detail}</Text>
       </View>
-      <Text style={[s.h2, quiet && { color: mint }]}>›</Text>
+      <SymbolIcon name="chevron.forward" size={15} color={quiet ? '#9ebbc7' : mint}>
+        <Text aria-hidden style={[styles.link, { fontSize: 22 }]}>
+          ›
+        </Text>
+      </SymbolIcon>
     </Pressable>
   );
 }
@@ -245,34 +245,6 @@ function TurnBar({ advance }: { advance: () => void }) {
   );
 }
 
-function Tool({
-  label,
-  symbol,
-  fallback,
-  act,
-}: {
-  label: string;
-  symbol: string;
-  fallback: string;
-  act: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={act}
-      style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
-    >
-      <SymbolIcon name={symbol} size={18}>
-        <Text aria-hidden style={styles.link}>
-          {fallback}
-        </Text>
-      </SymbolIcon>
-      <Text style={styles.link}>{label}</Text>
-    </Pressable>
-  );
-}
-
 function JoinGroup({
   session,
   joined,
@@ -300,6 +272,7 @@ function JoinGroup({
         </Text>
       )}
       <Button
+        compact
         title={session.operation === 'join' ? 'Joining…' : 'Join group →'}
         disabled={session.busy || !pastedInvite(invite)}
         act={() => session.join(pastedInvite(invite), joined)}
@@ -398,6 +371,7 @@ export function Dashboard({
   const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
   const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
+  const extras = feed.pilot && <Extras open={navigate} {...feed.pilot} />;
   const dock =
     place === 'home' ? (
       <View style={rail ? styles.rail : styles.bar}>
@@ -577,9 +551,33 @@ export function Dashboard({
         <>
           <View style={styles.identity}>
             <Avatar id={avatar.value} size={58} />
-            <Text accessibilityRole="header" style={[s.h2, { color: paper, flexShrink: 1 }]}>
+            <Text
+              accessibilityRole="header"
+              style={[s.h2, { color: paper, flexGrow: 1, flexBasis: 78, flexShrink: 1 }]}
+            >
               {feed.profile.name}
             </Text>
+            <Tool
+              label="Save avatar"
+              caption={
+                savingAvatar
+                  ? 'Saving…'
+                  : avatar.serverId === avatar.value
+                    ? 'Avatar saved!'
+                    : 'Save avatar'
+              }
+              symbol={avatar.serverId === avatar.value ? 'checkmark.circle.fill' : 'checkmark'}
+              fallback="✓"
+              disabled={busy || avatar.serverId === avatar.value}
+              act={async () => {
+                setSavingAvatar(true);
+                try {
+                  await session.edit('profile', { avatar: avatar.value }, 'PATCH');
+                } finally {
+                  setSavingAvatar(false);
+                }
+              }}
+            />
           </View>
           <AvatarPicker
             value={avatar.value}
@@ -587,25 +585,11 @@ export function Dashboard({
             reduce={reduce}
             disabled={busy}
           />
-          <Text style={s.light} accessibilityLiveRegion="polite">
-            {avatar.failed
-              ? 'Couldn’t save your avatar. You’ll still see it this visit.'
-              : avatar.serverId === avatar.value
-                ? 'Avatar saved!'
-                : 'Tap save to keep this avatar across your devices.'}
-          </Text>
-          <Button
-            title={savingAvatar ? 'Saving avatar…' : 'Save avatar'}
-            disabled={busy || avatar.serverId === avatar.value}
-            act={async () => {
-              setSavingAvatar(true);
-              try {
-                await session.edit('profile', { avatar: avatar.value }, 'PATCH');
-              } finally {
-                setSavingAvatar(false);
-              }
-            }}
-          />
+          {avatar.failed && (
+            <Text style={styles.meta} accessibilityLiveRegion="polite">
+              Couldn’t save your avatar. You’ll still see it this visit.
+            </Text>
+          )}
           <ProfileEditor
             session={session}
             token={token}
@@ -677,6 +661,7 @@ export function Dashboard({
                   </Text>
                   {!feed.games.length && (
                     <Button
+                      compact
                       title="Create or join a group →"
                       act={() => navigate('profile')}
                       color={gold}
@@ -684,6 +669,7 @@ export function Dashboard({
                   )}
                   {short && (
                     <Button
+                      compact
                       title="Invite friends →"
                       color={gold}
                       act={() => navigate({ circleId: short.circleId, invites: true })}
@@ -691,9 +677,7 @@ export function Dashboard({
                   )}
                 </View>
               )}
-              {feed.pilot?.matching && (
-                <QuickPlay bots={!!feed.pilot.bots} open={() => navigate('matching')} />
-              )}
+              {!wide && extras}
               {results.length > 0 && <Section title="WINNING LINES" />}
               <Stack items={results} limit={1} label="wins">
                 {({ game, seat }) =>
@@ -722,12 +706,25 @@ export function Dashboard({
               </Stack>
             </View>
             <View style={[styles.stack, wide && { flex: 1 }]}>
-              {feed.pilot && <Extras open={navigate} />}
-              {!!feed.games.length && <Section title="YOUR GROUPS" />}
+              {wide && extras}
+              {!!feed.games.length && (
+                <View style={styles.sectionBar}>
+                  <Section title="YOUR GROUPS" />
+                  <Tool
+                    label="Create or join a group"
+                    caption="Create or join"
+                    symbol="plus.circle.fill"
+                    fallback="⊕"
+                    act={() => navigate('profile')}
+                  />
+                </View>
+              )}
               {short && !!first && (
-                <Button
-                  title="Invite friends →"
-                  color={gold}
+                <Tool
+                  label="Invite friends"
+                  caption={`Invite friends to ${short.title}`}
+                  symbol="person.badge.plus"
+                  fallback="+"
                   act={() => navigate({ circleId: short.circleId, invites: true })}
                 />
               )}
@@ -746,44 +743,36 @@ export function Dashboard({
                   />
                 )}
               </Stack>
-              {session.previous && (
-                <Button
-                  title="Previous groups"
-                  disabled={busy}
-                  act={() => {
-                    session.page();
-                    top();
-                  }}
-                />
+              {(session.previous || !!feed.nextCursor) && (
+                <View style={s.actionRow}>
+                  {session.previous && (
+                    <Tool
+                      label="Previous groups"
+                      caption="Previous"
+                      symbol="arrow.left"
+                      fallback="←"
+                      disabled={busy}
+                      act={() => {
+                        session.page();
+                        top();
+                      }}
+                    />
+                  )}
+                  {!!feed.nextCursor && (
+                    <Tool
+                      label="More groups"
+                      symbol="arrow.right"
+                      fallback="→"
+                      disabled={busy}
+                      act={() => {
+                        session.page(feed.nextCursor);
+                        top();
+                      }}
+                    />
+                  )}
+                </View>
               )}
-              {!!feed.nextCursor && (
-                <Button
-                  title="More groups →"
-                  disabled={busy}
-                  act={() => {
-                    session.page(feed.nextCursor);
-                    top();
-                  }}
-                />
-              )}
-              {!!feed.games.length && (
-                <Button
-                  title="Create or join a group"
-                  color={paper}
-                  act={() => navigate('profile')}
-                />
-              )}
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={session.soloGame}
-                style={({ pressed }) => [styles.expand, (pressed || busy) && styles.pressed]}
-              >
-                <Text style={styles.link}>
-                  {operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
-                </Text>
-              </Pressable>
-              <Guide />
+              <Guide practice={session.soloGame} busy={busy} dealing={operation === 'practice'} />
             </View>
           </View>
         </>
@@ -829,7 +818,13 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   columns: { flexDirection: 'row', gap: 34 },
-  expand: { minHeight: 46, alignItems: 'center', justifyContent: 'center' },
+  expand: {
+    alignSelf: 'center',
+    maxWidth: '100%',
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   badge: {
     ...s.kicker,
     fontSize: 11,
@@ -856,7 +851,7 @@ const styles = StyleSheet.create({
   go: { backgroundColor: mint, borderRadius: 16, flex: 1.25 },
   glyph: { fontSize: 23, fontWeight: '900', lineHeight: 28 },
   tabText: { fontSize: 13, fontWeight: '900', textAlign: 'center', color: ink },
-  identity: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+  identity: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' },
   rail: {
     alignSelf: 'center',
     width: 78,
@@ -867,7 +862,14 @@ const styles = StyleSheet.create({
   },
   vertical: { flexDirection: 'column', paddingHorizontal: 6, gap: 4 },
   sideTab: { flex: 0, minHeight: 62, width: '100%' },
-  section: { color: gold, marginTop: 10 },
+  section: { color: gold, marginTop: 6 },
+  sectionBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 8,
+  },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 10 },
   spotlight: {
     backgroundColor: mint,
@@ -877,15 +879,13 @@ const styles = StyleSheet.create({
     borderBottomColor: '#229e81',
   },
   copy: { flex: 1, gap: 5 },
-  title: { fontWeight: '900', color: ink, fontSize: 17 },
+  title: { fontWeight: '800', color: paper, fontSize: 17 },
+  meta: { fontSize: 14, lineHeight: 20, color: '#c4dadb' },
   link: { fontWeight: '800', color: mint, fontSize: 15 },
-  quiet: { borderBottomColor: '#476070', borderBottomWidth: 1, paddingVertical: 10 },
-  card: {
-    backgroundColor: paper,
-    borderRadius: 16,
-    padding: 14,
-    borderBottomWidth: 4,
-    borderBottomColor: '#d9ceba',
+  entry: {
+    borderBottomColor: '#476070',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 8,
   },
   pressed: { opacity: 0.82, transform: [{ translateY: 2 }] },
 });
