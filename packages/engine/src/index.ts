@@ -273,3 +273,4 @@ export {
   type RewardTotals,
   type RewardWeek,
 } from './progression/index.ts';
+export * from './highlights/index.ts';

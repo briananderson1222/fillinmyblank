@@ -50,3 +50,4 @@ export {
   type ShopView,
   type GroupPacks,
 } from './shop';
+export * from './highlights/index';
