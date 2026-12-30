@@ -1,16 +1,22 @@
 import type { Challenge, IdentityFinish, IdentityStart } from '@fimb/contracts';
 import { destination, paths, type Destination } from '../home/routes';
+import type { AdminChallenge } from './use-admin';
 import { handoff } from './flow';
 import { protect, restoreSession } from './web-session';
 
-export type Context = { intent: IdentityStart['intent']; createIfMissing?: true; invite?: string };
+export type Context = {
+  intent: IdentityStart['intent'];
+  createIfMissing?: true;
+  invite?: string;
+  admin?: AdminChallenge;
+};
 type Saved = Context &
   Pick<Challenge, 'state' | 'verifier'> & { expires: number; page?: Destination };
 const pending = 'fimb.redirect.v1';
 const returned = 'fimb.return.v1';
 
 // A browser that blocks popups can still use the full-page provider flow.
-// The verifier, intent and any pending invitation stay sealed in this tab.
+// The verifier, intent and pending invite or admin challenge stay sealed in this tab.
 export async function redirect(
   flow: Challenge,
   context: Context,
@@ -41,6 +47,7 @@ export async function redirect(
 
 export async function resumeRedirect(
   onInvite: (code: string) => void,
+  onAdmin: (challenge: AdminChallenge) => void,
 ): Promise<IdentityFinish | undefined> {
   const result = sessionStorage.getItem(returned);
   sessionStorage.removeItem(returned);
@@ -55,6 +62,7 @@ export async function resumeRedirect(
     if (!saved || saved.expires <= Date.now()) throw new Error('Sign-in expired. Try again.');
     if (saved.page && Object.hasOwn(paths, saved.page) && saved.page !== 'home' && !location.search)
       history.replaceState(null, '', paths[saved.page]);
+    if (saved.admin && (saved.intent === 'signIn' || saved.intent === 'link')) onAdmin(saved.admin);
     if (saved.invite && saved.createIfMissing) onInvite(saved.invite);
     return {
       ...handoff(saved, result),

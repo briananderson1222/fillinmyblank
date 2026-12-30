@@ -108,6 +108,7 @@ function page(path, title, description, content) {
   <footer><nav aria-label="Site">
     <a href="/">Fill in my Blank</a>
     <a href="/#how">How to play</a>
+    <a href="${game}/profile">My account</a>
     <a href="/support/">Support</a>
     <a href="/privacy/">Privacy</a>
   </nav></footer>

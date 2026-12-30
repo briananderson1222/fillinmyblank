@@ -94,11 +94,12 @@ export async function signedProviders() {
   return { fixture, settings, transport };
 }
 
-export async function identityFixture(t: TestContext, email = false) {
+export async function identityFixture(t: TestContext, email = false, webOrigin?: string) {
   const pool = await pilotDatabase(t);
   const { fixture, settings, transport } = await signedProviders();
   const clock = () => fixture.now;
-  const app = api(postgres(pool), false, clock, []);
+  if (webOrigin) settings.IDENTITY_WEB_ORIGIN = webOrigin;
+  const app = api(postgres(pool), false, clock, [], webOrigin);
   if (email)
     Object.assign(settings, {
       IDENTITY_EMAIL_KEY: randomBytes(32).toString('base64url'),

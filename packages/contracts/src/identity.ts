@@ -31,3 +31,8 @@ export type Challenge = {
   url?: string;
 };
 export type IdentityOptions = { providers: Provider[] };
+
+// The staff site issues the challenge. Only the Node API can mint a ticket.
+export const adminHandoff = /* @__PURE__ */ z.strictObject({ nonce: proof });
+export type AdminHandoff = z.infer<typeof adminHandoff>;
+export type AdminTicket = { ticket: string };

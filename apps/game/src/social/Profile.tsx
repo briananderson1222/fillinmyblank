@@ -339,7 +339,7 @@ const styles = StyleSheet.create({
   details: { padding: 12, paddingTop: 0, gap: 10 },
 });
 
-function Recovery({ session, token }: Pick<Controls, 'session'> & { token: string }) {
+export function Recovery({ session, token }: Pick<Controls, 'session'> & { token: string }) {
   const [code, setCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');

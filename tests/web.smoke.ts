@@ -1,3 +1,4 @@
+import './admin.smoke.ts';
 import './identity.smoke.ts';
 import './pilot.smoke.ts';
 import './home.smoke.ts';
