@@ -793,7 +793,7 @@ export function Dashboard({
                 busy={busy}
                 dealing={operation === 'practice'}
               />
-              <Guide />
+              <Guide reduce={reduce} />
             </View>
           </View>
         </>

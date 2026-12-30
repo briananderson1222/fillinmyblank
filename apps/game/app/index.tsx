@@ -388,7 +388,7 @@ export default function Home() {
           </View>
           {intro ? (
             <View style={s.actionRow}>
-              <Guide recover={() => changeStep('recover')} busy={busy} />
+              <Guide reduce={reduce} recover={() => changeStep('recover')} busy={busy} />
               <PrivacyLink compact />
             </View>
           ) : (
@@ -475,7 +475,7 @@ export default function Home() {
               />
             </View>
           )}
-          <Guide />
+          <Guide reduce={reduce} />
         </>
       )}
       {guest?.solo && (

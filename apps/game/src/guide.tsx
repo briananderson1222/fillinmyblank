@@ -18,7 +18,7 @@ import { feedback, toggle } from './feedback';
 import { usePreferences } from './feedback/preferences';
 import { useDismissOnBack } from './feedback/back';
 import type { Inbox } from '@fimb/contracts';
-import { gold, ink, mint, paper, useReducedMotion } from './card-motion';
+import { gold, ink, mint, paper } from './card-motion';
 
 const controls = [
   ['sound', 'Card sounds'],
@@ -76,9 +76,16 @@ export function FeedbackSettings() {
   );
 }
 
-export function Guide({ recover, busy }: { recover?: () => void; busy?: boolean }) {
+export function Guide({
+  recover,
+  busy,
+  reduce,
+}: {
+  reduce: boolean;
+  recover?: () => void;
+  busy?: boolean;
+}) {
   const [panel, show] = useState<'guide' | 'settings'>();
-  const reduce = useReducedMotion();
   const close = () => show(undefined);
   const ios = Platform.OS === 'ios';
   const settings = panel === 'settings';
@@ -100,7 +107,7 @@ export function Guide({ recover, busy }: { recover?: () => void; busy?: boolean 
       />
       <Modal
         visible={!!panel}
-        animationType={reduce ? 'none' : ios ? 'slide' : 'fade'}
+        animationType={reduce || Platform.OS === 'web' ? 'none' : ios ? 'slide' : 'fade'}
         presentationStyle={ios ? 'pageSheet' : 'overFullScreen'}
         allowSwipeDismissal={ios}
         transparent={!ios}
