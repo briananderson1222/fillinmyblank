@@ -1,0 +1,25 @@
+import { z } from 'zod';
+
+const itemId = z.string().regex(/^[a-z0-9-]{1,64}$/);
+export const shopCommand = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('buy'), itemId, expectedPrice: z.int().positive() }),
+  z.strictObject({ kind: z.literal('equip'), itemId: itemId.nullable() }),
+]);
+export type ShopCommand = z.infer<typeof shopCommand>;
+export const shopCircle = z.uuid();
+
+export interface ShopBadge {
+  id: string;
+  name: string;
+  price: number;
+  color: string;
+  mark: string;
+}
+export interface ShopView {
+  balance: number;
+  badges: ShopBadge[];
+  owned: string[];
+  equipped: string | null;
+  packs: { id: string; name: string }[];
+}
+export type GroupPacks = Pick<ShopView, 'packs'>;
