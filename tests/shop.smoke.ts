@@ -111,7 +111,7 @@ export default function Fixture(){
   await service.award(playerId, 10, 'collection');
   await btn('Refresh').click();
   for (const [tab, name, slot] of [
-    ['Avatars', 'Sprout', 'avatar'],
+    ['Sidekicks', 'Sprout', 'sidekick'],
     ['Card backs', 'Pool party', 'card back'],
   ]) {
     await btn(tab).click();
@@ -121,7 +121,7 @@ export default function Fixture(){
     await expect(btn(`${name}, Equipped`)).toBeVisible();
   }
   await page.reload();
-  await btn('Avatars').click();
+  await btn('Sidekicks').click();
   await expect(btn('Sprout, Equipped')).toBeVisible();
   await btn('Remove').click();
   await btn('Card backs').click();

@@ -16,7 +16,7 @@ async function restore() {
         ? window.localStorage.getItem(key)
         : await SecureStore.getItemAsync(key);
     if (!changed) {
-      updatePreferences(decodePreferences(raw));
+      updatePreferences(decodePreferences(raw, Platform.OS === 'ios' || Platform.OS === 'android'));
       report('started');
     }
   } catch {

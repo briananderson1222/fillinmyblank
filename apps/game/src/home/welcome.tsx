@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { gold, ink, mint, paper } from '../card-motion';
-import { Crown } from '../crown';
+import { CardFace, Crown } from '../crown';
 import { feedback } from '../feedback';
 import { Avatar, Bounce } from './avatar';
 import { s } from './play';
@@ -30,16 +30,21 @@ export function Sample({ reduce }: { reduce: boolean }) {
     <View style={styles.deck}>
       <View style={styles.back} />
       <View style={styles.front}>
-        <Cast reduce={reduce} />
-        <Text style={[s.kicker, { textAlign: 'center', fontSize: 12 }]}>
-          TAP A CARD TO FILL THE BLANK
-        </Text>
+        <View style={styles.masthead}>
+          <View style={styles.rule} />
+          <CardFace laughing={!!pick} width={70} />
+          <View style={styles.rule} />
+        </View>
         <Bounce key={pick ?? 'empty'} reduce={!pick || reduce}>
           <Text accessibilityLiveRegion="polite" style={styles.sentence}>
             My plus-one is{'\n'}
             <Text style={styles.fill}>{pick ?? '____'}</Text>.
           </Text>
         </Bounce>
+        <View style={styles.perforation} />
+        <Text style={styles.instruction}>
+          {pick ? 'Tap again to undo' : 'Tap a card to fill the blank'}
+        </Text>
         <View style={styles.options}>
           {answers.map((answer) => (
             <Pressable
@@ -52,7 +57,8 @@ export function Sample({ reduce }: { reduce: boolean }) {
               }}
               style={({ pressed }) => [
                 styles.answer,
-                pick === answer && { backgroundColor: gold },
+                { transform: [{ rotate: answer === answers[0] ? '-2deg' : '2deg' }] },
+                pick === answer && { backgroundColor: mint, transform: [{ translateY: -3 }] },
                 pressed && { opacity: 0.8 },
               ]}
             >
@@ -69,19 +75,31 @@ const styles = StyleSheet.create({
   deck: { marginBottom: 6, marginHorizontal: 3 },
   back: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: gold,
-    borderRadius: 24,
+    backgroundColor: mint,
+    borderRadius: 12,
     transform: [{ rotate: '-2deg' }, { translateY: 5 }],
   },
   front: {
-    backgroundColor: mint,
+    backgroundColor: paper,
     borderColor: ink,
     borderWidth: 3,
-    borderRadius: 24,
-    padding: 14,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 18,
     alignItems: 'center',
     gap: 10,
   },
+  masthead: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  rule: { height: 4, flex: 1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: ink },
+  perforation: {
+    height: 1,
+    width: '100%',
+    borderColor: '#85928e',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
+  instruction: { fontSize: 15, fontWeight: '700', color: '#47565d' },
   cast: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -92,7 +110,7 @@ const styles = StyleSheet.create({
   left: { transform: [{ rotate: '-14deg' }], marginRight: -12, marginBottom: 10 },
   right: { transform: [{ rotate: '14deg' }], marginLeft: -12, marginBottom: 10 },
   sentence: { ...s.h2, textAlign: 'center', marginBottom: 4 },
-  fill: { color: '#11544c', textDecorationLine: 'underline' },
+  fill: { color: '#ae2b30', fontStyle: 'italic', textDecorationLine: 'underline' },
   options: { flexDirection: 'row', alignSelf: 'stretch', gap: 8, flexWrap: 'wrap' },
   answer: {
     flexGrow: 1,
@@ -101,8 +119,8 @@ const styles = StyleSheet.create({
     padding: 7,
     borderWidth: 2,
     borderBottomWidth: 5,
-    borderRadius: 13,
-    backgroundColor: paper,
+    borderRadius: 7,
+    backgroundColor: gold,
     borderColor: ink,
     justifyContent: 'center',
   },

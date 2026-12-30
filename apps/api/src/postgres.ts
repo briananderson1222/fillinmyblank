@@ -1,4 +1,4 @@
-import type { Contact, ContactReport, Provider } from '@fimb/contracts';
+import type { Contact, ContactReport, HomeFeed, Provider } from '@fimb/contracts';
 import {
   bucket,
   contactCase,
@@ -306,16 +306,18 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
     async home(digest, page, clock) {
       const rows = await query<
         Group &
-          Pick<Actor, 'name' | 'practice' | 'avatar'> & {
+          Pick<Actor, 'name' | 'practice' | 'avatar'> &
+          Pick<HomeFeed['profile'], 'companion' | 'frame'> & {
             player: string;
             provider: Provider | null;
           }
       >(
         pool,
         `
-        SELECT p.id AS player,p.name,p.practice,p.avatar,i.provider,${fields}
+        SELECT p.id AS player,p.name,p.practice,p.avatar,i.provider,w.avatar AS companion,w.card_back AS frame,${fields}
         FROM sessions s JOIN players p ON p.id=s.player
         LEFT JOIN identities i ON i.player=p.id
+        LEFT JOIN shop_wallet w ON w.player_id=p.id
         LEFT JOIN LATERAL (
           SELECT circle FROM memberships WHERE player=s.player AND circle > $2
           ORDER BY circle LIMIT $3
@@ -329,6 +331,8 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           id: player.player,
           name: player.name,
           avatar: player.avatar,
+          companion: player.companion,
+          frame: player.frame,
           ...(player.provider ? { provider: player.provider } : {}),
         },
         rows.filter((r) => r.id),

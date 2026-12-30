@@ -1,3 +1,4 @@
+import { canJudge } from './feed';
 import { actionTarget } from '../action-target';
 import { useContext, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -10,14 +11,12 @@ import { Choice, Preview, Reaction, WinningLine, ink, mint, gold, paper } from '
 
 export function Button({
   title,
-  accessibilityLabel,
   act,
   disabled = false,
   color = mint,
   sending = false,
 }: {
   title: string;
-  accessibilityLabel?: string;
   act: () => void;
   disabled?: boolean;
   color?: string;
@@ -26,7 +25,6 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
       disabled={disabled}
       aria-busy={sending}
       onPress={act}
@@ -362,13 +360,19 @@ export function SeatPanel({
   return (
     <View style={table.panel} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
       <View style={table.byline}>
-        <Text style={[s.kicker, table.owner]}>
+        {canJudge(seat) && <Crown width={30} />}
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[s.kicker, table.owner, canJudge(seat) && { color: gold }]}
+        >
           {practiceBots !== undefined
             ? mine
               ? `SOLO PRACTICE · ${practiceBots} BOTS`
               : `SOLO PRACTICE · ${seat.owner.split(' ·')[0]}’s blank`
             : mine
-              ? 'YOUR BLANK'
+              ? canJudge(seat)
+                ? 'READY TO JUDGE'
+                : 'YOUR BLANK'
               : `${seat.owner.replace(' · BOT', '')}’s blank${seat.owner.includes(' · BOT') ? '   /   BOT' : ''}`}
         </Text>
         <View style={table.rule} />

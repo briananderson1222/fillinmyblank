@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { HomeFeed } from '@fimb/contracts';
+import { ShopAvatar } from '../shop/skins';
 import * as SecureStore from 'expo-secure-store';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
 import { feedback } from '../feedback';
@@ -62,6 +64,68 @@ export function Avatar({ id, size = 48 }: { id: AvatarId; size?: number }) {
       </View>
     </View>
   );
+}
+
+const frames = {
+  ripple: { color: mint, name: 'Pool party' },
+  eclipse: { color: '#c0b2ff', name: 'Midnight sun' },
+  sundae: { color: '#ff9479', name: 'Cherry on top' },
+};
+
+// Cosmetics decorate the owner's portrait only. They never identify an answer.
+export function Portrait({
+  profile,
+  id,
+  size,
+}: {
+  profile: HomeFeed['profile'];
+  id: AvatarId;
+  size: number;
+}) {
+  const companion = parseAvatar(profile.companion);
+  const frame = profile.frame && frames[profile.frame];
+  return (
+    <View style={{ alignItems: 'center', justifyContent: 'center', width: size, height: size }}>
+      {frame && (
+        <View
+          aria-hidden
+          style={{
+            ...StyleSheet.absoluteFill,
+            borderRadius: size / 2,
+            borderWidth: 2,
+            borderColor: frame.color,
+            backgroundColor: '#213644',
+          }}
+        />
+      )}
+      <Avatar id={id} size={frame ? size * 0.84 : size} />
+      {companion && (
+        <View
+          aria-hidden
+          style={{
+            position: 'absolute',
+            width: 56,
+            height: 62,
+            bottom: -31 + size * 0.13,
+            right: -28 + size * 0.12,
+            transform: [{ scale: size / 104 }],
+          }}
+        >
+          <ShopAvatar id={companion} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+export function portraitDetails({ frame, companion }: HomeFeed['profile']) {
+  const buddy = parseAvatar(companion);
+  return [
+    buddy && `${names[buddy]} sidekick`,
+    frame && frames[frame] && `${frames[frame].name} frame`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export function Bounce({ reduce, children }: { reduce: boolean; children: React.ReactNode }) {

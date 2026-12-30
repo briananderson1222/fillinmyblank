@@ -183,6 +183,8 @@ export function feed(
       id: profile.id,
       name: profile.name,
       ...(profile.avatar && { avatar: profile.avatar }),
+      ...(profile.companion && { companion: profile.companion }),
+      ...(profile.frame && { frame: profile.frame }),
       ...(profile.provider ? { provider: profile.provider } : {}),
     },
     games,

@@ -1,5 +1,5 @@
 import { actionTarget } from './action-target';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Modal,
   Platform,
@@ -31,12 +31,6 @@ export function FeedbackSettings() {
   const prefs = usePreferences();
   return (
     <View style={s.panel}>
-      <Text accessibilityRole="header" style={s.title}>
-        Sound &amp; settings
-      </Text>
-      <Text style={s.copy}>
-        Saved on this device only. We’ll also follow your device’s Reduce Motion setting.
-      </Text>
       {controls.map(([key, label]) => (
         <Pressable
           key={key}
@@ -65,12 +59,11 @@ export function FeedbackSettings() {
         </Pressable>
       ))}
       <Text style={s.copy}>
-        Optional diagnostics send basic app launch and error types (plus device type and app
-        version) so we can fix bugs. Never includes names, cards, or error details. Turn off
-        anytime.
+        Diagnostics share launches, error types, device type and app version. Names, cards and error
+        details stay private.
       </Text>
       <Text style={s.copy}>
-        Haptics depend on your device. Toggle sounds or taps on to test them out.
+        Settings stay on this device. We also respect your system’s Reduce Motion setting.
       </Text>
     </View>
   );
@@ -86,6 +79,15 @@ export function Guide({
   busy?: boolean;
 }) {
   const [panel, show] = useState<'guide' | 'settings'>();
+  // Handle Escape even while the web modal is being presented.
+  useEffect(() => {
+    if (!panel || Platform.OS !== 'web') return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') show(undefined);
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [panel]);
   const close = () => show(undefined);
   const ios = Platform.OS === 'ios';
   const settings = panel === 'settings';

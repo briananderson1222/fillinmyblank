@@ -172,7 +172,10 @@ function Counter({ request, onClose, token }: Props) {
           </View>
         )}
       </View>
-      <Text style={s.light}>These styles only appear on your Rewards page.</Text>
+      <Text style={s.light}>
+        Equip a sidekick or card back to style your avatar. Pins appear in Rewards. Only you see
+        your collection.
+      </Text>
       <View style={s.tabs}>
         {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
           <Pressable
@@ -188,7 +191,7 @@ function Counter({ request, onClose, token }: Props) {
             style={[s.tab, slot === tab && { backgroundColor: mint }]}
           >
             <Text style={[s.label, slot !== tab && s.light]}>
-              {['Pins', 'Avatars', 'Card backs'][i]}
+              {['Pins', 'Sidekicks', 'Card backs'][i]}
             </Text>
           </Pressable>
         ))}
@@ -262,7 +265,7 @@ function Counter({ request, onClose, token }: Props) {
                           disabled={busy}
                           label={
                             tab === 'avatar'
-                              ? 'Equip avatar'
+                              ? 'Equip sidekick'
                               : tab === 'cardBack'
                                 ? 'Equip card back'
                                 : 'Equip badge'

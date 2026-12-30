@@ -180,6 +180,36 @@ export function SignIn(props: Entry) {
   return providers.length ? <Methods {...props} providers={providers} /> : retry;
 }
 
+export function SaveSeat({ session }: Props) {
+  const { providers } = useProviders(true);
+  const [connecting, setConnecting] = useState(false);
+  if (!providers.length) return null;
+  return (
+    <View style={{ gap: 6 }}>
+      {connecting ? (
+        <Methods link session={session} providers={providers} />
+      ) : (
+        <Text style={[s.light, { textAlign: 'center' }]}>
+          {Platform.OS === 'web'
+            ? 'Keep your games after you close this tab.'
+            : 'Keep your games when you switch phones.'}
+        </Text>
+      )}
+      <View style={s.actionRow}>
+        {!connecting && (
+          <Button title="Save your seat" act={() => setConnecting(true)} disabled={session.busy} />
+        )}
+        <InlineAction
+          title="Not now"
+          tone="light"
+          act={session.dismissSave}
+          disabled={session.busy}
+        />
+      </View>
+    </View>
+  );
+}
+
 export function Connections({ session }: Props) {
   const [confirm, setConfirm] = useState<'disconnect' | 'link' | 'out'>();
   const provider = linked(session);

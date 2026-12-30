@@ -33,7 +33,7 @@ export default function Home() {
       Platform.OS === 'web' && new URLSearchParams(window.location.search).get('delete') === '1',
   );
   const [code, setCode] = useState('');
-  const [step, setStep] = useState<'menu' | 'friends' | 'recover'>('menu');
+  const [step, setStep] = useState<'menu' | 'friends' | 'join' | 'recover'>('menu');
   const [game, setGame] = useState(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const top = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
@@ -107,7 +107,7 @@ export default function Home() {
     });
   const welcome = !guest && !deleting;
   const intro = welcome && !pending && step === 'menu';
-  const setup = welcome && step !== 'recover' && (pending || step === 'friends');
+  const setup = welcome && step !== 'recover' && (pending || step === 'friends' || step === 'join');
   const split = wide && intro;
   const brand = (
     <Text
@@ -120,6 +120,7 @@ export default function Home() {
   function changeStep(next: typeof step) {
     Keyboard.dismiss();
     if (next !== 'recover') setCode('');
+    if (next === 'menu') setInvite('');
     setStep(next);
     top();
   }
@@ -291,21 +292,30 @@ export default function Home() {
                       Terrible answers. Excellent judgment.
                     </Text>
                   </View>
-                  <View style={s.actionRow}>
-                    <Button
-                      title="Play as guest →"
-                      accessibilityLabel="Play as guest. Play with friends by invite."
-                      act={() => changeStep('friends')}
-                      disabled={busy}
-                      color={gold}
-                    />
-                  </View>
                   <BotStart
+                    featured
                     practice
                     play={soloGame}
                     busy={busy}
                     dealing={operation === 'practice'}
                   />
+                  <View style={s.actionRow}>
+                    <Tool
+                      label="Join with code"
+                      symbol="ticket"
+                      fallback="＋"
+                      act={() => changeStep('join')}
+                      disabled={busy}
+                    />
+                    <Tool
+                      label="Play with friends. Host a game"
+                      caption="Host a game"
+                      symbol="person.2.fill"
+                      fallback="♟"
+                      act={() => changeStep('friends')}
+                      disabled={busy}
+                    />
+                  </View>
                 </>
               )}
               {(intro || pending || deleting) && (
@@ -314,12 +324,17 @@ export default function Home() {
               {setup && (
                 <>
                   <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-                    {pending ? 'Join your friends' : 'Play with friends'}
+                    {pending || step === 'join' ? 'Join your friends' : 'Play with friends'}
                   </Text>
                   <Text style={s.light}>
-                    {pending
-                      ? 'Choose a nickname your group will see.'
-                      : 'Pick a nickname to start a group or join by invite. Your guest profile stays on this device until you link it.'}
+                    {pending || step === 'join'
+                      ? 'Join as a guest. Pick a nickname your friends will see.'
+                      : 'Pick a nickname and share an invite with your friends.'}
+                  </Text>
+                  <Text style={s.light}>
+                    {Platform.OS === 'web'
+                      ? 'Link your profile before closing this tab to keep your seat.'
+                      : 'Reopen the app to return. Link your profile to switch devices.'}
                   </Text>
                   <AvatarPicker value={choice} choose={choose} reduce={reduce} disabled={busy} />
                   <TextInput
@@ -340,7 +355,9 @@ export default function Home() {
                     <TextInput
                       style={s.field}
                       editable={!busy}
-                      placeholder="Invite code (optional)"
+                      placeholder={
+                        step === 'join' ? 'Invite code or link' : 'Invite code (optional)'
+                      }
                       autoCorrect={false}
                       accessibilityLabel="Invite code"
                       autoCapitalize="none"
@@ -353,9 +370,14 @@ export default function Home() {
                     <Text style={s.light}>That doesn’t look like a valid invite link or code.</Text>
                   )}
                   <Button
-                    title={joining ? 'Join friends →' : 'Start a game →'}
+                    title={joining || step === 'join' ? 'Join friends →' : 'Start a game →'}
                     act={start}
-                    disabled={busy || !name.trim() || (!!invite.trim() && !joining)}
+                    disabled={
+                      busy ||
+                      !name.trim() ||
+                      (!!invite.trim() && !joining) ||
+                      (step === 'join' && !joining)
+                    }
                     color={mint}
                   />
                 </>

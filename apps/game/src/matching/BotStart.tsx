@@ -10,15 +10,17 @@ export function BotStart({
   busy,
   dealing = false,
   practice = false,
+  featured = false,
 }: {
   play: (botCount: number) => void;
   busy: boolean;
   dealing?: boolean;
   practice?: boolean;
+  featured?: boolean;
 }) {
   const [count, setCount] = useState<number>(defaultBotCount);
   const action = practice ? 'Practice' : 'Play';
-  const color = practice ? mint : ink;
+  const color = practice && !featured ? mint : ink;
 
   function step(delta: 1 | -1) {
     const add = delta > 0;
@@ -54,12 +56,18 @@ export function BotStart({
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={dealing ? 'Dealing…' : `${action} with ${count} bots`}
+        accessibilityLabel={
+          featured && !dealing
+            ? `Play now. Practice with ${count} bots`
+            : dealing
+              ? 'Dealing…'
+              : `${action} with ${count} bots`
+        }
         disabled={busy}
         onPress={() => play(count)}
         style={({ pressed }) => [
           styles.play,
-          !practice && styles.primary,
+          (!practice || featured) && styles.primary,
           (pressed || busy) && styles.dim,
         ]}
       >
@@ -68,7 +76,9 @@ export function BotStart({
             ▶
           </Text>
         </SymbolIcon>
-        <Text style={[styles.label, { color }]}>{dealing ? 'Dealing…' : action}</Text>
+        <Text style={[styles.label, { color }]}>
+          {dealing ? 'Dealing…' : featured ? 'Play now' : action}
+        </Text>
       </Pressable>
     </View>
   );

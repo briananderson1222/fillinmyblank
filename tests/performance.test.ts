@@ -87,7 +87,12 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
     return (await response.json()) as T;
   }
   const { token } = await send<{ token: string }>('sessions', '', { name: 'Host' });
-  const first = (await send<HomeFeed>('home', token)).games[0];
+  const initial = await send<HomeFeed>('home', token);
+  const first = initial.games[0];
+  await pool.query(
+    `INSERT INTO shop_wallet(player_id,avatar,card_back) VALUES ($1,'miso','eclipse')`,
+    [initial.profile.id],
+  );
   for (let i = 0; i < 8; i++) {
     const { invite, circleId } = i
       ? await send<GroupInfo>('groups', token, { title: `Group ${i}` })
@@ -98,6 +103,9 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
         (await send<{ token: string }>('sessions', '', { name: `Guest ${j}`, invite })).token,
       );
     }
+    const peer = await send<HomeFeed>('home', players[1]);
+    assert.equal(peer.profile.companion, undefined);
+    assert.equal(peer.profile.frame, undefined);
     const view = await send<Inbox>('inbox', players[1]);
     for (const [index, seat] of view.seats.entries()) {
       await send(`games/${circleId}/moves`, players[index], {
@@ -110,6 +118,9 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   queries = 0;
   const page = await send<HomeFeed>('home?limit=8', token);
   assert.equal(queries, budget.inboxQueries);
+  assert.equal(page.profile.companion, 'miso');
+  assert.equal(page.profile.frame, 'eclipse');
+  assert.equal(JSON.stringify(page.games).includes('"companion"'), false);
   assert.equal(page.games.length, 8);
   for (const game of page.games)
     assert.equal(game.inbox.seats.filter((s) => s.turn.kind === 'answer').length, 7);

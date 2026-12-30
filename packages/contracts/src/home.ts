@@ -13,6 +13,8 @@ export interface HomeGame {
 export interface HomeFeed {
   pilot?: { matching: boolean; bots?: true };
   profile: Pick<Profile, 'id' | 'name' | 'avatar'> & {
+    companion?: Profile['avatar'];
+    frame?: 'ripple' | 'eclipse' | 'sundae';
     provider?: import('./identity.ts').Provider;
   };
   games: HomeGame[];
