@@ -47,9 +47,11 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
     reducedMotion: 'reduce',
   });
   const dist = resolve(cwd, 'dist');
-  let owned = false,
+  let mode = 'sandbox',
+    owned = false,
     redirect = 'https://other.test/',
     reached = false;
+  const endsAt = Date.now() + 7200000;
   await page.route('**/*', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -66,18 +68,33 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
             balance: 0,
             owned: [],
             badges: [],
+            products: owned ? ['detour-pack'] : [],
             equipped: null,
             packs: owned ? [{ id: 'detour', name: 'Scenic detour' }] : [],
           },
         });
       expect(url.pathname).toBe('/v1/billing/stripe');
       if (req.method() === 'GET')
-        return route.fulfill({ json: { offers: [{ product: 'detour-pack', sku: 'test' }] } });
+        return route.fulfill({
+          json: {
+            mode,
+            binding: 'fixture',
+            appId: 'fixture',
+            offers: [
+              { product: 'detour-pack', sku: 'test' },
+              { product: 'winter-pass', sku: 'pass', endsAt },
+              { product: 'club', sku: 'monthly' },
+            ],
+          },
+        });
       if (req.postDataJSON().kind === 'restore') {
         owned = true;
         return route.fulfill({ json: { checked: 1, failed: 0 } });
       }
-      expect(req.postDataJSON()).toEqual({ kind: 'checkout', product: 'detour-pack' });
+      expect(req.postDataJSON()).toEqual({
+        kind: 'checkout',
+        product: owned ? 'club' : 'detour-pack',
+      });
       return route.fulfill({ json: { url: redirect } });
     }
     const path = resolve(dist, url.pathname.slice(1) || 'index.html');
@@ -88,11 +105,17 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
   const buy = button('Test Scenic detour pack');
   await buy.click({ timeout: 5000 });
   await expect(page.getByText(/Couldn’t confirm all purchases/)).toBeVisible();
+  mode = 'live';
+  await buy.click();
+  await expect(page.getByText(/Store settings changed/)).toBeVisible();
+  mode = 'sandbox';
   await button('Restore test purchases').click();
   await expect(page.getByText('Scenic detour', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   redirect = 'https://checkout.stripe.com/c/pay/cs_test_fixture';
-  await buy.click();
+  await expect(buy).toHaveCount(0);
+  await expect(button('Test Winter pass')).toBeVisible();
+  await button('Test Club subscription').click();
   await page.waitForURL(redirect, { timeout: 5000 });
   expect(reached).toBe(true);
 });

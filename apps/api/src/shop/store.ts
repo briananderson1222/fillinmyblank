@@ -8,13 +8,14 @@ export interface Receipt {
   refunded: boolean;
 }
 
-export type Wallet = Pick<ShopView, 'balance' | 'equipped' | 'owned'>;
+type Slot = 'equipped' | 'avatar' | 'cardBack';
+export type Wallet = Pick<ShopView, 'balance' | Slot | 'owned'>;
 export interface ShopStore {
   award(playerId: string, amount: number, sourceId: string): Promise<void>;
   buy(playerId: string, itemId: string, price: number): Promise<void>;
-  equip(playerId: string, itemId: string | null): Promise<boolean>;
+  equip(playerId: string, itemId: string | null, slot: Slot): Promise<boolean>;
   wallet(playerId: string): Promise<Wallet>;
-  record(provider: string, receipt: Receipt): Promise<boolean>;
+  record(provider: string, receipt: Receipt): Promise<'active' | 'revoked' | 'conflict'>;
   activeProducts(players: string[], now: number): Promise<string[]>;
 }
 
@@ -24,6 +25,8 @@ export class MemoryShop implements ShopStore {
     {
       balance: number;
       equipped: string | null;
+      avatar: string | null;
+      cardBack: string | null;
       awards: Map<string, number>;
       purchases: Map<string, number>;
     }
@@ -33,7 +36,14 @@ export class MemoryShop implements ShopStore {
   private account(playerId: string) {
     let value = this.accounts.get(playerId);
     if (!value) {
-      value = { balance: 0, equipped: null, awards: new Map(), purchases: new Map() };
+      value = {
+        balance: 0,
+        equipped: null,
+        avatar: null,
+        cardBack: null,
+        awards: new Map(),
+        purchases: new Map(),
+      };
       this.accounts.set(playerId, value);
     }
     return value;
@@ -54,19 +64,25 @@ export class MemoryShop implements ShopStore {
     a.balance -= price;
   }
 
-  async equip(playerId: string, itemId: string | null) {
+  async equip(playerId: string, itemId: string | null, slot: Slot) {
     const a = this.account(playerId);
     if (itemId !== null && !a.purchases.has(itemId)) return false;
-    a.equipped = itemId;
+    a[slot] = itemId?.replace(/^avatar-/, '') ?? null;
     return true;
   }
 
   async wallet(playerId: string) {
     const a = this.account(playerId);
-    return { balance: a.balance, equipped: a.equipped, owned: [...a.purchases.keys()].sort() };
+    return {
+      balance: a.balance,
+      equipped: a.equipped,
+      avatar: a.avatar,
+      cardBack: a.cardBack,
+      owned: [...a.purchases.keys()].sort(),
+    };
   }
 
-  async record(provider: string, receipt: Receipt) {
+  async record(provider: string, receipt: Receipt): ReturnType<ShopStore['record']> {
     const key = JSON.stringify([provider, receipt.transactionId]);
     const prior = this.receipts.get(key);
     if (!prior) this.receipts.set(key, { ...receipt });
@@ -76,10 +92,10 @@ export class MemoryShop implements ShopStore {
         prior.product !== receipt.product ||
         (!receipt.refunded && prior.expiresAt !== receipt.expiresAt)
       )
-        return false;
+        return 'conflict';
       if (receipt.refunded) prior.refunded = true;
     }
-    return true;
+    return prior?.refunded || receipt.refunded ? 'revoked' : 'active';
   }
 
   async activeProducts(players: string[], now: number) {

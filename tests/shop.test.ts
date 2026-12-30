@@ -91,6 +91,9 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
     badges: initial.badges,
     owned: [],
     equipped: null,
+    avatar: null,
+    cardBack: null,
+    products: [],
     packs: [],
   });
   const [first, second, third] = initial.badges;
@@ -231,6 +234,25 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
     ...Array.from({ length: 12 }, (_, i) => award(b, 1, `award-${i}`)),
   ]);
   assert.equal((await view('two')).balance, next.balance + 12);
+  await award(b, 30, 'collection');
+  for (const [id, slot, expected] of [
+    ['avatar-sunny', 'avatar', 'sunny'],
+    ['ripple', 'cardBack', 'ripple'],
+  ] as const) {
+    const item = initial.badges.find((i) => i.id === id);
+    assert.ok(item);
+    assert.equal((await send('two', { ...equip, itemId: id })).status, 409);
+    await view('two', buy(item));
+    assert.equal((await send('two', { ...equip, itemId: id, slot: 'equipped' })).status, 400);
+    assert.equal((await view('two', { ...equip, itemId: id }))[slot], expected);
+  }
+  const dressed = await view('two', equip);
+  assert.equal(dressed.avatar, 'sunny');
+  assert.equal(dressed.cardBack, 'ripple');
+  assert.equal(dressed.equipped, first.id);
+  const removed = await view('two', { kind: 'equip', slot: 'avatar', itemId: null });
+  assert.equal(removed.avatar, null);
+  assert.equal(removed.cardBack, 'ripple');
   sessions.delete('one');
   assert.equal((await send('one', equip)).status, 401);
   return { player: a, result };
@@ -258,6 +280,8 @@ test(
       balance: result.balance,
       owned: result.owned,
       equipped: result.equipped,
+      avatar: null,
+      cardBack: null,
     });
     for (const sql of [
       'UPDATE shop_ledger SET amount=1 WHERE player_id=$1',

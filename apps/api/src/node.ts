@@ -27,7 +27,7 @@ const app = pool
       local,
     )
   : api(new Memory(), local);
-if (pool && process.env.BILLING_MODE === 'sandbox')
+if (pool && (process.env.BILLING_MODE === 'sandbox' || process.env.BILLING_MODE === 'live'))
   app.route('/', billingRouter(pool, process.env));
 const server = serve(
   {

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { request } from '../client';
 import { paper, gold } from '../card-motion';
-import { ShopScreen, ProfileBadge } from '../shop';
+import { ShopScreen, ProfileBadge, ShopAvatar, CardBack } from '../shop';
 import { ActivityScreen } from '../activity/ActivityScreen';
 import { DailyScreen, dailyClient } from '../daily';
 import { Highlights } from '../highlights';
@@ -121,6 +121,12 @@ export function Awards({ token, feed }: Props) {
       ) : (
         <>
           <View style={[s.seat, { backgroundColor: paper }]}>
+            {(result.shop.avatar || result.shop.cardBack) && (
+              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
+                <ShopAvatar id={result.shop.avatar} />
+                <CardBack id={result.shop.cardBack} />
+              </View>
+            )}
             {badge && <ProfileBadge badge={badge} />}
             <Text style={s.label}>{result.shop.balance} Laugh Coins</Text>
           </View>
