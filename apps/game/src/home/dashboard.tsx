@@ -3,6 +3,7 @@ import { Animated, BackHandler, Pressable, StyleSheet, Text, TextInput, View } f
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
 import { DeleteAccount, PrivacyLink } from '../social/Privacy';
+import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { Crown } from '../crown';
 import { Guide } from '../guide';
@@ -129,8 +130,8 @@ function JoinGroup({
       />
       <Button
         title={session.operation === 'join' ? 'Joining…' : 'Join another group →'}
-        disabled={session.busy || !invite.trim()}
-        act={() => session.join(invite.trim(), joined)}
+        disabled={session.busy || !pastedInvite(invite)}
+        act={() => session.join(pastedInvite(invite), joined)}
       />
     </>
   );

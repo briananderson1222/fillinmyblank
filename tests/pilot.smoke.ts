@@ -232,3 +232,57 @@ test(
     expect((await pool.query('SELECT FROM players')).rowCount).toBe(0);
   },
 );
+
+test(
+  'private links scrub the address bar and require a deliberate join for each account',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool);
+    const { context, button } = await pilotBrowser(t, () => app);
+    const origin = 'https://fillinmyblank.com/';
+    const create = await app.request('/v1/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Owner' }),
+    });
+    const owner = (await create.json()) as Session;
+    const home = await app.request('/v1/home', {
+      headers: { authorization: `Bearer ${owner.token}` },
+    });
+    const code = ((await home.json()) as HomeFeed).games[0].inbox.invite;
+    expect(code).toBeTruthy();
+    const link = `${origin}#join=${code}`;
+    const p = await context.newPage();
+    const leaks: string[] = [];
+    p.on('request', (r) => {
+      if (r.url().includes(code) || JSON.stringify(r.headers()).includes(code))
+        leaks.push('url or header');
+      if (r.postData()?.includes(code)) leaks.push(new URL(r.url()).pathname);
+    });
+    await p.goto(link);
+    await expect(button(p, 'Dismiss invite')).toBeVisible();
+    await expect(p).toHaveURL(origin);
+    await button(p, 'Dismiss invite').click();
+    await p.getByPlaceholder('Your nickname').fill('Buddy');
+    await button(p, /Start a game/).click();
+    await expect(button(p, /Profile & invites/)).toBeVisible();
+    await p.evaluate((url) => {
+      location.href = url;
+    }, link);
+    await expect(button(p, 'Join as Buddy')).toBeVisible();
+    expect(leaks).toEqual([]);
+    await button(p, 'Join as Buddy').click();
+    await expect(button(p, 'Dismiss invite')).toHaveCount(0);
+    expect(leaks).toEqual(['/v1/groups/join']);
+    const fresh = await context.newPage();
+    await fresh.goto(link);
+    await fresh.getByPlaceholder('Your nickname').fill('Guest');
+    await button(fresh, /Join friends/).click();
+    await expect(button(fresh, /Profile & invites/)).toBeVisible();
+    await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
+    await fresh.goto(`${origin}?delete=1#join=${code}`);
+    await expect(fresh).toHaveURL(`${origin}?delete=1`);
+    await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
+  },
+);

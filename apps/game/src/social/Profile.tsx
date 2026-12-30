@@ -1,3 +1,4 @@
+import { ShareInvite } from './Invites';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { gold, paper } from '../card-motion';
@@ -109,6 +110,7 @@ export function GroupEditor({
             disabled={session.busy}
             act={() => session.edit(`${path}/invite`)}
           />
+          {!!invite && <ShareInvite key={invite} code={invite} busy={session.busy} />}
           {!!invite && (
             <Button
               title="Revoke invite"
