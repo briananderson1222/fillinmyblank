@@ -408,6 +408,7 @@ export function Dashboard({
             <SeatPanel
               seat={seat}
               ready={game.inbox.seats.length >= 3}
+              stars={game.inbox.stars}
               reduce={reduce}
               draft={{
                 pick: drafts.get(draftKey(game, seat)),

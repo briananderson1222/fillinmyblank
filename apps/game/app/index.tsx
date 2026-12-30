@@ -346,6 +346,7 @@ export default function Home() {
                     : seat
                 }
                 ready={box.seats.length >= 3}
+                stars={box.stars}
                 pending={operation}
                 reduce={reduce}
                 play={async (move) => {
