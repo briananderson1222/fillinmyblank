@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { toggle } from './feedback';
+import { Avatar, Bounce } from './home/avatar';
+import { Crown } from './crown';
+import { feedback, toggle } from './feedback';
 import { usePreferences } from './feedback/preferences';
 import { useDismissOnBack } from './feedback/back';
 import type { Inbox } from '@fimb/contracts';
@@ -90,7 +92,9 @@ export function Guide() {
           </Text>
           <Text style={s.copy}>
             With friends, share the invite code privately with 2–7 people. Take turns on your own
-            schedules. Refresh games when you return. New arrivals play the next blank.
+            schedules. Refresh games when you return. New arrivals play the next blank. Use Next
+            turn or swipe left on the bottom bar to switch between ready games. Only the send button
+            commits your card.
           </Text>
           <Text style={s.copy}>
             After 24 hours, two replies are enough to judge. Short a reply? You get one extra day.
@@ -106,9 +110,11 @@ export function PracticeGuide({
   box,
   index,
   select,
+  reduce,
 }: {
   box: Inbox;
   index: number;
+  reduce: boolean;
   select: (i: number) => void;
 }) {
   useDismissOnBack(!!box.practice && index !== 0, () => select(0));
@@ -141,14 +147,28 @@ export function PracticeGuide({
             accessibilityRole="button"
             accessibilityState={{ selected: index === i }}
             accessibilityLabel={score.bot ? `Play ${score.name}` : 'Your judging game'}
-            onPress={() => select(i)}
+            onPress={() => {
+              if (index !== i) {
+                feedback('pick');
+                select(i);
+              }
+            }}
             style={[s.tab, index === i && s.on]}
           >
+            <Avatar id={i === 0 ? 'sprout' : i === 1 ? 'miso' : 'pipkin'} size={36} />
             <Text style={s.tabName}>{score.bot ? score.name.split(' ·')[0] : 'You'}</Text>
             <Text style={s.score}>★ {score.stars}</Text>
           </Pressable>
         ))}
       </View>
+      {seat.last?.winner === box.name && (
+        <View style={[s.row, { alignItems: 'center' }]}>
+          <Bounce reduce={reduce}>
+            <Crown width={70} />
+          </Bounce>
+          <Text style={[s.title, { flex: 1 }]}>You won a practice star!</Text>
+        </View>
+      )}
       <Text style={s.title}>{title}</Text>
       <Text accessibilityLiveRegion="polite" style={s.copy}>
         {tip}
@@ -173,7 +193,7 @@ const s = StyleSheet.create({
     minWidth: 52,
     textAlign: 'center',
   },
-  help: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  help: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   link: { fontWeight: '800', color: mint, fontSize: 16 },
   panel: { backgroundColor: paper, borderRadius: 18, padding: 16, gap: 10 },
   title: { fontFamily: 'Slab', fontSize: 19, color: ink },
@@ -194,7 +214,7 @@ const s = StyleSheet.create({
   score: { fontSize: 14, fontWeight: '700', color: ink },
   tabName: { color: ink, fontWeight: '900', fontSize: 16 },
   next: {
-    minHeight: 46,
+    minHeight: 48,
     backgroundColor: mint,
     borderRadius: 10,
     alignItems: 'center',
