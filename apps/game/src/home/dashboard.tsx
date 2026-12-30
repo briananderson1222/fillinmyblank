@@ -196,7 +196,9 @@ export function Dashboard({
   }, [round, top]);
   return (
     <Arrival key={key} reduce={reduce}>
-      {place !== 'home' && <Button title="← All games" color={paper} act={back} />}
+      {place !== 'home' && place !== 'daily' && place !== 'shop' && (
+        <Button title="← All games" color={paper} act={back} />
+      )}
       {Screen && (
         <Screen
           feed={feed}
@@ -236,6 +238,9 @@ export function Dashboard({
                   quiet={other.turn.kind !== 'answer' && !other.mine}
                 />
               ))}
+            {feed.pilot && seat.last && (
+              <Button title="See winning moments" act={() => navigate('highlights')} />
+            )}
             {!!game.inbox.invite && (
               <Button title="Profile & invitations" act={() => navigate('profile')} />
             )}
@@ -249,6 +254,7 @@ export function Dashboard({
         <>
           <Text style={[s.h2, { color: paper }]}>{feed.profile.name}</Text>
           <Button title="Friends & requests" act={() => navigate('social')} />
+          {feed.pilot && <Button title="Rewards & standings" act={() => navigate('rewards')} />}
           <JoinGroup session={session} joined={back} />
           <ProfileEditor
             key={feed.profile.name}
@@ -397,10 +403,18 @@ export function Dashboard({
               }}
             />
           )}
-          {Object.entries(features).map(
-            ([id, entry]) =>
-              entry && <Button key={id} title={entry.title} act={() => navigate(id as Feature)} />,
-          )}
+          <Section title="MORE TO PLAY & EXPLORE" />
+          {Object.entries(features)
+            .filter(
+              ([id]) =>
+                id === 'social' || (feed.pilot && (id !== 'matching' || feed.pilot.matching)),
+            )
+            .map(
+              ([id, entry]) =>
+                entry && (
+                  <Button key={id} title={entry.title} act={() => navigate(id as Feature)} />
+                ),
+            )}
         </>
       )}
       {place !== 'home' && !Screen && (

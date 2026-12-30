@@ -12,12 +12,14 @@ test('narrow shop, earn, preview, buy, equip, reload and recover', async (t) => 
   await mkdir('.local', { recursive: true });
   const cwd = await mkdtemp(resolve('.local/shop-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  for (const path of ['app.json', 'package.json', 'assets', 'app/_layout.tsx', 'src'])
+  await mkdir(resolve(cwd, 'app'));
+  for (const path of ['app.json', 'package.json', 'assets', 'src'])
     await cp(resolve('apps/game', path), resolve(cwd, path), { recursive: true });
   await writeFile(
     resolve(cwd, 'app/index.tsx'),
     `
 import { ShopScreen } from '../src/shop';
+import {ScrollView} from 'react-native';
 async function request(command) {
   const response = await fetch('/v1/shop',{
     method:command?'POST':'GET',
@@ -28,7 +30,7 @@ async function request(command) {
   return response.json();
 }
 export default function Fixture(){
-  return <ShopScreen playerId="fixture" request={request} onClose={()=>{}}/>;
+  return <ScrollView><ShopScreen playerId="fixture" request={request} onClose={()=>{}}/></ScrollView>;
 }`,
   );
   await promisify(execFile)(

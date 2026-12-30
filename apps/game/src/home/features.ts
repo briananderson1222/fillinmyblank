@@ -1,3 +1,4 @@
+import { Daily, Shop, Activity, History, Awards, Matches } from './pilot';
 import { Friends } from '../social/Friends';
 import type { ComponentType } from 'react';
 import type { HomeFeed } from '@fimb/contracts';
@@ -24,4 +25,12 @@ export const features: Partial<
       Screen: ComponentType<HomeFeatureProps>;
     }
   >
-> = { social: { title: 'Friends & requests', Screen: Friends } };
+> = {
+  social: { title: 'Friends & requests', Screen: Friends },
+  highlights: { title: 'Winning moments', Screen: History },
+  daily: { title: 'Daily Blank', Screen: Daily },
+  rewards: { title: 'Rewards & standings', Screen: Awards },
+  shop: { title: 'Badge shop', Screen: Shop },
+  activity: { title: 'Activity & reminders', Screen: Activity },
+  matching: { title: 'Quick play & parties', Screen: Matches },
+};

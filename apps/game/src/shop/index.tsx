@@ -1,7 +1,7 @@
 import type { ShopBadge, ShopCommand, ShopView } from '@fimb/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+
 import { gold, ink, mint, paper } from '../card-motion';
 import { Crown } from '../crown';
 
@@ -113,129 +113,126 @@ function Counter({ request, onClose }: Props) {
 
   const wearing = view?.badges.find((b) => b.id === view.equipped);
   return (
-    <SafeAreaView style={s.screen}>
-      <ScrollView contentContainerStyle={s.page}>
-        <View style={s.row}>
-          <Action quiet label="‹ Back" act={onClose} />
-          <Action quiet label="Refresh" disabled={busy} act={() => send()} />
-        </View>
-        <View style={[s.hero, s.row]}>
-          <View style={s.copy}>
-            <Text accessibilityRole="header" style={s.title}>
-              Badge shop
-            </Text>
-            <Text style={s.balance}>
-              {view ? `${view.balance} Laugh Coin${view.balance === 1 ? '' : 's'}` : 'Laugh Coins'}
-            </Text>
-          </View>
-          <Crown width={78} />
-        </View>
-        <Text style={s.light}>
-          Earn coins by playing with friends. Pick a badge for your profile.
-        </Text>
-        {wearing && (
-          <View style={[s.row, s.wearing]}>
-            <ProfileBadge badge={wearing} />
-            <View style={s.copy}>
-              <Text style={s.kicker}>EQUIPPED</Text>
-              <Text style={s.name}>{wearing.name}</Text>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={() => send({ kind: 'equip', itemId: null })}
-              style={s.remove}
-            >
-              <Text style={s.label}>Remove</Text>
-            </Pressable>
-          </View>
-        )}
-        {(message || busy) && (
-          <Text accessibilityLiveRegion="polite" style={s.status}>
-            {busy ? 'Updating shop…' : message}
+    <View style={s.page}>
+      <View style={s.row}>
+        <Action quiet label="‹ Back" act={onClose} />
+        <Action quiet label="Refresh" disabled={busy} act={() => send()} />
+      </View>
+      <View style={[s.hero, s.row]}>
+        <View style={s.copy}>
+          <Text accessibilityRole="header" style={s.title}>
+            Badge shop
           </Text>
-        )}
-        {view && (
-          <>
-            <Text style={s.section}>
-              YOUR COLLECTION · {view.owned.length} / {view.badges.length}
-            </Text>
-            {view.badges.map((badge) => {
-              const owned = view.owned.includes(badge.id);
-              const equipped = badge.id === view.equipped;
-              const open = selected === badge.id;
-              const short = badge.price - view.balance;
-              const label = equipped ? 'Equipped' : owned ? 'Owned' : `${badge.price} coins`;
-              return (
-                <View key={badge.id} style={[s.card, open && { borderColor: badge.color }]}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: open }}
-                    accessibilityLabel={`${badge.name}, ${label}`}
-                    disabled={busy || equipped}
-                    onPress={() => {
-                      setMessage('');
-                      setSelected(open ? undefined : badge.id);
-                    }}
-                    style={({ pressed }) => [s.row, s.option, pressed && s.dim]}
-                  >
-                    <ProfileBadge badge={badge} />
-                    <View style={s.copy}>
-                      <Text style={s.name}>{badge.name}</Text>
-                      <Text style={s.kicker}>{label}</Text>
-                    </View>
-                    <Text style={s.label}>{equipped ? '✓' : open ? '−' : '+'}</Text>
-                  </Pressable>
-                  {open && !equipped && (
-                    <View style={s.detail}>
-                      {owned ? (
-                        <Action
-                          disabled={busy}
-                          label="Equip badge"
-                          act={() => send({ kind: 'equip', itemId: badge.id })}
-                        />
-                      ) : short > 0 ? (
-                        <Text style={s.label}>
-                          Earn {short} more {short === 1 ? 'coin' : 'coins'} to unlock.
-                        </Text>
-                      ) : (
-                        <Action
-                          disabled={busy}
-                          label={`Buy for ${badge.price} coins`}
-                          act={() =>
-                            send({ kind: 'buy', itemId: badge.id, expectedPrice: badge.price })
-                          }
-                        />
-                      )}
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-            {view.packs.length > 0 && (
-              <>
-                <Text style={s.section}>PACKS YOU SHARE WITH FRIENDS</Text>
-                {view.packs.map((pack) => (
-                  <Text key={pack.id} style={s.light}>
-                    {pack.name}
-                  </Text>
-                ))}
-              </>
-            )}
-          </>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+          <Text style={s.balance}>
+            {view ? `${view.balance} Laugh Coin${view.balance === 1 ? '' : 's'}` : 'Laugh Coins'}
+          </Text>
+        </View>
+        <Crown width={78} />
+      </View>
+      <Text style={s.light}>
+        Earn coins by playing with friends. Pick a badge for your profile.
+      </Text>
+      {wearing && (
+        <View style={[s.row, s.wearing]}>
+          <ProfileBadge badge={wearing} />
+          <View style={s.copy}>
+            <Text style={s.kicker}>EQUIPPED</Text>
+            <Text style={s.name}>{wearing.name}</Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => send({ kind: 'equip', itemId: null })}
+            style={s.remove}
+          >
+            <Text style={s.label}>Remove</Text>
+          </Pressable>
+        </View>
+      )}
+      {(message || busy) && (
+        <Text accessibilityLiveRegion="polite" style={s.status}>
+          {busy ? 'Updating shop…' : message}
+        </Text>
+      )}
+      {view && (
+        <>
+          <Text style={s.section}>
+            YOUR COLLECTION · {view.owned.length} / {view.badges.length}
+          </Text>
+          {view.badges.map((badge) => {
+            const owned = view.owned.includes(badge.id);
+            const equipped = badge.id === view.equipped;
+            const open = selected === badge.id;
+            const short = badge.price - view.balance;
+            const label = equipped ? 'Equipped' : owned ? 'Owned' : `${badge.price} coins`;
+            return (
+              <View key={badge.id} style={[s.card, open && { borderColor: badge.color }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
+                  accessibilityLabel={`${badge.name}, ${label}`}
+                  disabled={busy || equipped}
+                  onPress={() => {
+                    setMessage('');
+                    setSelected(open ? undefined : badge.id);
+                  }}
+                  style={({ pressed }) => [s.row, s.option, pressed && s.dim]}
+                >
+                  <ProfileBadge badge={badge} />
+                  <View style={s.copy}>
+                    <Text style={s.name}>{badge.name}</Text>
+                    <Text style={s.kicker}>{label}</Text>
+                  </View>
+                  <Text style={s.label}>{equipped ? '✓' : open ? '−' : '+'}</Text>
+                </Pressable>
+                {open && !equipped && (
+                  <View style={s.detail}>
+                    {owned ? (
+                      <Action
+                        disabled={busy}
+                        label="Equip badge"
+                        act={() => send({ kind: 'equip', itemId: badge.id })}
+                      />
+                    ) : short > 0 ? (
+                      <Text style={s.label}>
+                        Earn {short} more {short === 1 ? 'coin' : 'coins'} to unlock.
+                      </Text>
+                    ) : (
+                      <Action
+                        disabled={busy}
+                        label={`Buy for ${badge.price} coins`}
+                        act={() =>
+                          send({ kind: 'buy', itemId: badge.id, expectedPrice: badge.price })
+                        }
+                      />
+                    )}
+                  </View>
+                )}
+              </View>
+            );
+          })}
+          {view.packs.length > 0 && (
+            <>
+              <Text style={s.section}>PACKS YOU SHARE WITH FRIENDS</Text>
+              {view.packs.map((pack) => (
+                <Text key={pack.id} style={s.light}>
+                  {pack.name}
+                </Text>
+              ))}
+            </>
+          )}
+        </>
+      )}
+    </View>
   );
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: ink },
   page: {
     width: '100%',
     maxWidth: 490,
     alignSelf: 'center',
-    paddingHorizontal: 18,
+
     paddingBottom: 48,
     gap: 12,
   },

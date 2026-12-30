@@ -1,6 +1,6 @@
 import type { ActivityFeed, ActivityItem, NotificationPreferences } from '@fimb/contracts';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { gold, ink, mint, paper } from '../card-motion';
 
 const labels: Record<ActivityItem['kind'], string> = {
@@ -145,7 +145,7 @@ function Panel({ token, request, onOpen }: Props) {
   }
 
   return (
-    <ScrollView style={s.screen} contentContainerStyle={s.content}>
+    <View style={[s.screen, s.content]}>
       <View style={s.row}>
         <Text accessibilityRole="header" style={s.title}>
           Activity
@@ -244,7 +244,7 @@ function Panel({ token, request, onOpen }: Props) {
           })}
         </>
       )}
-    </ScrollView>
+    </View>
   );
 }
 

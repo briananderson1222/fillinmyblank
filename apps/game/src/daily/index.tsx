@@ -1,7 +1,7 @@
 import type { DailyFeed, DailyMove, DailyRound } from '@fimb/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+
 import { Choice, Preview, gold, ink, mint, paper, useReducedMotion } from '../card-motion';
 import { Crown } from '../crown';
 
@@ -80,59 +80,55 @@ function DailyPage({ client, onBack }: Props) {
   }, [run]);
 
   return (
-    <SafeAreaView style={s.root}>
-      <ScrollView contentContainerStyle={s.content}>
-        <View style={s.nav}>
-          <Pressable accessibilityRole="button" style={s.link} onPress={onBack}>
-            <Text style={s.linkText}>‹ Home</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            style={s.link}
-            onPress={() => void run()}
-          >
-            <Text style={s.linkText}>{busy ? 'Updating…' : 'Refresh'}</Text>
-          </Pressable>
-        </View>
-        <Text accessibilityRole="header" style={s.title}>
-          Daily Blank
+    <View style={s.content}>
+      <View style={s.nav}>
+        <Pressable accessibilityRole="button" style={s.link} onPress={onBack}>
+          <Text style={s.linkText}>‹ Home</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={s.link}
+          onPress={() => void run()}
+        >
+          <Text style={s.linkText}>{busy ? 'Updating…' : 'Refresh'}</Text>
+        </Pressable>
+      </View>
+      <Text accessibilityRole="header" style={s.title}>
+        Daily Blank
+      </Text>
+      <Text style={s.intro}>One entry today. One vote tomorrow. Results the day after.</Text>
+      {error && (
+        <Text accessibilityRole="alert" style={s.intro}>
+          We couldn’t confirm your daily status. Refresh to see what went through.
         </Text>
-        <Text style={s.intro}>One entry today. One vote tomorrow. Results the day after.</Text>
-        {error && (
-          <Text accessibilityRole="alert" style={s.intro}>
-            We couldn’t confirm your daily status. Refresh to see what went through.
-          </Text>
-        )}
-        {feed && (
-          <>
-            <Text style={s.intro}>
-              Next round · {new Date(feed.today.closesAt).toLocaleString()}
-            </Text>
-            {(['today', 'ballot', 'result'] as const).map((slot) => {
-              const round = feed[slot];
-              if (!round) return null;
-              return (
-                <Panel
-                  key={`${round.id}-${round.turn.kind}`}
-                  round={round}
-                  busy={busy}
-                  reduce={reduce}
-                  run={run}
-                  title={
-                    {
-                      today: 'Today’s blank',
-                      ballot: 'Yesterday’s vote',
-                      result: 'Latest results',
-                    }[slot]
-                  }
-                />
-              );
-            })}
-          </>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      )}
+      {feed && (
+        <>
+          <Text style={s.intro}>Next round · {new Date(feed.today.closesAt).toLocaleString()}</Text>
+          {(['today', 'ballot', 'result'] as const).map((slot) => {
+            const round = feed[slot];
+            if (!round) return null;
+            return (
+              <Panel
+                key={`${round.id}-${round.turn.kind}`}
+                round={round}
+                busy={busy}
+                reduce={reduce}
+                run={run}
+                title={
+                  {
+                    today: 'Today’s blank',
+                    ballot: 'Yesterday’s vote',
+                    result: 'Latest results',
+                  }[slot]
+                }
+              />
+            );
+          })}
+        </>
+      )}
+    </View>
   );
 }
 
@@ -233,12 +229,11 @@ function Panel({
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: ink },
   content: {
     width: '100%',
     maxWidth: 560,
     alignSelf: 'center',
-    padding: 16,
+
     gap: 12,
     paddingBottom: 40,
   },

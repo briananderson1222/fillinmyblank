@@ -20,6 +20,7 @@ test('activity and notification settings on a narrow screen', async (t) => {
     resolve(cwd, 'index.tsx'),
     `
     import {registerRootComponent} from 'expo';
+    import {ScrollView} from 'react-native';
     import {ActivityScreen} from './src/activity/ActivityScreen';
     let preferences={revision:0,reminders:false,digest:false,muted:false,quietStart:22,quietEnd:8,timeZone:'UTC'};
     async function request(path,token,data) {
@@ -28,7 +29,7 @@ test('activity and notification settings on a narrow screen', async (t) => {
       return preferences;
     }
     export default function Fixture(){
-      return <ActivityScreen token="fixture" playerId="fixture" request={request} onOpen={id=>document.title=id}/>;
+      return <ScrollView><ActivityScreen token="fixture" playerId="fixture" request={request} onOpen={id=>document.title=id}/></ScrollView>;
     }
     registerRootComponent(Fixture);`,
   );
