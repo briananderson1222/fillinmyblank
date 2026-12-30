@@ -90,6 +90,15 @@ async function round(dispatch: Dispatch) {
   const outsider = (await read(late)).seats.find((s) => s.id === next.id);
   assert.ok(outsider && !('last' in outsider));
   assert.equal((await read(b)).stars + (await read(c)).stars, 1);
+  const pass = { kind: 'pass', seat: other.id };
+  assert.equal((await request('moves', owner, pass)).status, 200);
+  assert.equal((await request('moves', owner, pass)).status, 409);
+  assert.equal((await read(b)).seats.find((s) => s.mine)?.turn.kind, 'expired');
+  const renew = { kind: 'renew', seat: other.id };
+  assert.equal((await request('moves', owner, renew)).status, 409);
+  assert.equal((await request('moves', b, renew)).status, 200);
+  assert.equal((await request('moves', b, renew)).status, 409);
+  assert.equal((await read(b)).seats.find((s) => s.mine)?.turn.kind, 'choose');
 }
 test('guest round, privacy, parallel games and retries in memory', async () => {
   const app = api(new Memory());

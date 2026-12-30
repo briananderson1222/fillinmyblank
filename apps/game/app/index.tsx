@@ -76,6 +76,7 @@ function Hand({
 }) {
   const { turn, id } = seat;
   const [pick, setPick] = useState<number>();
+  const [passing, setPassing] = useState(false);
   if (turn.kind !== 'choose' && turn.kind !== 'answer' && turn.kind !== 'judge') return null;
   const choices =
     turn.kind === 'choose'
@@ -120,13 +121,33 @@ function Hand({
           />
         ))}
       </View>
-      <Button
-        title={sending ? inProgress : action}
-        color={gold}
-        disabled={busy || pick === undefined}
-        sending={sending}
-        act={send}
-      />
+      {turn.kind === 'answer' && passing ? (
+        <>
+          <Text style={s.body}>
+            A pass is final. If fewer than two friends can answer, this blank ends without a star.
+          </Text>
+          <Button
+            title="Confirm pass"
+            disabled={busy}
+            color={gold}
+            act={() => play({ kind: 'pass', seat: id })}
+          />
+          <Button title="Keep playing" disabled={busy} act={() => setPassing(false)} />
+        </>
+      ) : (
+        <>
+          <Button
+            title={sending ? inProgress : action}
+            color={gold}
+            disabled={busy || pick === undefined}
+            sending={sending}
+            act={send}
+          />
+          {turn.kind === 'answer' && (
+            <Button title="Pass this round" disabled={busy} act={() => setPassing(true)} />
+          )}
+        </>
+      )}
     </>
   );
 }
@@ -157,11 +178,24 @@ function SeatPanel({
         <Text style={s.h2}>{ready ? 'Pick a blank' : 'Invite two friends'}</Text>
       )}
       {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
+      {turn.kind === 'passed' && <Text style={s.body}>You passed this round.</Text>}
+      {turn.kind === 'expired' && (
+        <>
+          <Text style={s.body}>This blank ended without a star.</Text>
+          <Button
+            title="Deal fresh blanks"
+            disabled={!!pending}
+            color={gold}
+            act={() => play({ kind: 'renew', seat: seat.id })}
+          />
+        </>
+      )}
       {turn.kind === 'collect' && (
         <>
           <Text style={s.h2}>{seat.prompt}</Text>
           <Text style={s.body}>
-            {turn.count} of {turn.total} replies in. Come back later to judge.
+            {turn.count} of {turn.total} replies in. Judge once everyone responds or after 24 hours
+            with two cards. If short, friends get one extra day.
           </Text>
         </>
       )}

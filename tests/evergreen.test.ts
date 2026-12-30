@@ -35,14 +35,14 @@ test('eight guests get a unique deal and the judge cannot repeat the posted prom
   for (const guest of guests) join(circle, guest, guest, random);
   const [judge, ...players] = guests;
   const view = (guest: string) =>
-    inbox(circle, guest, 'invite').seats.find((s) => s.owner === judge);
+    inbox(circle, guest, 'invite', 0).seats.find((s) => s.owner === judge);
   const first = view(judge);
   assert.ok(first?.turn.kind === 'choose');
   assert.equal(first.turn.prompts.length, 3);
   assert.equal(new Set(first.turn.prompts).size, 3);
   const prompt = first.turn.prompts[0];
   const seat = first.id;
-  advance(circle, judge, { kind: 'post', seat, index: 0 }, random);
+  advance(circle, judge, { kind: 'post', seat, index: 0 }, random, 0);
 
   const dealt = new Set<string>();
   const played = new Set<string>();
@@ -53,7 +53,7 @@ test('eight guests get a unique deal and the judge cannot repeat the posted prom
     assert.equal(hand.turn.cards.length, 4);
     for (const card of hand.turn.cards) dealt.add(card);
     played.add(hand.turn.cards[3]);
-    advance(circle, player, { kind: 'play', seat, index: 3 }, random);
+    advance(circle, player, { kind: 'play', seat, index: 3 }, random, 0);
   }
   assert.equal(dealt.size, 28);
 
@@ -61,7 +61,7 @@ test('eight guests get a unique deal and the judge cannot repeat the posted prom
   assert.ok(ballot?.kind === 'judge');
   assert.equal(ballot.answers.length, 7);
   assert.deepEqual(new Set(ballot.answers.map((answer) => answer.card)), played);
-  advance(circle, judge, { kind: 'crown', seat, answer: ballot.answers[0].id }, random);
+  advance(circle, judge, { kind: 'crown', seat, answer: ballot.answers[0].id }, random, 0);
   const next = view(judge);
   assert.ok(next?.turn.kind === 'choose');
   assert.equal(next.last?.prompt, prompt);

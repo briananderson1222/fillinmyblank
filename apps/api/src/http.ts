@@ -13,7 +13,7 @@ async function hash(token: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
   return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('');
 }
-export function api(store?: Store, local = false) {
+export function api(store?: Store, local = false, clock: () => number = Date.now) {
   const app = new Hono();
   app.use(
     '*',
@@ -51,7 +51,7 @@ export function api(store?: Store, local = false) {
       ? await store?.get(await hash(auth.slice(7)))
       : undefined;
     if (!row) return c.json({ error: 'Session not found' }, 401);
-    return c.json(inbox(row.circle, row.player, row.invite));
+    return c.json(inbox(row.circle, row.player, row.invite, clock()));
   });
   app.post('/v1/moves', async (c) => {
     const data = move.safeParse(await c.req.json().catch(() => null));
@@ -59,11 +59,11 @@ export function api(store?: Store, local = false) {
     const auth = c.req.header('Authorization');
     const row = auth?.startsWith('Bearer ')
       ? await store?.get(await hash(auth.slice(7)), (state, actor) =>
-          advance(state, actor, data.data, random),
+          advance(state, actor, data.data, random, clock()),
         )
       : undefined;
     if (!row) return c.json({ error: 'Session not found' }, 401);
-    return c.json(inbox(row.circle, row.player, row.invite));
+    return c.json(inbox(row.circle, row.player, row.invite, clock()));
   });
   return app;
 }

@@ -223,3 +223,25 @@ test('long reduced-motion previews survive resume and clear on a replacement han
   await expect(send).toBeDisabled();
   await expect(button(page, card)).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('players can reconsider a pass and the judge can renew an unscored blank', async (t) => {
+  const { join } = await circle(t);
+  const judge = await join('Ari');
+  const invite = (await judge.getByText(/^Invite code/).innerText()).split('\n').at(-1);
+  const first = await join('Bea', invite);
+  await join('Cal', invite);
+  await refresh(judge);
+  await choices(judge).first().click();
+  await button(judge, 'Post my blank').click();
+  await expect(judge.getByText(/0 of 2 replies/)).toBeVisible();
+  await refresh(first);
+  await button(first, 'Pass this round').click();
+  await button(first, 'Keep playing').click();
+  await button(first, 'Pass this round').click();
+  await button(first, 'Confirm pass').click();
+  await expect(button(first, 'Pass this round')).toHaveCount(0);
+  await refresh(judge);
+  await button(judge, 'Deal fresh blanks').click();
+  await expect(choices(judge)).toHaveCount(3);
+  await expect(judge.getByText(/won!/)).toHaveCount(0);
+});

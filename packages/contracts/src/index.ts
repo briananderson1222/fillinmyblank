@@ -10,6 +10,8 @@ export const enter = z.strictObject({ name, invite: z.uuid().optional() });
 export const move = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('post'), seat: z.uuid(), index: z.int().min(0).max(2) }),
   z.strictObject({ kind: z.literal('play'), seat: z.uuid(), index: z.int().min(0).max(3) }),
+  z.strictObject({ kind: z.literal('pass'), seat: z.uuid() }),
+  z.strictObject({ kind: z.literal('renew'), seat: z.uuid() }),
   z.strictObject({ kind: z.literal('crown'), seat: z.uuid(), answer: z.uuid() }),
 ]);
 export type Move = z.infer<typeof move>;
@@ -20,6 +22,8 @@ export type Turn =
   | { kind: 'judge'; answers: { id: string; card: string }[] }
   | { kind: 'answer'; cards: string[] }
   | { kind: 'sent'; card: string }
+  | { kind: 'passed' }
+  | { kind: 'expired' }
   | { kind: 'idle' };
 
 export interface Inbox {
