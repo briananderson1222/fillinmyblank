@@ -102,20 +102,25 @@ export function Navigation({
           onPress={refresh}
           style={({ pressed }) => [n.target, pressed && n.pressed]}
         >
-          {refreshing ? (
-            <ActivityIndicator color={mint} />
-          ) : (
-            <SymbolIcon name="arrow.clockwise">
-              <View aria-hidden style={n.refresh}>
-                <View style={n.head} />
-              </View>
-            </SymbolIcon>
-          )}
+          {refreshing ? <ActivityIndicator color={mint} /> : <RefreshIcon />}
         </Pressable>
       ) : (
         <View style={n.target} />
       )}
     </View>
+  );
+}
+
+export function RefreshIcon({ color = mint }: { color?: string }) {
+  return (
+    <SymbolIcon name="arrow.clockwise" color={color}>
+      <View
+        aria-hidden
+        style={[n.refresh, { borderColor: color, borderRightColor: 'transparent' }]}
+      >
+        <View style={[n.head, { borderColor: color }]} />
+      </View>
+    </SymbolIcon>
   );
 }
 
@@ -169,8 +174,6 @@ const n = StyleSheet.create({
     width: 19,
     height: 19,
     borderWidth: 2.3,
-    borderColor: mint,
-    borderRightColor: 'transparent',
     borderRadius: 10,
     transform: [{ rotate: '18deg' }],
   },
@@ -180,7 +183,6 @@ const n = StyleSheet.create({
     right: -1,
     width: 8,
     height: 8,
-    borderColor: mint,
     borderRightWidth: 2.3,
     borderBottomWidth: 2.3,
     borderRadius: 1,

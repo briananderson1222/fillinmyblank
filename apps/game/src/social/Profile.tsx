@@ -2,6 +2,8 @@ import type { HomeFeed } from '@fimb/contracts';
 import { Connections, linked } from '../identity';
 import { useDismissOnBack } from '../feedback/back';
 import { ShareInvite } from './Invites';
+import { InlineAction } from './InlineAction';
+import { SymbolIcon } from '../home/system';
 import { PrivacyLink } from './Privacy';
 import { useState, type ReactNode } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -63,18 +65,16 @@ export function ProfileEditor({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Account & privacy"
+        accessibilityHint={
+          linked(session) ? 'Name, sign-in & security' : 'Name, recovery & security'
+        }
         aria-expanded={account}
         disabled={session.busy}
         onPress={() => toggle('account')}
         style={({ pressed }) => [styles.account, pressed && styles.pressed]}
       >
         <Lock />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.heading}>Account &amp; privacy</Text>
-          <Text style={styles.summary}>
-            {linked(session) ? 'Name, sign-in & security' : 'Name, recovery & security'}
-          </Text>
-        </View>
+        <Text style={[styles.heading, { flex: 1 }]}>Account &amp; privacy</Text>
         <Disclosure expanded={account} light />
       </Pressable>
       {account && (
@@ -86,32 +86,45 @@ export function ProfileEditor({
           remove={remove}
         />
       )}
-      <Text accessibilityRole="header" style={[s.kicker, styles.section]}>
-        GROUPS &amp; INVITES
-      </Text>
-      <View style={styles.actions}>
-        {(['create', 'join'] as const).map((action) => {
-          const create = action === 'create';
-          const active = selected === action;
-          const label = create ? 'New group' : 'Join with code';
-          return (
-            <Pressable
-              key={action}
-              accessibilityRole="button"
-              accessibilityLabel={label}
-              aria-expanded={active}
-              disabled={session.busy}
-              onPress={() => toggle(action)}
-              style={({ pressed }) => [
-                styles.action,
-                active && styles.active,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[styles.actionLabel, active && { color: ink }]}>{label}</Text>
-            </Pressable>
-          );
-        })}
+      <View style={styles.section}>
+        <Text accessibilityRole="header" style={[s.kicker, { color: gold }]}>
+          GROUPS
+        </Text>
+        <View style={styles.actions}>
+          {(['create', 'join'] as const).map((action) => {
+            const create = action === 'create';
+            const active = selected === action;
+            const label = create ? 'New group' : 'Join with code';
+            return (
+              <Pressable
+                key={action}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                aria-expanded={active}
+                disabled={session.busy}
+                onPress={() => toggle(action)}
+                style={({ pressed }) => [
+                  styles.action,
+                  active && styles.active,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <SymbolIcon
+                  name={create ? 'plus' : 'arrow.turn.down.right'}
+                  color={active ? ink : mint}
+                  size={17}
+                >
+                  <Text aria-hidden style={[styles.actionLabel, active && { color: ink }]}>
+                    {create ? '+' : '↳'}
+                  </Text>
+                </SymbolIcon>
+                <Text style={[styles.actionLabel, active && { color: ink }]}>
+                  {create ? 'New' : 'Join'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
       {selected === 'join' && <View style={styles.form}>{join}</View>}
       {selected === 'create' && (
@@ -129,6 +142,7 @@ export function ProfileEditor({
             editable={!session.busy}
           />
           <Button
+            compact
             title="Create private group"
             color={gold}
             disabled={session.busy || !title.trim()}
@@ -141,7 +155,7 @@ export function ProfileEditor({
         const size = inbox.seats.length;
         const owner = !!inbox.seats[0]?.mine;
         return (
-          <View key={circleId} style={styles.group}>
+          <View key={circleId} style={expanded ? styles.group : styles.collapsed}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Manage ${title}`}
@@ -160,17 +174,17 @@ export function ProfileEditor({
                 </View>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.heading, { color: ink }]}>{title}</Text>
-                <Text style={styles.meta}>
+                <Text style={[styles.heading, expanded && { color: ink }]}>{title}</Text>
+                <Text style={expanded ? styles.meta : styles.summary}>
                   {size === 1 ? '1 player' : `${size} players`} · ★ {inbox.stars}
                   {owner ? ' · Host' : ''}
                 </Text>
               </View>
-              <Disclosure expanded={expanded} />
+              <Disclosure expanded={expanded} light={!expanded} />
             </Pressable>
             {expanded && (
               <View style={styles.details}>
-                <Button title="Open group →" act={() => openGame(circleId)} />
+                <Button compact title="Open group →" act={() => openGame(circleId)} />
                 <GroupEditor
                   session={session}
                   id={circleId}
@@ -199,9 +213,7 @@ function Account({
   return (
     <>
       <View style={styles.form}>
-        <Text style={styles.summary}>
-          Updating your nickname applies to new groups (current groups keep your old name).
-        </Text>
+        <Text style={styles.summary}>Your new nickname only appears in new groups.</Text>
         <TextInput
           style={s.field}
           value={nickname}
@@ -213,6 +225,7 @@ function Account({
         />
         {nickname.trim() !== name && (
           <Button
+            compact
             title="Save profile name"
             disabled={session.busy || !nickname.trim()}
             act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
@@ -221,15 +234,16 @@ function Account({
       </View>
       <Connections key={linked(session) ?? 'guest'} session={session} />
       {!linked(session) && <Recovery session={session} token={token} />}
-      <PrivacyLink />
-      <Pressable
-        accessibilityRole="button"
-        disabled={session.busy}
-        onPress={remove}
-        style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
-      >
-        <Text style={[s.label, { color: '#ffac97' }]}>Delete account</Text>
-      </Pressable>
+      <View style={styles.section}>
+        <PrivacyLink compact />
+        <InlineAction
+          title="Delete account"
+          icon="trash"
+          disabled={session.busy}
+          tone="coral"
+          act={remove}
+        />
+      </View>
     </>
   );
 }
@@ -239,9 +253,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
     alignItems: 'center',
-    padding: 14,
-    borderRadius: 16,
-    backgroundColor: '#243e50',
+    minHeight: 54,
+    paddingHorizontal: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#476070',
   },
   pressed: { opacity: 0.75 },
   lock: { width: 32, alignItems: 'center', transform: [{ rotate: '-8deg' }] },
@@ -275,33 +290,30 @@ const styles = StyleSheet.create({
     transform: [{ rotate: '45deg' }],
   },
   open: { transform: [{ rotate: '135deg' }] },
-  section: { color: gold, marginTop: 9 },
-  actions: { flexDirection: 'row', padding: 4, borderRadius: 15, backgroundColor: '#243e50' },
+  section: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    columnGap: 8,
+  },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', columnGap: 6 },
   action: {
-    flex: 1,
+    flexDirection: 'row',
+    gap: 4,
+    maxWidth: '100%',
     borderRadius: 11,
-    minHeight: 44,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 6,
   },
-  actionLabel: { fontSize: 16, fontWeight: '700', color: paper, textAlign: 'center' },
+  actionLabel: { flexShrink: 1, fontSize: 16, fontWeight: '700', color: mint, textAlign: 'center' },
   active: { backgroundColor: mint },
   form: { padding: 12, borderRadius: 16, backgroundColor: '#243e50', gap: 10 },
-  control: {
-    minHeight: 46,
-    paddingVertical: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    borderTopColor: '#bdc8cc',
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  controlLabel: { flex: 1, color: '#104e55', fontSize: 16, fontWeight: '600' },
-  danger: { color: '#b63027' },
+  collapsed: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#374f60' },
   group: { borderRadius: 16, backgroundColor: paper },
-  row: { padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68 },
+  row: { padding: 8, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62 },
   cards: { width: 32, height: 37, alignItems: 'center', justifyContent: 'center' },
   backCard: {
     position: 'absolute',
@@ -326,7 +338,6 @@ const styles = StyleSheet.create({
   },
   meta: { color: '#405b68', fontSize: 14, marginTop: 3, fontWeight: '600' },
   details: { padding: 12, paddingTop: 0, gap: 10 },
-  remove: { justifyContent: 'center', minHeight: 48 },
 });
 
 function Recovery({ session, token }: Pick<Controls, 'session'> & { token: string }) {
@@ -356,13 +367,14 @@ function Recovery({ session, token }: Pick<Controls, 'session'> & { token: strin
           <Text selectable style={s.body}>
             {code}
           </Text>
-          <Button title="Hide code" act={() => setCode('')} />
+          <InlineAction title="Hide code" icon="eye.slash" act={() => setCode('')} />
         </View>
       ) : (
-        <Button
+        <InlineAction
           disabled={saving || session.busy}
           title="Create recovery code"
-          color={paper}
+          icon="key"
+          tone="light"
           act={issue}
         />
       )}
@@ -372,30 +384,6 @@ function Recovery({ session, token }: Pick<Controls, 'session'> & { token: strin
         </Text>
       )}
     </>
-  );
-}
-
-function ManagementAction({
-  title,
-  act,
-  danger,
-  busy,
-}: {
-  title: string;
-  act: () => void;
-  danger?: boolean;
-  busy: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={busy}
-      onPress={act}
-      style={({ pressed }) => [styles.control, (pressed || busy) && styles.pressed]}
-    >
-      <Text style={[styles.controlLabel, danger && styles.danger]}>{title}</Text>
-      {!danger && <Disclosure expanded={false} />}
-    </Pressable>
   );
 }
 
@@ -426,16 +414,19 @@ export function GroupEditor({
             <Text style={styles.meta}>
               Replacing or revoking cancels this invite for anyone who hasn’t joined yet.
             </Text>
-            <View>
-              <ManagementAction
-                title="Replace invite"
-                busy={session.busy}
+            <View style={styles.actions}>
+              <InlineAction
+                title="Replace"
+                label="Replace invite"
+                icon="arrow.triangle.2.circlepath"
+                disabled={session.busy}
                 act={() => session.edit(`${path}/invite`)}
               />
-              <ManagementAction
-                title="Revoke invite"
-                danger
-                busy={session.busy}
+              <InlineAction
+                title="Revoke"
+                label="Revoke invite"
+                tone="danger"
+                disabled={session.busy}
                 act={() => session.edit(`${path}/invite`, undefined, 'DELETE')}
               />
             </View>
@@ -444,6 +435,7 @@ export function GroupEditor({
           <>
             <Text style={styles.meta}>Invite links last 7 days.</Text>
             <Button
+              compact
               title="Create invite"
               color={gold}
               disabled={session.busy}
@@ -457,21 +449,30 @@ export function GroupEditor({
             Leaving removes you from the group and clears your score here. Any cards you already
             sent stay anonymous until the judge picks a winner.
           </Text>
-          <Button
-            title="Confirm leave"
-            disabled={session.busy}
-            color={gold}
-            act={() => session.edit(path, undefined, 'DELETE', back)}
-          />
-          <Button title="Stay in group" act={() => setConfirm(false)} />
+          <View style={styles.actions}>
+            <Button
+              compact
+              title="Confirm leave"
+              disabled={session.busy}
+              color={gold}
+              act={() => session.edit(path, undefined, 'DELETE', back)}
+            />
+            <InlineAction
+              title="Stay in group"
+              act={() => setConfirm(false)}
+              disabled={session.busy}
+            />
+          </View>
         </>
       ) : (
-        <View>
-          {safety && <ManagementAction title="Group safety" busy={session.busy} act={safety} />}
-          <ManagementAction
+        <View style={styles.actions}>
+          {safety && (
+            <InlineAction title="Group safety" icon="shield" disabled={session.busy} act={safety} />
+          )}
+          <InlineAction
             title="Leave group"
-            busy={session.busy}
-            danger
+            disabled={session.busy}
+            tone="danger"
             act={() => setConfirm(true)}
           />
         </View>

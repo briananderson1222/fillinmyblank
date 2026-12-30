@@ -10,9 +10,9 @@ import type {
   HighlightResponse,
 } from '@fimb/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { request } from '../client';
-import { paper, gold } from '../card-motion';
+import { paper, gold, ink } from '../card-motion';
 import { ShopScreen, ProfileBadge, ShopAvatar, CardBack } from '../shop';
 import { ActivityScreen } from '../activity/ActivityScreen';
 import { DailyScreen, dailyClient } from '../daily';
@@ -20,7 +20,7 @@ import { Highlights } from '../highlights';
 import { ProfileAwards } from '../progression/ProfileAwards';
 import { BotSeats, MatchingLobby, MatchSafety } from '../matching';
 import type { HomeFeatureProps } from './features';
-import { Button, SeatPanel, s } from './play';
+import { Button, SeatPanel, Tool, s } from './play';
 
 type Props = HomeFeatureProps;
 
@@ -52,6 +52,51 @@ export function Activity({ feed, token, openGame, refresh }: Props) {
   );
 }
 
+function Filters({
+  options,
+  selected,
+  select,
+}: {
+  options: { id: string; title: string }[];
+  selected?: string;
+  select: (id: string) => void;
+}) {
+  return (
+    <View style={filterStyles.list}>
+      {options.map(({ id, title }) => (
+        <Pressable
+          key={id}
+          accessibilityRole="button"
+          accessibilityState={{ selected: selected === id }}
+          onPress={() => select(id)}
+          style={({ pressed }) => [filterStyles.target, pressed && { opacity: 0.7 }]}
+        >
+          <Text style={[filterStyles.pill, selected === id && { backgroundColor: gold }]}>
+            {title}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+const filterStyles = StyleSheet.create({
+  list: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 },
+  target: { minHeight: 48, minWidth: 48, maxWidth: '100%', justifyContent: 'center' },
+  pill: {
+    color: ink,
+    backgroundColor: paper,
+    fontSize: 15,
+    fontWeight: '700',
+    borderWidth: 1.5,
+    borderColor: ink,
+    overflow: 'hidden',
+    textAlign: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+  },
+});
+
 export function History({ feed, token, initialCircle }: Props) {
   const [selected, setSelected] = useState(initialCircle ?? feed.games[0]?.circleId);
   const send = useCallback(
@@ -62,14 +107,11 @@ export function History({ feed, token, initialCircle }: Props) {
   return (
     <>
       <Text style={[s.kicker, { color: gold }]}>WINNING MOMENTS</Text>
-      {feed.games.map((g) => (
-        <Button
-          key={g.circleId}
-          title={g.title}
-          color={selected === g.circleId ? gold : paper}
-          act={() => setSelected(g.circleId)}
-        />
-      ))}
+      <Filters
+        options={feed.games.map(({ circleId, title }) => ({ id: circleId, title }))}
+        selected={selected}
+        select={setSelected}
+      />
       {selected && feed.games.some((g) => g.circleId === selected) && (
         <Highlights
           circleId={selected}
@@ -85,11 +127,7 @@ export function History({ feed, token, initialCircle }: Props) {
 export function Awards(props: Props) {
   const [dailyPlayer, setDailyPlayer] = useState<string>();
   if (dailyPlayer === props.feed.profile.id)
-    return (
-      <>
-        <Daily {...props} returnToRewards={() => setDailyPlayer(undefined)} />
-      </>
-    );
+    return <Daily {...props} returnToRewards={() => setDailyPlayer(undefined)} />;
   return (
     <AwardsPage
       key={props.feed.profile.id}
@@ -195,7 +233,13 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
       ) : (
         <Text style={s.light}>Loading your rewards…</Text>
       )}
-      <Button title="Refresh rewards" disabled={pending} act={() => run()} />
+      <Tool
+        label="Refresh rewards"
+        symbol="arrow.clockwise"
+        fallback="↻"
+        disabled={pending}
+        act={() => run()}
+      />
     </>
   );
 }
@@ -258,14 +302,7 @@ function Standings({
       <Text accessibilityRole="header" style={s.kicker}>
         MONTHLY STANDINGS
       </Text>
-      {scopes.map(({ id, title }) => (
-        <Button
-          key={id}
-          title={title}
-          color={current === id ? gold : paper}
-          act={() => select(id)}
-        />
-      ))}
+      <Filters options={scopes} selected={current} select={select} />
       <RankingRows key={`${revision}/${current}`} token={token} current={current} />
     </>
   );
@@ -391,7 +428,13 @@ function SessionMatches({ token, reduce, refresh }: Props) {
     return (
       <>
         <Text style={s.light}>{feedback || 'Loading games…'}</Text>
-        <Button title="Refresh lobby" disabled={!!pending} act={() => send()} />
+        <Tool
+          label="Refresh lobby"
+          symbol="arrow.clockwise"
+          fallback="↻"
+          disabled={!!pending}
+          act={() => send()}
+        />
       </>
     );
   if (!game)
@@ -412,8 +455,11 @@ function SessionMatches({ token, reduce, refresh }: Props) {
     );
   return (
     <>
-      <Button
-        title="← Lobby"
+      <Tool
+        label="Lobby"
+        symbol="chevron.backward"
+        fallback="←"
+        start
         disabled={!!pending}
         act={() => {
           setSelected(undefined);
@@ -445,6 +491,7 @@ function SessionMatches({ token, reduce, refresh }: Props) {
       )}
       {game.rematch && (
         <Button
+          compact
           title={
             repeat === game.inbox.seats[0].id
               ? 'Rematch on · Use regular queue'
@@ -493,35 +540,50 @@ function SessionMatches({ token, reduce, refresh }: Props) {
             ),
           )
       )}
-      <Button
-        title="Refresh match"
-        disabled={!!pending}
-        act={() => send(undefined, game.circleId)}
-      />
-      {game.solo &&
-        (reset ? (
+      <View style={s.actionRow}>
+        <Tool
+          label="Refresh match"
+          symbol="arrow.clockwise"
+          fallback="↻"
+          disabled={!!pending}
+          act={() => send(undefined, game.circleId)}
+        />
+        {game.solo && !reset && (
           <>
-            <Text style={s.light}>
-              Deal 3 fresh blanks and reset table scores? Your overall bot stats stay.
-            </Text>
-            <Button
-              title="Deal rematch"
+            <Tool
+              label="Rematch bots"
+              symbol="repeat"
+              fallback="↔"
               disabled={!!pending}
-              act={() => send({ kind: 'rematchBots', circleId: game.circleId })}
+              act={() => setReset(true)}
             />
-            <Button title="Keep playing" disabled={!!pending} act={() => setReset(false)} />
-          </>
-        ) : (
-          <>
-            <Button title="Rematch bots" disabled={!!pending} act={() => setReset(true)} />
-            <Button
-              title="End bot table"
-              color={paper}
+            <Tool
+              label="End bot table"
+              symbol="rectangle.portrait.and.arrow.right"
+              fallback="×"
+              color="#ffc1b3"
               disabled={!!pending}
               act={() => send({ kind: 'leave', circleId: game.circleId })}
             />
           </>
-        ))}
+        )}
+      </View>
+      {game.solo && reset && (
+        <>
+          <Text style={s.light}>
+            Deal 3 fresh blanks and reset table scores? Your overall bot stats stay.
+          </Text>
+          <View style={s.actionRow}>
+            <Button
+              compact
+              title="Deal rematch"
+              disabled={!!pending}
+              act={() => send({ kind: 'rematchBots', circleId: game.circleId })}
+            />
+            <Tool label="Keep playing" disabled={!!pending} act={() => setReset(false)} />
+          </View>
+        </>
+      )}
       <MatchSafety
         shared={view.access === 'members'}
         game={game}

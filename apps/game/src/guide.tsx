@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Tool, s as shared } from './home/play';
 import { Avatar } from './home/avatar';
 import { SymbolIcon } from './home/system';
 import { feedback, toggle } from './feedback';
@@ -35,9 +36,21 @@ export function FeedbackSettings() {
           style={s.control}
         >
           <Text style={[s.tabName, { flex: 1 }]}>{label}</Text>
-          <Text style={[s.state, prefs[key] && { backgroundColor: mint }]}>
-            {prefs[key] ? 'On' : 'Off'}
-          </Text>
+          {Platform.OS === 'web' ? (
+            <View
+              aria-hidden
+              style={[
+                s.track,
+                prefs[key] && { backgroundColor: '#13806c', alignItems: 'flex-end' },
+              ]}
+            >
+              <View style={s.thumb} />
+            </View>
+          ) : (
+            <View pointerEvents="none" aria-hidden>
+              <Switch value={prefs[key]} accessible={false} trackColor={{ true: '#13806c' }} />
+            </View>
+          )}
         </Pressable>
       ))}
       <Text style={s.copy}>
@@ -52,30 +65,48 @@ export function FeedbackSettings() {
   );
 }
 
-export function Guide() {
+export function Guide({
+  practice,
+  busy,
+  dealing,
+}: {
+  practice?: () => void;
+  busy?: boolean;
+  dealing?: boolean;
+}) {
   const [panel, show] = useState<'guide' | 'settings'>();
   useDismissOnBack(!!panel, () => show(undefined));
   const open = panel === 'guide';
   const settings = panel === 'settings';
   return (
     <View>
-      <View style={s.links}>
-        <Pressable
-          accessibilityRole="button"
-          aria-expanded={open}
-          onPress={() => show(open ? undefined : 'guide')}
-          style={s.help}
-        >
-          <Text style={s.link}>{open ? 'Hide instructions ↑' : 'How to play ↓'}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          aria-expanded={settings}
-          onPress={() => show(settings ? undefined : 'settings')}
-          style={s.help}
-        >
-          <Text style={s.link}>{settings ? 'Hide settings ↑' : 'Settings ↓'}</Text>
-        </Pressable>
+      <View style={shared.actionRow}>
+        {practice && (
+          <Tool
+            label={dealing ? 'Dealing…' : 'Practice with 2 bots'}
+            caption={dealing ? 'Dealing…' : 'Practice'}
+            symbol="graduationcap.fill"
+            fallback="✦"
+            disabled={busy}
+            act={practice}
+          />
+        )}
+        <Tool
+          label="How to play"
+          symbol="questionmark.circle"
+          fallback={practice ? undefined : '?'}
+          expanded={open}
+          color={open ? mint : '#c4dadb'}
+          act={() => show(open ? undefined : 'guide')}
+        />
+        <Tool
+          label="Settings"
+          symbol="gearshape"
+          fallback={practice ? undefined : '⚙︎'}
+          expanded={settings}
+          color={settings ? mint : '#c4dadb'}
+          act={() => show(settings ? undefined : 'settings')}
+        />
       </View>
       {settings && <FeedbackSettings />}
       {open && (
@@ -189,18 +220,9 @@ export function PracticeGuide({
   );
 }
 const s = StyleSheet.create({
-  links: { flexDirection: 'row', justifyContent: 'space-evenly', flexWrap: 'wrap', columnGap: 12 },
+  track: { width: 46, padding: 3, borderRadius: 14, backgroundColor: '#677f8d' },
+  thumb: { width: 22, height: 22, borderRadius: 11, backgroundColor: 'white' },
   control: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8 },
-  state: {
-    color: ink,
-    fontWeight: '900',
-    backgroundColor: '#eeeae3',
-    borderRadius: 12,
-    paddingVertical: 6,
-    minWidth: 52,
-    textAlign: 'center',
-  },
-  help: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   link: { fontWeight: '800', color: mint, fontSize: 16 },
   panel: { backgroundColor: paper, borderRadius: 18, padding: 16, gap: 10 },
   title: { fontFamily: 'Slab', fontSize: 19, color: ink },

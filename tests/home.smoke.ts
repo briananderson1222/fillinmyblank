@@ -96,6 +96,37 @@ const reply = (route: Route, json: unknown, status = 200) =>
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
 
+test('secondary actions fit a narrow phone and keep a full tap target', async (t) => {
+  const feed: HomeFeed = { profile, games: [game('one', 'Book club', true)] };
+  const page = await browserFixture(t, async (route) => reply(route, feed));
+  async function compact(name: string) {
+    const control = page.getByRole('button', { name, exact: true });
+    await expect(control).toBeVisible();
+    const bounds = await control.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        left: rect.left,
+        right: rect.right,
+        height: rect.height,
+        width: rect.width,
+        overflow: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.width).toBeGreaterThanOrEqual(44);
+    expect(bounds.width).toBeLessThan(260);
+    expect(bounds.left).toBeGreaterThanOrEqual(0);
+    expect(bounds.right).toBeLessThanOrEqual(320);
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+  }
+  // The welcome screen also offers Practice while the saved session loads.
+  await expect(button(page, /Pick a winner/)).toBeVisible();
+  await compact('Practice with 2 bots');
+  await compact('Create or join a group');
+  await button(page, /Profile & invites/).click();
+  await compact('Save avatar');
+});
+
 test('independent circles accept a verdict and a delayed play in reverse order', async (t) => {
   const a = game('one', 'Book club', false);
   const b = game('two', 'Weekend', true);

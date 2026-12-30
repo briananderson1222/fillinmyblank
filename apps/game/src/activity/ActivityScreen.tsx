@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { enablePush, forgetPush, supportsPush } from './push';
 import { Crown } from '../crown';
+import { Button } from '../home/play';
+import { InlineAction } from '../social/InlineAction';
 import { gold, ink, mint, paper } from '../card-motion';
 
 const labels: Record<ActivityItem['kind'], string> = {
@@ -21,34 +23,6 @@ type Props = {
   request: <T>(path: string, token: string, payload?: unknown) => Promise<T>;
   onOpen: (circleId: string) => void;
 };
-
-function Button({
-  label,
-  act,
-  disabled = false,
-  primary = false,
-}: {
-  label: string;
-  act: () => void;
-  disabled?: boolean;
-  primary?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      accessibilityState={{ disabled }}
-      onPress={act}
-      style={({ pressed }) => [
-        s.button,
-        primary && s.save,
-        { opacity: pressed || disabled ? 0.55 : 1 },
-      ]}
-    >
-      <Text style={s.label}>{label}</Text>
-    </Pressable>
-  );
-}
 
 function hourLabel(hour: number) {
   return `${String(hour).padStart(2, '0')}:00`;
@@ -228,7 +202,12 @@ function Panel({ token, request, onOpen }: Props) {
             Activity
           </Text>
         </View>
-        <Button label="Refresh" disabled={busy} act={() => setReload((n) => n + 1)} />
+        <InlineAction
+          icon="arrow.clockwise"
+          title="Refresh"
+          disabled={busy}
+          act={() => setReload((n) => n + 1)}
+        />
       </View>
       {!!status && (
         <Text accessibilityLiveRegion="polite" style={s.body}>
@@ -236,9 +215,10 @@ function Panel({ token, request, onOpen }: Props) {
         </Text>
       )}
       {draft && (
-        <Button
+        <InlineAction
           disabled={busy}
-          label={settings ? 'Back to activity' : 'Notification settings'}
+          icon={settings ? 'chevron.backward' : 'bell'}
+          title={settings ? 'Back to activity' : 'Notification settings'}
           act={() => setSettings(!settings)}
         />
       )}
@@ -279,7 +259,11 @@ function Panel({ token, request, onOpen }: Props) {
           ))}
           <Text style={s.label}>Quiet hours · {draft.timeZone}</Text>
           {draft.timeZone !== zone && (
-            <Button label={`Use ${zone}`} act={() => edit({ timeZone: zone })} disabled={busy} />
+            <InlineAction
+              title={`Use ${zone}`}
+              act={() => edit({ timeZone: zone })}
+              disabled={busy}
+            />
           )}
           <Hour
             label="From"
@@ -292,7 +276,7 @@ function Panel({ token, request, onOpen }: Props) {
               ? 'Quiet hours are off.'
               : `Alerts pause until ${hourLabel(draft.quietEnd)}. Match both times to turn quiet hours off.`}
           </Text>
-          <Button label="Save settings" primary disabled={busy} act={() => save()} />
+          <Button compact disabled={busy} color={gold} title="Save settings" act={() => save()} />
           {feed?.push?.registered && (
             <Text style={s.body}>
               Alerts are active on one device.{' '}
@@ -309,14 +293,20 @@ function Panel({ token, request, onOpen }: Props) {
                   device.
                 </Text>
               )}
-              <Button
-                label={offer.registered ? 'Renew on this device' : 'Enable on this device'}
+              <InlineAction
+                icon="bell.badge"
+                title={offer.registered ? 'Renew on this device' : 'Enable on this device'}
                 disabled={busy || !canEnable}
                 act={register}
               />
             </>
           )}
-          <Button label="Unsubscribe from all" disabled={busy} act={() => save(true)} />
+          <InlineAction
+            tone="danger"
+            title="Unsubscribe from all"
+            disabled={busy}
+            act={() => save(true)}
+          />
         </View>
       )}
       {feed && !settings && (
@@ -342,7 +332,10 @@ function Panel({ token, request, onOpen }: Props) {
                   {kind === 'won' && <Crown width={36} />}
                   <Text style={[s.label, s.grow]}>{labels[kind]}</Text>
                 </View>
-                <Text style={s.body}>{new Date(occurredAt).toLocaleString()}</Text>
+                <View style={s.row}>
+                  <Text style={s.date}>{new Date(occurredAt).toLocaleString()}</Text>
+                  {circleId && <Text style={s.open}>Open game →</Text>}
+                </View>
               </>
             );
             const key = `${kind}-${occurredAt}-${i}`;
@@ -352,7 +345,7 @@ function Panel({ token, request, onOpen }: Props) {
                 accessibilityRole="button"
                 accessibilityHint="Open this game"
                 style={({ pressed }) => [
-                  s.panel,
+                  s.entry,
                   kind === 'won' && s.win,
                   kind === 'turn_ready' && s.ready,
                   pressed && s.pressed,
@@ -360,10 +353,9 @@ function Panel({ token, request, onOpen }: Props) {
                 onPress={() => onOpen(circleId)}
               >
                 {content}
-                <Text style={s.label}>Open game →</Text>
               </Pressable>
             ) : (
-              <View key={key} style={s.panel}>
+              <View key={key} style={s.entry}>
                 {content}
               </View>
             );
@@ -414,6 +406,16 @@ const s = StyleSheet.create({
     backgroundColor: gold,
     marginTop: 0,
   },
+  entry: {
+    minHeight: 52,
+    gap: 5,
+    padding: 10,
+    borderRadius: 12,
+    borderBottomColor: '#d8d6cb',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  date: { fontSize: 14, color: '#405b68', maxWidth: '100%' },
+  open: { color: '#104e55', fontSize: 15, fontWeight: '700' },
   win: { backgroundColor: '#fff0b6' },
   ready: { backgroundColor: '#d6fff1' },
   pressed: { opacity: 0.7 },
@@ -453,5 +455,4 @@ const s = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 10,
   },
-  save: { backgroundColor: gold },
 });

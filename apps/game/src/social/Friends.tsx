@@ -7,10 +7,11 @@ import type {
   Profile,
 } from '@fimb/contracts';
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { TextInput, Text, View, StyleSheet } from 'react-native';
+import { Pressable, TextInput, Text, View, StyleSheet } from 'react-native';
 import { MissingRoute, request } from '../client';
 import { ink, mint, paper, gold } from '../card-motion';
-import { Crown } from '../crown';
+import { RefreshIcon } from '../home/navigation';
+import { InlineAction } from './InlineAction';
 import { useDismissOnBack } from '../feedback/back';
 import type { HomeFeatureProps } from '../home/features';
 import { Button } from '../home/play';
@@ -137,8 +138,8 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
       await refreshHome();
     });
   }
-  function button(title: string, act: () => void, color = mint, disabled = false) {
-    return <Button key={title} title={title} act={act} color={color} disabled={busy || disabled} />;
+  function button(title: string, act: () => void, disabled = false) {
+    return <Button compact title={title} act={act} color={gold} disabled={busy || disabled} />;
   }
   function contact(person: Contact) {
     const { id: playerId, status, invitation } = person;
@@ -146,49 +147,68 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
     const picked = selected.some((p) => p.id === playerId);
     return (
       <View key={playerId} style={[s.card, picked && { backgroundColor: mint }]}>
-        <Text style={s.label}>{person.name || `Player ${person.id.slice(-6)}`}</Text>
-        <Text style={s.text}>{titles[status]}</Text>
+        <View style={s.person}>
+          <View style={s.name}>
+            <Text style={s.label}>{person.name || `Player ${person.id.slice(-6)}`}</Text>
+            <Text style={s.meta}>{titles[status]}</Text>
+          </View>
+          {status === 'friends' &&
+            button(
+              picked ? '✓ Selected · Undo' : 'Play together',
+              () => toggle(person),
+              !picked && selected.length >= 7,
+            )}
+          {status === 'incoming' && button('Accept', () => change({ action: 'accept', playerId }))}
+          {status === 'blocked' && (
+            <InlineAction
+              disabled={busy}
+              title="Unblock"
+              act={() => change({ action: 'unblock', playerId })}
+            />
+          )}
+        </View>
         {invitation && offer && (
           <>
             <Text style={s.label}>You’re invited to {invitation.title}</Text>
             <Text style={s.text}>Group members will see your nickname.</Text>
-            {button(
-              `Join as ${feed.profile.name}`,
-              () =>
+            <View style={s.row}>
+              {button(`Join as ${feed.profile.name}`, () =>
                 run(async () => {
                   const joined = await request<GroupInfo>('groups/join', token, { offer });
                   setNotice(`You’re in ${joined.title}! Head back to Home to play.`);
                   await refreshHome();
                   await read();
                 }),
-              gold,
-            )}
-            {button(
-              'Decline invitation',
-              () => change({ action: 'decline', playerId, offer }),
-              paper,
-            )}
-          </>
-        )}
-        {status === 'friends' &&
-          button(
-            picked ? '✓ Selected · Undo' : 'Play together',
-            () => toggle(person),
-            gold,
-            !picked && selected.length >= 7,
-          )}
-        {status === 'incoming' &&
-          button('Accept', () => change({ action: 'accept', playerId }), gold)}
-        {status === 'blocked' ? (
-          button('Unblock', () => change({ action: 'unblock', playerId }))
-        ) : (
-          <>
-            {button(remove[status], () => change({ action: 'remove', playerId }), paper)}
-            <View style={s.row}>
-              {button('Report player', () => setConfirm({ person, action: 'report' }), paper)}
-              {button('Block', () => setConfirm({ person, action: 'block' }), paper)}
+              )}
+              <InlineAction
+                title="Decline invitation"
+                disabled={busy}
+                act={() => change({ action: 'decline', playerId, offer })}
+              />
             </View>
           </>
+        )}
+        {status !== 'blocked' && (
+          <View style={[s.row, s.tools]}>
+            <InlineAction
+              title={status === 'friends' ? 'Remove' : remove[status]}
+              label={remove[status]}
+              disabled={busy}
+              act={() => change({ action: 'remove', playerId })}
+            />
+            <InlineAction
+              title="Report"
+              label="Report player"
+              disabled={busy}
+              act={() => setConfirm({ person, action: 'report' })}
+            />
+            <InlineAction
+              title="Block"
+              tone="danger"
+              disabled={busy}
+              act={() => setConfirm({ person, action: 'block' })}
+            />
+          </View>
         )}
       </View>
     );
@@ -196,13 +216,20 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
   return (
     <View style={s.stack}>
       <View style={s.banner}>
-        <View style={{ flex: 1 }}>
-          <Text style={s.kicker}>YOUR CREW</Text>
-          <Text accessibilityRole="header" style={s.title}>
-            Friends
-          </Text>
-        </View>
-        <Crown width={66} />
+        <Text accessibilityRole="header" style={[s.title, { flex: 1 }]}>
+          Friends
+        </Text>
+        {!confirm && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Refresh friends"
+            disabled={busy}
+            onPress={refresh}
+            style={({ pressed }) => [s.refresh, (pressed || busy) && { opacity: 0.55 }]}
+          >
+            <RefreshIcon color={ink} />
+          </Pressable>
+        )}
       </View>
       {!!notice && (
         <Text accessibilityLiveRegion="polite" style={s.label}>
@@ -252,26 +279,32 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
                 {created.invite}
               </Text>
               <ShareInvite code={created.invite} busy={busy} />
-              {feed.games.some((g) => g.circleId === created.circleId) &&
-                button('Open group →', () => openGame(created.circleId))}
-              {button('Done', () => setCreated(undefined), paper)}
+              <View style={s.row}>
+                {feed.games.some((g) => g.circleId === created.circleId) &&
+                  button('Open group →', () => openGame(created.circleId))}
+                <InlineAction title="Done" disabled={busy} act={() => setCreated(undefined)} />
+              </View>
             </View>
           )}
           {ready && (
             <View style={s.card}>
               <Text style={s.title}>New game</Text>
               <Text style={s.text}>
-                Pick up to 7 friends to invite (only people who accept will join). Heads up: this
-                replaces any older pending group invites you sent them.
+                Invite up to 7 friends. Only those who accept join. This replaces your earlier
+                pending invites to them.
               </Text>
-              {selected.map((p) => (
-                <Button
-                  key={p.id}
-                  title={`Remove ${p.name} ×`}
-                  disabled={busy}
-                  act={() => toggle(p)}
-                />
-              ))}
+              <View style={s.row}>
+                {selected.map((p) => (
+                  <View key={p.id} style={s.chip}>
+                    <InlineAction
+                      title={`${p.name} ×`}
+                      label={`Remove ${p.name} ×`}
+                      disabled={busy}
+                      act={() => toggle(p)}
+                    />
+                  </View>
+                ))}
+              </View>
               <TextInput
                 style={s.field}
                 maxLength={48}
@@ -280,15 +313,20 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
                 editable={!busy}
                 onChangeText={setTitle}
               />
-              {button(`Create & invite ${selected.length}`, create, gold, !title.trim())}
-              {button('Cancel game', () => select([]), paper)}
+              <View style={s.row}>
+                {button(`Create & invite ${selected.length}`, create, !title.trim())}
+                <InlineAction title="Cancel game" disabled={busy} act={() => select([])} />
+              </View>
             </View>
           )}
-          {button('Refresh friends', refresh, paper)}
-          {!!page?.contacts.length &&
-            button(adding ? 'Show friends' : 'Add a friend or share code', () =>
-              setAdding(!adding),
-            )}
+          {!!page?.contacts.length && (
+            <InlineAction
+              title={adding ? 'Show friends' : 'Add a friend or share code'}
+              icon={adding ? 'person.2' : 'person.badge.plus'}
+              disabled={busy}
+              act={() => setAdding(!adding)}
+            />
+          )}
           {(adding || page?.contacts.length === 0) && (
             <>
               <Text style={s.label}>Add a friend</Text>
@@ -310,17 +348,15 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
               {button(
                 'Send request',
                 () => change({ action: 'request', code }),
-                gold,
                 !/^[a-f0-9]{20}$/.test(code),
               )}
               {profile && (
                 <>
-                  <Text style={s.label}>Your private code</Text>
+                  <Text style={[s.label, s.tools, { paddingTop: 12 }]}>Your friend code</Text>
                   {profile.requests ? (
                     <>
                       <Text style={s.text}>
-                        Your code lasts 7 days. Making a new one or pausing requests cancels the old
-                        code.
+                        Valid for 7 days. Replacing your code or pausing requests cancels it.
                       </Text>
                       {mine && formatted && (
                         <>
@@ -338,29 +374,42 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
                           />
                         </>
                       )}
-                      {button(mine ? 'Replace friend code' : 'Create friend code', () =>
-                        run(async () => {
-                          setMine(undefined);
-                          setMine(await request<FriendCode>('friends/code', token, {}));
-                        }),
-                      )}
-                      {button(
-                        'Revoke friend code',
-                        () =>
-                          run(async () => {
-                            await request('friends/code', token, undefined, 'DELETE');
-                            setMine(undefined);
-                            setNotice('Friend code revoked.');
-                          }),
-                        paper,
-                      )}
+                      <View style={s.row}>
+                        <InlineAction
+                          title={mine ? 'Replace code' : 'Create code'}
+                          label={mine ? 'Replace friend code' : 'Create friend code'}
+                          icon={mine ? 'arrow.clockwise' : 'plus'}
+                          disabled={busy}
+                          act={() =>
+                            run(async () => {
+                              setMine(undefined);
+                              setMine(await request<FriendCode>('friends/code', token, {}));
+                            })
+                          }
+                        />
+                        <InlineAction
+                          title="Revoke code"
+                          label="Revoke friend code"
+                          tone="danger"
+                          disabled={busy}
+                          act={() =>
+                            run(async () => {
+                              await request('friends/code', token, undefined, 'DELETE');
+                              setMine(undefined);
+                              setNotice('Friend code revoked.');
+                            })
+                          }
+                        />
+                      </View>
                     </>
                   ) : (
                     <Text style={s.text}>Requests are paused. You can still send a request.</Text>
                   )}
-                  {button(
-                    profile.requests ? 'Pause friend requests' : 'Allow friend requests',
-                    () =>
+                  <InlineAction
+                    title={profile.requests ? 'Pause friend requests' : 'Allow friend requests'}
+                    disabled={busy}
+                    icon={profile.requests ? 'pause.circle' : 'person.badge.plus'}
+                    act={() =>
                       run(async () => {
                         setProfile(
                           await request<Profile>(
@@ -371,9 +420,9 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
                           ),
                         );
                         setMine(undefined);
-                      }),
-                    paper,
-                  )}
+                      })
+                    }
+                  />
                 </>
               )}
             </>
@@ -381,8 +430,14 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
           {(!adding || page?.contacts.length === 0) && (
             <>
               {page?.contacts.map(contact)}
-              {page?.nextCursor && button('More friends →', () => run(() => read(page.nextCursor)))}
-              {cursor && button('← Back to top', refresh)}
+              {page?.nextCursor && (
+                <InlineAction
+                  disabled={busy}
+                  title="More friends →"
+                  act={() => run(() => read(page.nextCursor))}
+                />
+              )}
+              {cursor && <InlineAction disabled={busy} title="← Back to top" act={refresh} />}
               {!cursor && page?.contacts.length === 0 && (
                 <Text style={s.text}>
                   No friends here yet! Swap friend codes privately to build your crew.
@@ -401,13 +456,24 @@ const s = StyleSheet.create({
     backgroundColor: mint,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
+    paddingLeft: 14,
+    paddingRight: 4,
+    paddingVertical: 4,
     borderRadius: 14,
-    borderBottomWidth: 4,
-    borderColor: ink,
   },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  kicker: { fontSize: 12, color: ink, fontWeight: '900', letterSpacing: 1.3 },
+  refresh: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 },
+  chip: {
+    backgroundColor: '#d6fff1',
+    borderRadius: 22,
+    maxWidth: '100%',
+    paddingHorizontal: 6,
+    marginBottom: 4,
+  },
+  person: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  name: { flexGrow: 1, flexBasis: 94, maxWidth: '100%' },
+  meta: { color: '#405b68', fontSize: 14, marginTop: 2 },
+  tools: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#bdc8cc' },
   title: { fontSize: 24, color: ink, fontFamily: 'Slab' },
   label: { fontSize: 17, color: ink, fontWeight: '900' },
   text: { fontSize: 16, color: ink },
@@ -423,9 +489,9 @@ const s = StyleSheet.create({
   card: {
     padding: 12,
     gap: 8,
-    borderWidth: 2,
-    borderBottomWidth: 5,
-    borderColor: ink,
+    paddingBottom: 4,
+    borderWidth: 1,
+    borderColor: '#c4d3da',
     borderRadius: 14,
     backgroundColor: 'white',
   },

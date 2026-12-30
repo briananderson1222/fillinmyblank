@@ -49,8 +49,7 @@ export function BotCard({
         Pip &amp; Dot
       </Text>
       <Text style={s.body}>
-        Play against two bots across three blanks. Pip loves weird characters; Dot’s a sucker for
-        food and everyday disasters.
+        Three blanks, two bots. Pip loves odd characters. Dot loves food and everyday disasters.
       </Text>
       <Text style={s.label}>
         Bot level {solo.level} · {solo.wins} wins · {solo.rounds} rounds
@@ -59,6 +58,7 @@ export function BotCard({
         Unranked. Level up every 10 rounds. Each win counts for 2 extra rounds.
       </Text>
       <Button
+        compact
         title={solo.circleId ? 'Resume bot table' : 'Play with 2 bots'}
         color={gold}
         act={play}

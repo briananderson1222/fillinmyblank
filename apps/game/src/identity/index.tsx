@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Image, Platform, Pressable, Text, TextInput } from 'react-native';
+import { Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import type { IdentityOptions, Provider } from '@fimb/contracts';
 import { gold, paper } from '../card-motion';
 import { MissingRoute, request } from '../client';
-import { Button, s } from '../home/play';
+import { Button, s, Tool } from '../home/play';
 import type { useSession } from '../home/use-session';
+import { InlineAction } from '../social/InlineAction';
 import { Apple } from './Apple';
 
 type Props = { session: ReturnType<typeof useSession> };
@@ -23,7 +24,7 @@ export function Pending({ session }: Props) {
         Verifying your account…
       </Text>
       {Platform.OS === 'web' && session.operation === 'identity' && (
-        <Button title="Cancel sign-in" act={session.cancelIdentity} color={paper} />
+        <InlineAction title="Cancel sign-in" act={session.cancelIdentity} tone="light" />
       )}
     </>
   );
@@ -85,10 +86,10 @@ function Methods({
       </Text>
       <Text style={s.light}>
         {link
-          ? 'Connect Apple or Google to take your games to a new device. This replaces guest recovery codes and resets push alerts on this device.'
+          ? 'Link your account to keep your games across devices. This replaces guest recovery codes and resets push alerts on this device.'
           : creating
             ? 'Pick a nickname for friends to see. Already playing as a guest? Go back, tap your avatar, and link your account to keep those games.'
-            : 'Sign in with the Apple or Google account you linked. This signs out your previous session.'}
+            : 'Sign in with the account you linked. This signs out your previous session.'}
       </Text>
       {creating && (
         <TextInput
@@ -135,9 +136,8 @@ function Methods({
       )}
       <Pending session={session} />
       {!link && !returnOnly && (
-        <Button
-          title={creating ? 'Use an existing profile' : 'Create a new profile'}
-          color={gold}
+        <Tool
+          label={creating ? 'Use an existing profile' : 'Create a new profile'}
           disabled={session.busy}
           act={() => setCreating(!creating)}
         />
@@ -153,11 +153,12 @@ export function SignIn({ session, returnOnly }: Props & { returnOnly?: boolean }
   return (
     <>
       {open && <Methods session={session} providers={providers} returnOnly={returnOnly} />}
-      <Button
-        title={
+      <Tool
+        label={
           open ? 'Close sign-in' : `Sign in with ${providers.map((p) => labels[p]).join(' or ')}`
         }
-        color={paper}
+        expanded={open}
+        symbol={open ? 'xmark' : 'person.crop.circle'}
         disabled={session.busy}
         act={() => setOpen(!open)}
       />
@@ -188,6 +189,7 @@ export function Connections({ session }: Props) {
             profile. Save a new recovery code before you leave.
           </Text>
           <Button
+            compact
             title="Verify and disconnect"
             disabled={session.busy}
             color={gold}
@@ -203,6 +205,7 @@ export function Connections({ session }: Props) {
               : 'Save a recovery code before signing out. You’ll need it to get back in.'}
           </Text>
           <Button
+            compact
             title="Confirm sign out"
             act={session.signOut}
             disabled={session.busy}
@@ -212,30 +215,35 @@ export function Connections({ session }: Props) {
       ) : (
         <>
           {retry}
-          {(provider || !!providers.length) && (
-            <Button
-              title={
-                provider
-                  ? `Disconnect ${labels[provider]}`
-                  : `Connect ${providers.map((p) => labels[p]).join(' or ')}`
-              }
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }}>
+            {(provider || !!providers.length) && (
+              <InlineAction
+                icon="link"
+                tone="light"
+                title={
+                  provider
+                    ? `Disconnect ${labels[provider]}`
+                    : `Connect ${providers.map((p) => labels[p]).join(' or ')}`
+                }
+                disabled={session.busy}
+                act={() => setConfirm(provider ? 'disconnect' : 'link')}
+              />
+            )}
+            <InlineAction
+              title="Sign out"
+              icon="rectangle.portrait.and.arrow.right"
+              act={() => setConfirm('out')}
+              tone="light"
               disabled={session.busy}
-              act={() => setConfirm(provider ? 'disconnect' : 'link')}
             />
-          )}
-          <Button
-            title="Sign out"
-            act={() => setConfirm('out')}
-            color={paper}
-            disabled={session.busy}
-          />
+          </View>
         </>
       )}
       {!!confirm && (
-        <Button
+        <InlineAction
           title="Cancel"
           act={() => setConfirm(undefined)}
-          color={paper}
+          tone="light"
           disabled={session.busy}
         />
       )}

@@ -1,10 +1,10 @@
 import type { ShopCommand, ShopView } from '@fimb/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { gold, ink, mint, paper } from '../card-motion';
 import { Billing } from '../billing';
-import { Crown } from '../crown';
+import { RefreshIcon } from '../home/navigation';
 import { useDismissOnBack } from '../feedback/back';
 import { ProfileBadge } from './badge';
 
@@ -23,21 +23,19 @@ function Action({
   label,
   act,
   disabled = false,
-  quiet = false,
 }: {
   label: string;
   act: () => void;
   disabled?: boolean;
-  quiet?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       disabled={disabled}
       onPress={act}
-      style={({ pressed }) => [s.action, quiet && s.quiet, (pressed || disabled) && s.dim]}
+      style={({ pressed }) => [s.action, (pressed || disabled) && s.dim]}
     >
-      <Text style={[s.label, quiet && s.light]}>{label}</Text>
+      <Text style={s.label}>{label}</Text>
     </Pressable>
   );
 }
@@ -47,6 +45,7 @@ export function ShopScreen(props: Props) {
 }
 
 function Counter({ request, onClose, token }: Props) {
+  const { fontScale } = useWindowDimensions();
   const [view, setView] = useState<ShopView>();
   const [tab, setTab] = useState<'equipped' | 'avatar' | 'cardBack'>('equipped');
   const [selected, setSelected] = useState<string>();
@@ -126,10 +125,11 @@ function Counter({ request, onClose, token }: Props) {
   const mode = process.env.EXPO_PUBLIC_BILLING_MODE;
   return (
     <View style={s.page}>
-      <View style={s.row}>
-        {onClose ? <Action quiet label="‹ Back" act={onClose} /> : <View />}
-        <Action quiet label="Refresh" disabled={busy} act={() => send()} />
-      </View>
+      {onClose && (
+        <Pressable accessibilityRole="button" onPress={onClose} style={s.remove}>
+          <Text style={s.light}>‹ Back</Text>
+        </Pressable>
+      )}
       <View style={[s.hero, s.row]}>
         <View style={s.copy}>
           <Text accessibilityRole="header" style={s.title}>
@@ -139,13 +139,20 @@ function Counter({ request, onClose, token }: Props) {
             {view ? `${view.balance} Laugh Coin${view.balance === 1 ? '' : 's'}` : 'Laugh Coins'}
           </Text>
         </View>
-        <Crown width={78} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh"
+          disabled={busy}
+          onPress={() => send()}
+          style={({ pressed }) => [s.refresh, (pressed || busy) && s.dim]}
+        >
+          <RefreshIcon color={ink} />
+        </Pressable>
       </View>
       <Text style={s.light}>
-        Spend Laugh Coins on pins, avatars and card backs for your Rewards page. These won’t change
-        your profile picture or the cards in your hand.
+        Dress up your Rewards page. Your profile picture and playing cards stay the same.
       </Text>
-      <View style={s.row}>
+      <View style={s.tabs}>
         {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
           <Pressable
             key={slot}
@@ -192,64 +199,74 @@ function Counter({ request, onClose, token }: Props) {
           <Text style={s.section}>
             YOUR COLLECTION · {view.owned.length} / {view.badges.length}
           </Text>
-          {items.map((badge) => {
-            const owned = view.owned.includes(badge.id);
-            const equipped = badge.id === wearing?.id;
-            const open = selected === badge.id;
-            const short = badge.price - view.balance;
-            const label = equipped ? 'Equipped' : owned ? 'Owned' : `${badge.price} coins`;
-            return (
-              <View key={badge.id} style={[s.card, open && { borderColor: badge.color }]}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: open }}
-                  accessibilityLabel={`${badge.name}, ${label}`}
-                  disabled={busy || equipped}
-                  onPress={() => {
-                    setMessage('');
-                    setSelected(open ? undefined : badge.id);
-                  }}
-                  style={({ pressed }) => [s.row, s.option, pressed && s.dim]}
+          <View style={s.gallery}>
+            {items.map((badge) => {
+              const owned = view.owned.includes(badge.id);
+              const equipped = badge.id === wearing?.id;
+              const open = selected === badge.id;
+              const short = badge.price - view.balance;
+              const label = equipped ? 'Equipped' : owned ? 'Owned' : `${badge.price} coins`;
+              return (
+                <View
+                  key={badge.id}
+                  style={[
+                    s.card,
+                    fontScale > 1.25 && { width: '100%' },
+                    (open || equipped) && { borderColor: badge.color },
+                  ]}
                 >
-                  <Swatch item={badge} />
-                  <View style={s.copy}>
-                    <Text style={s.name}>{badge.name}</Text>
-                    <Text style={s.kicker}>{label}</Text>
-                  </View>
-                  <Text style={s.label}>{equipped ? '✓' : open ? '−' : '+'}</Text>
-                </Pressable>
-                {open && !equipped && (
-                  <View style={s.detail}>
-                    {owned ? (
-                      <Action
-                        disabled={busy}
-                        label={
-                          tab === 'avatar'
-                            ? 'Equip avatar'
-                            : tab === 'cardBack'
-                              ? 'Equip card back'
-                              : 'Equip badge'
-                        }
-                        act={() => send({ kind: 'equip', itemId: badge.id })}
-                      />
-                    ) : short > 0 ? (
-                      <Text style={s.label}>
-                        Earn {short} more {short === 1 ? 'coin' : 'coins'} to unlock.
-                      </Text>
-                    ) : (
-                      <Action
-                        disabled={busy}
-                        label={`Buy for ${badge.price} coins`}
-                        act={() =>
-                          send({ kind: 'buy', itemId: badge.id, expectedPrice: badge.price })
-                        }
-                      />
-                    )}
-                  </View>
-                )}
-              </View>
-            );
-          })}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: open }}
+                    accessibilityLabel={`${badge.name}, ${label}`}
+                    disabled={busy || equipped}
+                    onPress={() => {
+                      setMessage('');
+                      setSelected(open ? undefined : badge.id);
+                    }}
+                    style={({ pressed }) => [s.option, pressed && s.dim]}
+                  >
+                    <View aria-hidden style={s.art}>
+                      <Swatch item={badge} />
+                    </View>
+                    <Text style={[s.name, s.center]}>{badge.name}</Text>
+                    <View style={[s.tag, owned && { backgroundColor: mint }]}>
+                      <Text style={[s.kicker, s.center]}>{equipped ? '✓ Equipped' : label}</Text>
+                    </View>
+                  </Pressable>
+                  {open && !equipped && (
+                    <View style={s.detail}>
+                      {owned ? (
+                        <Action
+                          disabled={busy}
+                          label={
+                            tab === 'avatar'
+                              ? 'Equip avatar'
+                              : tab === 'cardBack'
+                                ? 'Equip card back'
+                                : 'Equip badge'
+                          }
+                          act={() => send({ kind: 'equip', itemId: badge.id })}
+                        />
+                      ) : short > 0 ? (
+                        <Text style={s.label}>
+                          Earn {short} more {short === 1 ? 'coin' : 'coins'} to unlock.
+                        </Text>
+                      ) : (
+                        <Action
+                          disabled={busy}
+                          label={`Buy for ${badge.price} coins`}
+                          act={() =>
+                            send({ kind: 'buy', itemId: badge.id, expectedPrice: badge.price })
+                          }
+                        />
+                      )}
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
           {token && (mode === 'sandbox' || mode === 'live') && (
             <Billing
               mode={mode}
@@ -293,10 +310,8 @@ const s = StyleSheet.create({
   },
   hero: {
     backgroundColor: gold,
-    padding: 16,
-    borderRadius: 20,
-    borderBottomWidth: 5,
-    borderColor: '#d38926',
+    padding: 12,
+    borderRadius: 18,
   },
   title: { fontFamily: 'Slab', fontSize: 26, color: ink },
   balance: {
@@ -311,35 +326,69 @@ const s = StyleSheet.create({
   },
   copy: { flexGrow: 1, flexBasis: 110, gap: 5 },
   light: { color: paper, fontSize: 16 },
+  refresh: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  tabs: {
+    backgroundColor: '#243e50',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    padding: 4,
+    borderRadius: 16,
+  },
   tab: {
     flexGrow: 1,
+    maxWidth: '100%',
     minHeight: 48,
     paddingHorizontal: 6,
     justifyContent: 'center',
     borderRadius: 13,
-    borderWidth: 2,
-    borderColor: mint,
   },
   section: { color: mint, fontWeight: '900', fontSize: 13, letterSpacing: 1, marginTop: 6 },
   status: { color: gold, fontSize: 16, fontWeight: '700' },
   wearing: { padding: 12, borderRadius: 16, backgroundColor: mint },
-  remove: { minHeight: 46, justifyContent: 'center', padding: 5 },
-  card: { backgroundColor: paper, borderRadius: 16, borderWidth: 3, borderColor: paper },
-  option: { padding: 10 },
+  remove: {
+    minHeight: 48,
+    justifyContent: 'center',
+    padding: 5,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  gallery: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 10,
+    justifyContent: 'space-between',
+  },
+  card: {
+    width: '48.5%',
+    backgroundColor: paper,
+    borderRadius: 16,
+    borderWidth: 3,
+    borderColor: paper,
+  },
+  option: { padding: 8, gap: 6, alignItems: 'center', flexGrow: 1 },
+  art: { height: 62, justifyContent: 'center' },
+  center: { textAlign: 'center', maxWidth: '100%' },
+  tag: {
+    marginTop: 'auto',
+    backgroundColor: gold,
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    maxWidth: '100%',
+  },
   name: { fontFamily: 'Slab', fontSize: 17, color: ink },
   kicker: { fontSize: 13, fontWeight: '800', color: '#314856' },
-  detail: { padding: 10, paddingTop: 2 },
+  detail: { padding: 6, paddingTop: 2 },
   action: {
     minHeight: 48,
     borderRadius: 14,
     backgroundColor: mint,
     justifyContent: 'center',
-    padding: 10,
+    padding: 5,
     borderWidth: 2,
     borderBottomWidth: 4,
     borderColor: ink,
   },
-  quiet: { backgroundColor: ink },
   dim: { opacity: 0.6 },
   label: { textAlign: 'center', fontSize: 16, fontWeight: '900', color: ink },
 });
