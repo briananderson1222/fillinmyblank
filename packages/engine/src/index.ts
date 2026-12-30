@@ -18,11 +18,14 @@ type Seat = {
   postedAt?: number;
   ballotAt?: number;
   last?: Result;
+  // Private attribution survives ordinary departure and name reuse.
+  lastWinner?: string;
   // Membership may change before the verdict. Never serialize this list to clients.
   lastAudience?: string[];
 };
 export type Circle = {
   version: 1;
+  titleAuthor?: string;
   bots?: [string, string];
   players: { id: string; name: string; stars: number }[];
   seats: Seat[];
@@ -131,6 +134,7 @@ export function advance(state: Circle, actor: string, move: Move, random: Random
   state.seats[state.seats.indexOf(seat)] = {
     ...fresh(actor, random, seat.prompt),
     last,
+    lastWinner: winning.player,
     lastAudience,
   };
 }
@@ -262,7 +266,7 @@ export function playTurn(state: Circle, actor: string, move: Move, random: Rando
   if (state.bots) playBots(state, random);
 }
 
-export { leave } from './leave.ts';
+export { leave, erasePlayer } from './leave.ts';
 export {
   earnReward,
   profileRewards,

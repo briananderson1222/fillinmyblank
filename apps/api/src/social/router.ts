@@ -1,4 +1,5 @@
 import {
+  deleteProfile,
   friendEdit,
   groupCreate,
   groupJoin,
@@ -41,6 +42,13 @@ export function social(store: Store, clock: Clock, invited?: readonly string[]) 
     const input = profileEdit.safeParse(await json(c));
     if (!input.success) return invalid(c);
     return c.json(await store.profile(await sessionDigest(c), input.data));
+  });
+  app.delete('/profile', async (c) => {
+    const digest = await sessionDigest(c);
+    const input = deleteProfile.safeParse(await json(c));
+    if (!input.success) return invalid(c);
+    await store.deleteProfile(digest, input.data.confirm === 'DELETE PRACTICE', clock);
+    return c.body(null, 204);
   });
   app.post('/profile/recovery', async (c) => {
     const code = secret();

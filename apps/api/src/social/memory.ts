@@ -13,6 +13,8 @@ import {
   blocked,
   changeGroup,
   contacts,
+  confirmScope,
+  eraseGroup,
   feed,
   human,
   info,
@@ -145,6 +147,21 @@ export class Memory implements Store {
     );
     if (next) this.pairs.set(pair, next);
     else this.pairs.delete(pair);
+  }
+  async deleteProfile(digest: string, practice: boolean, clock: Clock) {
+    const actor = authenticated(this.sessions.get(digest));
+    confirmScope(actor.practice, practice);
+    const now = clock();
+    for (const group of this.circles.values()) {
+      if (group.circle.bots && !actor.memberships.has(group.id)) continue;
+      const invite = group.invite;
+      if (eraseGroup(group, actor.id, now)) this.circles.delete(group.id);
+      if (invite && !group.invite) this.invites.delete(invite);
+    }
+    for (const other of this.players.keys()) this.pairs.delete(key(actor.id, other));
+    if (actor.recovery) this.codes.delete(actor.recovery);
+    this.players.delete(actor.id);
+    this.sessions.delete(digest);
   }
   async recovery(digest: string, codeHash: string) {
     const actor = this.actor(digest);
