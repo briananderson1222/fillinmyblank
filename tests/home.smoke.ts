@@ -1153,3 +1153,44 @@ test('game links, back, forward and reload preserve the destination without expo
   await expect(button(page, 'Play next')).toBeVisible();
   await expect(page).toHaveURL(root + '/');
 });
+
+test('feedback is deliberate, anonymous and only confirmed after a successful write', async (t) => {
+  const sent: unknown[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home')
+      return reply(route, { profile, games: [game('one', 'Weekend', false)] });
+    expect(url.pathname + url.search).toBe('/v1/feedback');
+    const req = route.request();
+    for (const field of ['authorization', 'cookie', 'referer'])
+      expect(req.headers()[field]).toBeUndefined();
+    sent.push(req.postDataJSON());
+    return route.fulfill({
+      status: sent.length === 1 ? 503 : 204,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  });
+  await button(page, /Settings/).click();
+  await button(page, 'Give feedback').click();
+  await expect(button(page, 'Send rating')).toBeDisabled();
+  await button(page, 'Cancel').click();
+  await button(page, 'Give feedback').click();
+  await button(page, /^Cards$/).click();
+  await expect(button(page, 'Send rating')).toBeDisabled();
+  await button(page, '4 of 5, Good').click();
+  expect(sent).toEqual([]);
+  await expect(page.getByText('4 of 5 · Good')).toBeVisible();
+  if (process.env.RATING_SCREEN) await page.screenshot({ path: process.env.RATING_SCREEN });
+  await button(page, 'Send rating').click();
+  await expect(page.getByText(/Couldn’t confirm/)).toBeVisible();
+  await page.addStyleTag({
+    content: '[dir="auto"] {font-size: 22px !important; line-height: 1.4 !important;}',
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.setViewportSize({ width: 1024, height: 850 });
+  if (process.env.RATING_SCREEN)
+    await page.screenshot({ path: `${process.env.RATING_SCREEN}.wide.png` });
+  await button(page, 'Send rating').click();
+  await expect(page.getByText('Thanks for your feedback!')).toBeVisible();
+  const expected = { topic: 'cards', score: 4, platform: 'web' };
+  expect(sent).toEqual([expected, expected]);
+});
