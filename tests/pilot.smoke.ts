@@ -1,9 +1,46 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { chromium, expect, type Page } from '@playwright/test';
 import { resolve, sep } from 'node:path';
 import type { HomeFeed, Session } from '@fimb/contracts';
 import { pilot } from '../apps/api/src/pilot.ts';
 import { pilotDatabase } from './pilot-fixture.ts';
+
+async function pilotBrowser(t: TestContext, getApp: () => ReturnType<typeof pilot>) {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 740 },
+    reducedMotion: 'reduce',
+  });
+  context.setDefaultTimeout(6500);
+  const dir = resolve('apps/game/dist');
+  const errors: string[] = [];
+  context.on('weberror', () => errors.push('page error'));
+  t.after(() => expect(errors).toEqual([]));
+  await context.route('**/*', async (route) => {
+    const r = route.request();
+    const url = new URL(r.url());
+    if (url.origin === 'https://api.fillinmyblank.com') {
+      const response = await getApp().request(r.url(), {
+        method: r.method(),
+        headers: r.headers(),
+        body: r.postData() ?? undefined,
+      });
+      return route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    }
+    const path = resolve(dir, url.pathname.slice(1) || 'index.html');
+    if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(dir + sep))
+      return route.abort();
+    return route.fulfill({ path });
+  });
+  const button = (p: Page, name: string | RegExp) =>
+    p.getByRole('button', { name, exact: typeof name === 'string' });
+  return { context, button };
+}
 
 test(
   'Expo private pilot with independent guests, invitations, recovery, rewards and gated games',
@@ -11,39 +48,7 @@ test(
   async (t) => {
     const pool = await pilotDatabase(t);
     let app = pilot(pool);
-    const browser = await chromium.launch({ channel: 'chrome' });
-    t.after(() => browser.close());
-    const context = await browser.newContext({
-      viewport: { width: 320, height: 740 },
-      reducedMotion: 'reduce',
-    });
-    context.setDefaultTimeout(6500);
-    const dir = resolve('apps/game/dist');
-    const errors: string[] = [];
-    context.on('weberror', () => errors.push('page error'));
-    t.after(() => expect(errors).toEqual([]));
-    await context.route('**/*', async (route) => {
-      const r = route.request();
-      const url = new URL(r.url());
-      if (url.origin === 'https://api.fillinmyblank.com') {
-        const response = await app.request(r.url(), {
-          method: r.method(),
-          headers: r.headers(),
-          body: r.postData() ?? undefined,
-        });
-        return route.fulfill({
-          status: response.status,
-          headers: Object.fromEntries(response.headers),
-          body: await response.text(),
-        });
-      }
-      const path = resolve(dir, url.pathname.slice(1) || 'index.html');
-      if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(dir + sep))
-        return route.abort();
-      return route.fulfill({ path });
-    });
-    const button = (p: Page, name: string | RegExp) =>
-      p.getByRole('button', { name, exact: typeof name === 'string' });
+    const { context, button } = await pilotBrowser(t, () => app);
     const open = async () => {
       const p = await context.newPage();
       await p.goto('https://fillinmyblank.com/');
@@ -172,5 +177,58 @@ test(
     await button(restored, 'Create party').click();
     await expect(restored.getByText(/^Party code /)).toBeVisible();
     await expect.poll(() => restored.evaluate(() => document.body.scrollWidth)).toBe(320);
+  },
+);
+
+test(
+  'web privacy link, one-time recovery and confirmed account deletion',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool);
+    const { context, button } = await pilotBrowser(t, () => app);
+    const page = await context.newPage();
+    await page.goto('https://fillinmyblank.com/');
+    await page.getByPlaceholder('Your nickname').fill('Spruce');
+    await button(page, /Start a game/).click();
+    await button(page, /Profile & invites/).click();
+    await button(page, 'Delete account').click();
+    await expect(button(page, 'Permanently delete account')).toBeDisabled();
+    await button(page, 'Keep my account').click();
+    await button(page, 'Create recovery code').click();
+    const code = await page.getByText(/^[a-f0-9-]{72}$/).innerText();
+    const web = await context.newPage();
+    await web.goto('https://fillinmyblank.com/privacy.html');
+    await web.getByRole('link', { name: 'Delete my account' }).click();
+    await web.getByPlaceholder('One-time recovery code').fill(code);
+    await button(web, 'Recover profile').click();
+    await expect(web.getByText('Delete Spruce’s account?')).toBeVisible();
+    let retry = false;
+    await web.route('**/v1/profile', async (route) => {
+      if (retry || route.request().method() !== 'DELETE') return route.fallback();
+      retry = true;
+      await route.fulfill({
+        status: 503,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        json: { error: 'Retry deletion.' },
+      });
+    });
+    const field = web.getByLabel('Type DELETE to confirm');
+    await field.fill('delete');
+    const confirm = button(web, 'Permanently delete account');
+    await expect(confirm).toBeDisabled();
+    await field.fill('DELETE');
+    await confirm.click();
+    await expect(web.getByText('Retry deletion.')).toBeVisible();
+    await expect.poll(() => web.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await confirm.click();
+    await expect(web.getByText('Account permanently deleted.')).toBeVisible();
+    expect(await web.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
+    await page.reload();
+    await expect(page.getByPlaceholder('Your nickname')).toBeVisible();
+    await web.reload();
+    await expect(web.getByPlaceholder('Your nickname')).toBeVisible();
+    await expect(web.getByText(/Spruce/)).toHaveCount(0);
+    expect((await pool.query('SELECT FROM players')).rowCount).toBe(0);
   },
 );
