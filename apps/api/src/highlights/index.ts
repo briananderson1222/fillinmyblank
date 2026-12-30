@@ -28,7 +28,7 @@ export function resolveHighlights(
     const rounds = rows
       .slice(0, historyLimit)
       .flatMap(({ verdict, feedback }) => projectHighlight(verdict, feedback, viewer) ?? []);
-    return { response: { rounds } };
+    return { response: viewer.myConsent ? { rounds, myConsent: true } : { rounds } };
   }
   const { roundId, action } = selection;
   const row = rows.find((r) => r.verdict.roundId === roundId);

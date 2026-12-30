@@ -32,7 +32,10 @@ async function pilotBrowser(t: TestContext, getApp: () => ReturnType<typeof pilo
         body: await response.text(),
       });
     }
-    const path = resolve(dir, url.pathname.slice(1) || 'index.html');
+    const path = resolve(
+      dir,
+      url.pathname === '/join' ? 'index.html' : url.pathname.slice(1) || 'index.html',
+    );
     if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(dir + sep))
       return route.abort();
     return route.fulfill({ path });
@@ -65,17 +68,34 @@ test(
     const peer = await start('Blue');
     const back = async (p: Page) => button(p, /All games/).click();
     await button(peer, 'Friends & requests').click();
-    const playerId = await peer.getByText(/^[a-f0-9-]{36}$/).innerText();
+    await button(peer, 'Create friend code').click();
+    const codeText = peer.getByText(/^[A-F0-9]{4}(-[A-F0-9]{4}){4}$/);
+    const previous = await codeText.innerText();
+    await button(peer, 'Replace friend code').click();
+    await expect(codeText).not.toHaveText(previous);
+    const friendCode = await codeText.innerText();
     await button(guest, 'Friends & requests').click();
-    await guest.getByPlaceholder('Friend’s player ID').fill(playerId);
+    await guest.getByPlaceholder('Friend code').fill(previous);
     await button(guest, 'Send request').click();
-    await expect(guest.getByText('Request sent')).toBeVisible();
+    await expect(guest.getByRole('alert')).toContainText('Check the code');
+    await guest.getByPlaceholder('Friend code').fill(friendCode);
+    await button(guest, 'Send request').click();
+    await expect(guest.getByText('Friend request sent.', { exact: true })).toBeVisible();
+    await expect(guest.getByText('Request sent', { exact: true })).toBeVisible();
     await button(peer, 'Refresh friends').click();
     await button(peer, 'Report player').click();
     await button(peer, 'Spam').click();
     await expect(peer.getByText('Report sent for private review.')).toBeVisible();
     await button(peer, 'Accept').click();
     await expect(button(peer, 'Remove friend')).toBeVisible();
+    await button(peer, 'Play together').click();
+    await button(peer, 'Create & invite 1').click();
+    await expect(peer.getByText('Rematch is ready!')).toBeVisible();
+    await button(guest, 'Refresh friends').click();
+    await expect(guest.getByText('You’re invited to Rematch')).toBeVisible();
+    await button(guest, 'Join as Sky').click();
+    await expect(guest.getByText(/Joined Rematch/)).toBeVisible();
+    await expect(guest.getByText('You’re invited to Rematch')).toHaveCount(0);
     await button(peer, 'Block').click();
     await button(peer, 'Confirm block').click();
     await expect(button(peer, 'Unblock')).toBeVisible();
@@ -150,6 +170,18 @@ test(
     await expect(button(restored, /Remove favorite/)).toBeVisible();
     await button(restored, 'Preview share card').click();
     await expect(restored.getByText(/Nothing is sent/)).toBeVisible();
+    await expect(restored.locator('img[src^="blob:"]')).toBeVisible();
+    await expect(button(restored, 'Include winning line')).toHaveCount(0);
+    const [download] = await Promise.all([
+      restored.waitForEvent('download'),
+      button(restored, 'Download PNG').click(),
+    ]);
+    expect(download.suggestedFilename()).toBe('fill-in-my-blank.png');
+    await button(restored, 'Close preview').click();
+    await button(restored, 'Allow line sharing').click();
+    await expect(button(restored, 'Stop sharing lines')).toBeEnabled();
+    await button(restored, 'Stop sharing lines').click();
+    await expect(button(restored, 'Allow line sharing')).toBeEnabled();
     await back(restored);
     await button(restored, 'Daily Blank').click();
     await restored.locator('[aria-pressed]').first().click();
@@ -314,7 +346,7 @@ test(
     });
     const code = ((await home.json()) as HomeFeed).games[0].inbox.invite;
     expect(code).toBeTruthy();
-    const link = `${origin}#join=${code}`;
+    const link = `${origin}join#join=${code}`;
     const p = await context.newPage();
     const leaks: string[] = [];
     p.on('request', (r) => {
@@ -331,7 +363,7 @@ test(
     await expect(button(p, /Profile & invites/)).toBeVisible();
     await p.evaluate((url) => {
       location.href = url;
-    }, link);
+    }, `${origin}#join=${code}`);
     await expect(button(p, 'Join as Buddy')).toBeVisible();
     expect(leaks).toEqual([]);
     await button(p, 'Join as Buddy').click();
@@ -345,6 +377,7 @@ test(
     await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
     await fresh.goto(`${origin}?delete=1#join=${code}`);
     await expect(fresh).toHaveURL(`${origin}?delete=1`);
+    await expect(button(fresh, 'Keep my account')).toBeEnabled();
     await expect(button(fresh, 'Dismiss invite')).toHaveCount(0);
   },
 );

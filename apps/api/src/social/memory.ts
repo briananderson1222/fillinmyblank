@@ -10,9 +10,9 @@ import {
   type Report,
   type Safety,
 } from '../safety/model.ts';
-import type { FriendEdit, Page, ProfileEdit } from '@fimb/contracts';
+import type { Page, ProfileEdit } from '@fimb/contracts';
 import type { GameEvent } from '../events.ts';
-import type { Edit, Store } from '../store.ts';
+import type { Edit, FriendCommand, Store } from '../store.ts';
 import {
   type Actor,
   type Clock,
@@ -37,6 +37,7 @@ import {
 } from './model.ts';
 
 type Player = Actor & {
+  friendCode?: { hash: string; expiresAt: number };
   home?: string;
   memberships: Set<string>;
   limits: Map<Category, { hour: number; attempts: number }>;
@@ -63,7 +64,7 @@ export class Memory implements Store {
     return human(this.sessions.get(digest));
   }
   async enter(entry: Entry, clock: Clock) {
-    const { session, guest, invite } = entry;
+    const { session, guest } = entry;
     const actor: Player = guest
       ? {
           id: random.id(),
@@ -76,13 +77,38 @@ export class Memory implements Store {
         }
       : this.actor(session);
     const now = clock();
+    const offered = entry.offer ? this.circles.get(entry.offer) : undefined;
+    const sender = offered?.circle.players[0]?.id;
+    const relationship = sender && this.pairs.get(key(actor.id, sender));
+    if (
+      entry.offer &&
+      (!offered?.invite ||
+        !relationship ||
+        relationship.status !== 'friends' ||
+        relationship.offers?.[actor.id] !== offered.invite)
+    )
+      return missing();
+    const invite = entry.invite ?? offered?.invite ?? undefined;
+    const recipients = entry.friends?.map((id) => {
+      const pair = this.pairs.get(key(id, actor.id));
+      if (pair?.status !== 'friends') return missing();
+      return { id, pair };
+    });
     const group = invite
       ? structuredClone(this.circles.get(this.invites.get(invite) ?? ''))
       : newGroup(entry, now);
     if (group && this.removals.get(group.id)?.has(actor.id)) return missing();
     if (group?.circle.players.some((p) => blocked(this.pairs.get(key(actor.id, p.id)))))
       return missing();
-    const row = admit(group, entry, actor, now);
+    const row = admit(group, { ...entry, invite }, actor, now);
+    if (row.invite && recipients)
+      for (const { id, pair } of recipients) {
+        pair.offers ??= {};
+        pair.offers[id] = row.invite;
+      }
+    const owner = row.circle.players[0].id;
+    const offers = this.pairs.get(key(actor.id, owner))?.offers;
+    if (offers && offers[actor.id] === invite) delete offers[actor.id];
     actor.memberships.add(row.id);
     actor.home ??= row.id;
     this.players.set(actor.id, actor);
@@ -138,11 +164,17 @@ export class Memory implements Store {
     const actor = this.actor(digest);
     actor.name = patch?.name ?? actor.name;
     actor.requests = patch?.requests ?? actor.requests;
+    if (!actor.requests) delete actor.friendCode;
     if (patch?.avatar) actor.avatar = patch.avatar;
     const { id, name, requests, avatar } = actor;
     return { id, name, requests, ...(avatar && { avatar }) };
   }
-  async friends(digest: string, page: Page) {
+  async friendCode(digest: string, code?: { hash: string; expiresAt: number }) {
+    const actor = this.actor(digest);
+    if (code && !actor.requests) return missing();
+    actor.friendCode = code;
+  }
+  async friends(digest: string, page: Page, now: number) {
     const { id } = this.actor(digest);
     const rows = [...this.players.keys()]
       .filter((other) => !page.cursor || other > page.cursor)
@@ -150,7 +182,13 @@ export class Memory implements Store {
       .flatMap((other) => {
         const pair = this.pairs.get(key(id, other));
         if (!pair || (pair.status === 'blocked' && pair.actor !== id)) return [];
-        return [{ ...pair, id: other, name: this.players.get(other)?.name ?? '' }];
+        const invite = pair.offers?.[id];
+        const group = invite ? this.circles.get(this.invites.get(invite) ?? '') : undefined;
+        const invitation =
+          group?.expires && group.expires > now && group.invite === invite
+            ? { circleId: group.id, title: group.title }
+            : undefined;
+        return [{ ...pair, invitation, id: other, name: this.players.get(other)?.name ?? '' }];
       });
     return contacts(id, rows, page);
   }
@@ -209,12 +247,28 @@ export class Memory implements Store {
     ]);
     if (!this.reports.has(id)) this.reports.set(id, report);
   }
-  async friend(digest: string, edit: FriendEdit, clock: Clock) {
+  async friend(digest: string, edit: FriendCommand, clock: Clock) {
     const actor = this.actor(digest);
-    const pair = key(actor.id, edit.playerId);
+    const playerId =
+      edit.action === 'request'
+        ? [...this.players.values()].find(
+            (p) =>
+              p.friendCode &&
+              p.friendCode.hash === edit.codeHash &&
+              p.friendCode.expiresAt > clock(),
+          )?.id
+        : edit.playerId;
+    if (!playerId) return missing();
+    const pair = key(actor.id, playerId);
+    if (edit.action === 'decline') {
+      const offers = this.pairs.get(pair)?.offers;
+      if (!offers || this.invites.get(offers[actor.id]) !== edit.offer) return missing();
+      delete offers[actor.id];
+      return;
+    }
     const next = transition(
       actor.id,
-      this.players.get(edit.playerId),
+      this.players.get(playerId),
       edit.action,
       this.pairs.get(pair),
     );
@@ -222,9 +276,9 @@ export class Memory implements Store {
       const now = clock();
       for (const id of actor.memberships) {
         const group = this.circles.get(id);
-        if (!group?.circle.players.some((p) => p.id === edit.playerId)) continue;
+        if (!group?.circle.players.some((p) => p.id === playerId)) continue;
         const owner = group.circle.players[0].id === actor.id;
-        this.depart(group, owner ? edit.playerId : actor.id, owner, now);
+        this.depart(group, owner ? playerId : actor.id, owner, now);
       }
     }
     if (next) this.pairs.set(pair, next);

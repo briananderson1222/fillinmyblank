@@ -42,7 +42,8 @@ function client(send: Dispatch) {
     } = await home(token);
     const own = game.inbox.seats.find((s) => s.mine);
     assert.ok(own);
-    return { token, id: profile.id, seat: own.id, game };
+    const { code } = await read<{ code: string }>('friends/code', token, {});
+    return { token, id: profile.id, seat: own.id, game, code };
   }
   return { call, read, home, create };
 }
@@ -154,7 +155,7 @@ async function journey(send: Dispatch) {
   );
   assert.equal((await read<Inbox>('inbox', c.token)).invite, second.invite);
   await call('groups/join', a.token, { invite: second.invite }, 404);
-  await call('friends', c.token, { action: 'request', playerId: a.id }, 404);
+  await call('friends', c.token, { action: 'request', code: a.code }, 404);
   await call('friends', d.token, { action: 'block', playerId: a.id });
   assert.deepEqual(
     (await home(d.token)).games.map((g) => g.circleId),
@@ -192,7 +193,7 @@ test(
     const path = `groups/${a.game.circleId}/safety`;
     const report = { playerId: b.id, reason: 'spam' };
     await call('friends/report', a.token, report, 404);
-    await call('friends', b.token, { action: 'request', playerId: a.id });
+    await call('friends', b.token, { action: 'request', code: a.code });
     await Promise.all(Array.from({ length: 9 }, () => call('friends/report', a.token, report)));
     await call('friends/report', a.token, report, 429);
     now += 3600000;
@@ -278,7 +279,7 @@ test(
     assert.deepEqual((await home(b.token)).games, []);
     assert.equal((await home(c.token)).games[0].inbox.seats.length, 1);
     await call('friends', b.token, { action: 'unblock', playerId: c.id });
-    await call('friends', b.token, { action: 'request', playerId: c.id }, 404);
+    await call('friends', b.token, { action: 'request', code: c.code }, 404);
   },
 );
 
@@ -296,7 +297,7 @@ test(
     await call(path, a.token, undefined, 204, 'DELETE');
     assert.equal((await home(b.token)).games[0].canReportTitle, true);
     await call(`${path}/safety`, b.token, { action: 'reportTitle' });
-    await call('friends', a.token, { action: 'request', playerId: b.id });
+    await call('friends', a.token, { action: 'request', code: b.code });
     await call('friends/report', b.token, { playerId: a.id, reason: 'name' });
     await call('profile', a.token, { name: 'New' }, 200, 'PATCH');
     const cases = await review(pool, ['list']);

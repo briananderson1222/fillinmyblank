@@ -21,7 +21,7 @@ Send authenticated JSON under /v1. These writes return an empty 204. Practice ca
 | POST /groups/:id/safety | `{ action: "block", seat }` or owner-only `{ action: "remove", seat }` |
 | POST /friends/report | `{ playerId, reason }` for a current friend or pending request |
 
-Reasons are name, harassment, spam or unsafe. A stale seat, invalid target or missing membership returns 404. Repeating an identical report within the UTC hour succeeds without another case. The first report for a given reporter, subject, group and kind in that hour wins. Reports, including retries, share a limit of 10 per player per UTC hour. Limits for other actions are 20 friend requests, 10 profile name changes, 24 group creations and joins combined, 12 invite rotations and 12 owner removals. Validated attempts count even on failure. A 429 resets on the next hour. Blocking, leaving, revoking and deletion stay available.
+Reasons are name, harassment, spam or unsafe. A stale seat, invalid target or missing membership returns 404. Repeating an identical report within the UTC hour succeeds without another case. The first report for a given reporter, subject, group and kind in that hour wins. Reports, including retries, share a limit of 10 per player per UTC hour. Limits for other actions are 20 friend requests, 10 profile name changes, 24 group creations and joins combined, 12 invite rotations or friend code creations combined and 12 owner removals. Validated attempts count even on failure. A 429 resets on the next hour. Blocking, leaving, revoking and deletion stay available.
 
 ## Deployment and review
 

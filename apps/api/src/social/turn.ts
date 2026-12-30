@@ -13,6 +13,7 @@ export function turn(row: Membership, move: Move, now: number) {
   const observations: Observation[] = [];
   const capture = beforeHighlight(circle, player, move, {
     mode,
+    sharingAllowed: mode === 'friends' && circle.players.every((p) => p.shareLines === true),
     identify: (playerId) => ({ playerId, automated: false }),
   });
   playTurn(circle, player, move, random, now);

@@ -49,6 +49,31 @@ async function membership(store: Store) {
   const replacement = await store.group(session, group.circleId, 'rotate', clock);
   assert.notEqual(replacement.invite, group.invite);
   assert.equal(replacement.expiresAt, now + 604800000);
+  const friend = secret();
+  const candidate = secret();
+  await store.enter({ session: friend, guest: { name: 'Friend' } }, clock);
+  await store.enter({ session: candidate, guest: { name: 'Candidate' } }, clock);
+  const codeHash = await hash(secret());
+  const expiresAt = now + 604800000;
+  await store.friendCode(session, { hash: codeHash, expiresAt });
+  await store.friend(friend, { action: 'request', codeHash }, clock);
+  await store.friend(
+    session,
+    { action: 'accept', playerId: (await store.profile(friend)).id },
+    clock,
+  );
+  const game = await store.enter(
+    { session, title: 'Rematch', friends: [(await store.profile(friend)).id] },
+    clock,
+  );
+  now = expiresAt;
+  await assert.rejects(store.friend(candidate, { action: 'request', codeHash }, clock), {
+    status: 404,
+  });
+  assert.equal((await store.friends(friend, { limit: 4 }, now)).contacts[0].invitation, undefined);
+  await assert.rejects(store.enter({ session: friend, offer: game.circleId }, clock), {
+    status: 404,
+  });
 }
 test('invite expiry, recovery replacement and concurrent capacity in memory', () =>
   membership(new Memory()));

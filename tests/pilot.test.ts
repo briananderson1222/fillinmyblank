@@ -174,6 +174,31 @@ async function journey(dispatch: Dispatch, persistent = false) {
   await call(solo, 'rewards/display', { kind: 'dismiss', xp: 10 }, 401);
   await call(solo, 'rewards/rankings/friends', undefined, 401);
   await call(solo, history, undefined, 404);
+  const sharing = `groups/${a.circleId}/sharing`;
+  await call(host, sharing, { allow: true }, 404);
+  await call(owner, sharing, { allow: true, player: first }, 400);
+  for (const token of [owner, first, second, late])
+    await call(token, sharing, { allow: true }, 204);
+  const preview = { kind: 'preview', includeLine: true };
+  assert.deepEqual(await call(owner, `${history}/${roundId}`, preview), {
+    preview: { redacted: true },
+  });
+  const fresh = mine(find(await home(owner), a.circleId)).id;
+  for (const token of [second, late])
+    await move(token, a.circleId, { kind: 'play', seat: fresh, index: 0 });
+  const ready = mine(find(await home(owner), a.circleId)).turn;
+  assert.ok(ready.kind === 'judge');
+  const judged = mine(
+    await move(owner, a.circleId, { kind: 'crown', seat: fresh, answer: ready.answers[0].id }),
+  );
+  const path = `${history}/${fresh}`;
+  assert.deepEqual(await call(owner, path, { kind: 'preview' }), { preview: { redacted: true } });
+  assert.deepEqual(await call(owner, path, preview), {
+    preview: { redacted: false, prompt: judged.last?.prompt, card: judged.last?.card },
+  });
+  await call(second, sharing, { allow: false }, 204);
+  assert.deepEqual(await call(owner, path, preview), { preview: { redacted: true } });
+  assert.doesNotMatch(JSON.stringify(await home(owner)), /shareLines|myConsent/);
 }
 
 test('play two groups with one identity in memory', async () => {
