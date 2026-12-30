@@ -39,3 +39,9 @@ export interface Session {
   token: string;
 }
 export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+export {
+  matchingCommand,
+  type MatchingCommand,
+  type MatchingView,
+  type MatchGame,
+} from './matching/index';

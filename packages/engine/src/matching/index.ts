@@ -1,0 +1,323 @@
+import type { MatchingCommand, MatchingView, MatchGame, Result } from '@fimb/contracts';
+import {
+  advance,
+  type Circle,
+  empty,
+  favorite,
+  inbox,
+  join,
+  type Random,
+  RuleError,
+} from '../index.ts';
+
+const day = 86_400_000;
+const answerLimit = 10;
+type Room = { id: string; refs: Record<string, string>; circle: Circle; expiresAt: number };
+type Party = Room & { code: string };
+type Ticket = Room & {
+  botFill: boolean;
+  bots: string[];
+  pending?: { index: number; since: number };
+  latest?: Result;
+};
+type Pair = { from: string; to: string };
+type Report = Pair & {
+  circleId: string;
+  at: number;
+  reason: Extract<MatchingCommand, { kind: 'report' }>['reason'];
+};
+export type MatchingState = {
+  quick: Ticket[];
+  parties: Party[];
+  blocks: Pair[];
+  reports: Report[];
+};
+export type MatchingPolicy = {
+  invited: readonly string[];
+  queue: MatchingView['queue'];
+  // Include both directions when checking the social graph.
+  blocked: (a: string, b: string) => boolean;
+};
+export function emptyMatching(): MatchingState {
+  return { quick: [], parties: [], blocks: [], reports: [] };
+}
+const owner = (room: Room) => room.circle.players[0].id;
+const contains = (room: Room, id: string) => room.circle.players.some((p) => p.id === id);
+const unavailable = () => new RuleError('Game unavailable. Refresh your games.');
+
+// One bounded cohort is the unit of atomicity. No partially admitted players, timers or live counts.
+export function match(
+  state: MatchingState,
+  policy: MatchingPolicy,
+  actor: string,
+  command: MatchingCommand | undefined,
+  random: Random,
+  now: number,
+): MatchingView {
+  const allowed = new Set(policy.invited);
+  if (!allowed.has(actor) || allowed.size > 32) throw unavailable();
+  const blocked = (a: string, b: string) =>
+    policy.blocked(a, b) ||
+    policy.blocked(b, a) ||
+    state.blocks.some((p) => (p.from === a && p.to === b) || (p.from === b && p.to === a));
+  const compatible = (id: string, others: string[]) =>
+    others.every((other) => other !== id && !blocked(id, other));
+  const ticket = (id: string) => state.quick.find((q) => owner(q) === id);
+  const party = (id: string) => state.parties.find((p) => contains(p, id));
+  const rooms = () => [...state.quick, ...state.parties];
+  const player = (id: string) => {
+    // No public profile names or stable IDs in a stranger's inbox.
+    const existing = rooms()
+      .flatMap((r) => r.circle.players)
+      .find((p) => p.id === id);
+    if (existing) return { id, name: existing.name, stars: 0 };
+    const used = new Set(rooms().flatMap((r) => r.circle.players.map((p) => p.name)));
+    let n = 1;
+    while (used.has(`Player ${n}`)) n++;
+    return { id, name: `Player ${n}`, stars: 0 };
+  };
+  function createRoom() {
+    const circle = empty();
+    join(circle, actor, player(actor).name, random);
+    return { id: random.id(), refs: { [actor]: random.id() }, circle, expiresAt: now + 7 * day };
+  }
+  function reset(q: Ticket) {
+    q.refs = { [owner(q)]: random.id() };
+    q.circle.players.length = 1;
+    q.bots = [];
+    delete q.pending;
+  }
+  function cancel(q: Ticket) {
+    const judge = q.circle.players[0];
+    reset(q);
+    q.circle = empty();
+    join(q.circle, judge.id, judge.name, random);
+  }
+  // A leave or safety change cancels affected deals. Never swap a new player into a frozen hand.
+  function removeGuest(p: Party, id: string) {
+    delete p.refs[id];
+    p.circle.players = p.circle.players.filter((x) => x.id !== id);
+    p.circle.seats = p.circle.seats.filter((s) => s.owner !== id);
+    for (const seat of p.circle.seats) {
+      if (!seat.entries.some((e) => e.player === id)) continue;
+      const replacement = empty();
+      join(replacement, seat.owner, 'Judge', random);
+      p.circle.seats[p.circle.seats.indexOf(seat)] = replacement.seats[0];
+    }
+  }
+  function clean() {
+    state.parties = state.parties.filter((p) => p.expiresAt > now && allowed.has(owner(p)));
+    for (const p of state.parties) {
+      const kept: string[] = [];
+      for (const { id } of p.circle.players) {
+        if (!allowed.has(id) || !compatible(id, kept)) removeGuest(p, id);
+        else kept.push(id);
+      }
+    }
+    state.quick = state.quick.filter((q) => q.expiresAt > now && allowed.has(owner(q)));
+    for (const q of state.quick) {
+      const humans = q.circle.players.filter((p) => !q.bots.includes(p.id)).map((p) => p.id);
+      if (
+        humans.some((id, i) => !ticket(id) || !compatible(id, humans.slice(0, i))) ||
+        (q.pending && q.pending.since + day <= now) ||
+        inbox(q.circle, owner(q), '', now).seats[0].turn.kind === 'expired'
+      )
+        cancel(q);
+    }
+  }
+  function loads() {
+    const counts = new Map<string, number>();
+    for (const room of rooms()) {
+      for (const s of room.circle.seats) {
+        if (
+          !s.prompt ||
+          inbox(room.circle, s.owner, '', now).seats.find((x) => x.mine)?.turn.kind === 'expired'
+        )
+          continue;
+        for (const e of s.entries)
+          if (!e.passed) counts.set(e.player, (counts.get(e.player) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+  function fill() {
+    if (policy.queue !== 'available' || !state.quick.some((q) => q.pending)) return;
+    const counts = loads();
+    const count = (id: string) => counts.get(id) ?? 0;
+    const waiting = state.quick
+      .filter((q) => q.pending)
+      .sort((a, b) => (a.pending?.since ?? 0) - (b.pending?.since ?? 0));
+    for (const q of waiting) {
+      if (!q.pending) continue;
+      const judge = owner(q);
+      const candidates = state.quick
+        .map(owner)
+        .filter((id) => id !== judge && count(id) < answerLimit && !blocked(judge, id))
+        .sort((a, b) => count(a) - count(b));
+      // Search for a compatible pair, even when the first choice blocks everyone else.
+      const first = candidates.find((a) => candidates.some((b) => a !== b && !blocked(a, b)));
+      const second = first && candidates.find((b) => first !== b && !blocked(first, b));
+      if (!second && !q.botFill) continue;
+      const solo = candidates.find((id) => ticket(id)?.botFill);
+      const responders = first && second ? [first, second] : solo ? [solo] : [];
+      for (const id of responders) {
+        q.circle.players.push(player(id));
+        q.refs[id] = random.id();
+        counts.set(id, count(id) + 1);
+      }
+      for (const name of ['Pip · BOT', 'Dot · BOT'].slice(responders.length)) {
+        const id = random.id();
+        q.bots.push(id);
+        q.circle.players.push({ id, name, stars: 0 });
+      }
+      const seat = q.circle.seats[0].id;
+      advance(q.circle, judge, { kind: 'post', seat, index: q.pending.index }, random, now);
+      delete q.pending;
+      for (const [index, bot] of q.bots.entries()) {
+        const hand = inbox(q.circle, bot, '', now).seats[0].turn;
+        if (hand.kind === 'answer')
+          advance(
+            q.circle,
+            bot,
+            {
+              kind: 'play',
+              seat,
+              index: favorite(hand.cards, responders.length + index, random),
+            },
+            random,
+            now,
+          );
+      }
+    }
+  }
+
+  clean();
+  if (command) {
+    if (command.kind === 'optIn') {
+      if (policy.queue !== 'available') throw new RuleError('Quick play is unavailable.');
+      if (!ticket(actor)) state.quick.push({ ...createRoom(), bots: [], botFill: command.botFill });
+    } else if (command.kind === 'createParty') {
+      if (party(actor)) throw unavailable();
+      const code = random.id().replaceAll('-', '').slice(0, 12).toUpperCase();
+      if (state.parties.some((p) => p.code === code))
+        throw new RuleError('Try creating the party again.');
+      state.parties.push({ ...createRoom(), code, expiresAt: now + day });
+    } else if (command.kind === 'joinParty') {
+      const p = state.parties.find((x) => x.code === command.code);
+      if (
+        !p ||
+        party(actor) ||
+        !compatible(
+          actor,
+          p.circle.players.map((x) => x.id),
+        ) ||
+        p.circle.players.length >= 8
+      )
+        throw unavailable();
+      join(p.circle, actor, player(actor).name, random);
+      p.refs[actor] = random.id();
+    } else {
+      const room = rooms().find((r) => r.id === command.circleId && contains(r, actor));
+      if (!room) throw unavailable();
+      const q = state.quick.find((x) => x.id === room.id);
+      const p = state.parties.find((x) => x.id === room.id);
+      if (command.kind === 'leave') {
+        if (q && owner(q) === actor) state.quick = state.quick.filter((x) => x !== q);
+        else if (p && owner(p) === actor) state.parties = state.parties.filter((x) => x !== p);
+        else if (p) removeGuest(p, actor);
+        else throw unavailable();
+      } else if (command.kind === 'block' || command.kind === 'report') {
+        const target = room.circle.players.find(
+          (x) => x.id !== actor && !q?.bots.includes(x.id) && room.refs[x.id] === command.member,
+        );
+        if (!target) throw unavailable();
+        const pair = { from: actor, to: target.id };
+        if (command.kind === 'block') {
+          state.blocks.push(pair);
+          if (p && owner(p) !== actor) removeGuest(p, actor);
+        } else {
+          state.reports = state.reports.filter((r) => r.from !== actor || r.to !== target.id);
+          state.reports.push({ ...pair, circleId: room.id, at: now, reason: command.reason });
+        }
+      } else {
+        const { move } = command;
+        if (q && (q.pending || policy.queue === 'closed')) throw unavailable();
+        if (q && move.kind === 'post') {
+          const seat = q.circle.seats[0];
+          if (
+            policy.queue !== 'available' ||
+            owner(q) !== actor ||
+            seat.id !== move.seat ||
+            seat.prompt
+          )
+            throw unavailable();
+          q.pending = { index: move.index, since: now };
+        } else {
+          if (p && move.kind === 'post') {
+            const counts = loads();
+            if (
+              p.circle.players.some((x) => x.id !== actor && (counts.get(x.id) ?? 0) >= answerLimit)
+            )
+              throw new RuleError('A player has ten games. Try again after a verdict.');
+          }
+          advance(room.circle, actor, move, random, now);
+          if (q && move.kind === 'crown') {
+            for (const x of q.circle.players) {
+              const participant = ticket(x.id);
+              if (participant) participant.latest = q.circle.seats[0].last;
+            }
+            reset(q);
+          }
+        }
+      }
+    }
+    clean();
+  }
+  fill();
+
+  const quick = ticket(actor);
+  const privateRoom = party(actor);
+  function game(room: Room, mode: MatchGame['mode']): MatchGame {
+    const q = state.quick.find((x) => x === room);
+    const view = inbox(room.circle, actor, '', now);
+    if (q?.pending) {
+      view.seats[0].prompt = room.circle.seats[0].prompts[q.pending.index];
+      view.seats[0].turn = { kind: 'idle' };
+    }
+    const others = room.circle.players
+      .filter((x) => x.id !== actor && !q?.bots.includes(x.id))
+      .map((x) => ({ member: room.refs[x.id], name: x.name }));
+    return {
+      circleId: room.id,
+      mode,
+      title: mode === 'party' ? 'Private party' : 'Quick play',
+      people: others.length + 1,
+      others,
+      bots: room.circle.players.filter((x) => q?.bots.includes(x.id)).map((x) => x.name),
+      inbox: view,
+      waiting: q?.pending ? true : undefined,
+    };
+  }
+  const games: MatchGame[] = [];
+  if (quick && policy.queue !== 'closed') {
+    games.push(game(quick, 'quick'));
+    for (const q of state.quick)
+      if (q !== quick && contains(q, actor)) games.push(game(q, 'quick'));
+  }
+  if (privateRoom) games.push(game(privateRoom, 'party'));
+  return {
+    queue: policy.queue,
+    quick: quick && {
+      circleId: quick.id,
+      expiresAt: quick.expiresAt,
+      botFill: quick.botFill,
+      latest: quick.latest,
+    },
+    party: privateRoom && {
+      circleId: privateRoom.id,
+      expiresAt: privateRoom.expiresAt,
+      code: owner(privateRoom) === actor ? privateRoom.code : undefined,
+    },
+    games,
+  };
+}
