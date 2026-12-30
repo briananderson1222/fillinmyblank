@@ -4,7 +4,7 @@
 
 Run the existing migration runner with `060_daily.sql` present. The runtime needs SELECT, INSERT, UPDATE and DELETE on daily_rounds, SELECT, INSERT and UPDATE on daily_entries, and permission to append to the shared outbox. Entry cleanup cascades from the round. Player IDs must be stable UUIDs. The identity adapter owns eligibility and account deletion. There is no foreign key to guest sessions.
 
-Mount the router inside the social API, behind its CORS and session policy.
+Node and Workers mount this router in the PostgreSQL pilot. These are the injection points for an isolated fixture.
 
 ```ts
 import { dailyPostgres, dailyRouter } from './daily/index.ts';
@@ -40,6 +40,6 @@ node_modules/.bin/tsx scripts/daily-calendar.ts schedule docs/daily-calendar.jso
 node_modules/.bin/tsx scripts/daily-calendar.ts withdraw .local/scheduled.json eclipse-2027 > .local/withdrawn.json
 ```
 
-Check the source, event date, locale and all ten preview sentences per card. Look for grammar, collisions, unsafe pairings, private references and context-dependent jokes. Only a human editor should run schedule. Reviewer IDs are attestations in a trusted file. Restrict edits through repository review. Changes to approved copy need a new draft and review. Commands write to stdout only. Inspect the resulting JSON before explicitly passing it to calendarDeck. No publishing endpoint or live delivery is included.
+Check the source, event date, locale and all ten preview sentences per card. Look for grammar, collisions, unsafe pairings, private references and context-dependent jokes. Only a human editor should run schedule. Reviewer IDs are attestations in a trusted file. Restrict edits through repository review. Changes to approved copy need a new draft and review. Commands write to stdout only. Copy only the reviewed scheduled or withdrawn records into [the API release calendar](../apps/api/src/daily/releases.json) in a reviewed PR. Preserve other active entries and recent recalls. Use a public-safe reviewer ID. Both runtimes validate this file once at startup and reject drafts. An empty file must be an empty JSON array. Deploy the tested revision to pick up changes. The daily route never fetches headlines or publishes from an external feed. Friend groups and practice continue to use the evergreen deck.
 
 New deals use scheduled cards starting at startsAt and ending at the earlier of endsAt and expiresAt, exclusive. Regular expiry leaves dealt text intact. For emergency withdrawal, load the withdrawn calendar in every serving instance and retain the withdrawal record for as long as any affected snapshot can appear. Daily rounds then return only the withdrawn status and timing. A client already displaying the text must refresh. The adapter never reads circle text or player names.

@@ -4,7 +4,6 @@ import {
   dailyStart,
   dayMs,
   dailyView,
-  editorialDeck,
   openDaily,
   playDaily,
   type DailyDeck,
@@ -13,6 +12,11 @@ import {
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { DailyStore } from './store.ts';
+
+import { releaseDeck } from './calendar.ts';
+import releases from './releases.json' with { type: 'json' };
+
+const deployedDeck = releaseDeck(releases);
 
 export { DailyMemory, dailyPostgres, type DailyStore } from './store.ts';
 
@@ -30,7 +34,7 @@ interface Options {
 export function dailyRouter({
   store,
   authenticate,
-  deck = editorialDeck(),
+  deck = deployedDeck,
   clock = Date.now,
   random = {
     id: () => crypto.randomUUID(),
