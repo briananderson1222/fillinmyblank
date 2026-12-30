@@ -35,7 +35,7 @@ Use the [local setup](../README.md) and [upgrade procedure](architecture.md#data
 
 **Matching.** Omit `MATCHING_PLAYERS` to disable the route. In a disposable test environment only, supply the same private comma-separated list of up to 32 tester profile UUIDs to every instance. Invalid or oversized lists disable matching. Invited testers can use private parties. Only `MATCHING_QUEUE=available` opens quick play to those testers. Set it to `paused` to let active games finish without refills. No setting admits the public. Computer replies require consent and disqualify the deal from rewards. Reports require manual review. Matching-local safety records remain separate from friendship blocks.
 
-**Outbox.** With DATABASE_URL pointing to the intended pilot database, run `npm run pilot:drain` manually. One invocation claims up to eight events and sixteen reminder or digest jobs. It prints counts, acknowledges eligible test notices in a disposable sink and exits. There is no scheduler, network delivery or public drain endpoint. Repeat as needed during active testing. Opening Rewards processes up to eight committed events for that viewer before fetching their progress. Refresh if there is a backlog. Answering three blanks on one UTC day earns five coins, enough for the first badge. Challenge credit retries reuse the original key. The sandbox purchase adapter is exercised only by test fixtures. There is no checkout or provider configuration.
+**Outbox.** With DATABASE_URL pointing to the intended pilot database, run `npm run pilot:drain` manually. One invocation claims up to eight reward events and prints counts. Use the separate [Activity commands](push.md) for optional native delivery, pruning or isolated simulation. There is no scheduler or public drain endpoint. Repeat as needed during active testing. Opening Rewards processes up to eight committed events for that viewer before fetching their progress. Refresh if there is a backlog. Answering three blanks on one UTC day earns five coins, enough for the first badge. Challenge credit retries reuse the original key. The sandbox purchase adapter is exercised only by test fixtures. There is no checkout or provider configuration.
 
 **Observations.** The client signals entry into the database-backed home and foreground returns after fifteen minutes. The API rechecks the first eight authorized games and counts at most one observation per player per UTC quarter hour. It skips ambiguous empty pages. This costs at most one additional request and two statements per measured visit, separate from the one-query home read. A missed turn is observed on a subsequent verdict or renewal. Unvisited deadlines do not wake the database. Use [activity maintenance](activity.md) for aggregate reports, retry limits and retention. See [Daily](daily.md) for the reviewed release calendar. Drafts remain outside the shipped calendar.
 
@@ -48,7 +48,9 @@ Use a migration owner for schema changes, table ownership, SQL functions, indexe
 | circles, friendships, highlights, progression_runs, daily_rounds | SELECT, INSERT, UPDATE, DELETE |
 | sessions, players, progression_profiles, progression_weeks, progression_scores, shop_wallet, daily_entries, activity_preferences, activity_outbox | SELECT, INSERT, UPDATE |
 | memberships | SELECT, INSERT, DELETE and UPDATE on the circle column for the shared row lock |
-| shop_ledger, progression_receipts, activity_events | SELECT, INSERT |
+| shop_ledger, progression_receipts | SELECT, INSERT |
+| activity_events | SELECT, INSERT and UPDATE on happened |
+| push_devices, push_deliveries | SELECT, INSERT, UPDATE, DELETE |
 | matching_pilot | SELECT, UPDATE |
 | shop_receipt | SELECT |
 | activity_append(jsonb), highlight_append(uuid,jsonb), highlight_leave(uuid,uuid) | EXECUTE |

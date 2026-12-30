@@ -22,10 +22,12 @@ test('activity and notification settings on a narrow screen', async (t) => {
     import {registerRootComponent} from 'expo';
     import {ScrollView} from 'react-native';
     import {ActivityScreen} from './src/activity/ActivityScreen';
-    let preferences={revision:0,reminders:false,digest:false,muted:false,quietStart:22,quietEnd:8,timeZone:'UTC'};
+    let fail=true;
+    let preferences={revision:0,turns:false,verdicts:false,reminders:false,digest:false,muted:false,quietStart:22,quietEnd:8,timeZone:'UTC'};
     async function request(path,token,data) {
-      if(!data)return {preferences,items:[{kind:'won',circleId:'group',occurredAt:Date.now()}]};
-      preferences={...(path.endsWith('unsubscribe')?{...preferences,digest:false,reminders:false}:data),revision:preferences.revision+1};
+      if(!data)return {preferences,recap:preferences.digest?{wins:2,reactions:1,challenges:0}:undefined,items:[{kind:'won',circleId:'group',occurredAt:Date.now()}]};
+      if(fail){fail=false;throw new Error('stale revision')}
+      preferences={...(path.endsWith('unsubscribe')?{...preferences,turns:false,verdicts:false,digest:false,reminders:false}:data),revision:preferences.revision+1};
       return preferences;
     }
     export default function Fixture(){
@@ -59,14 +61,35 @@ test('activity and notification settings on a narrow screen', async (t) => {
   await expect(page).toHaveTitle('group');
   await page.getByText('Notification settings').click();
   const reminders = page.getByRole('switch', { name: 'Remind me after two hours' });
+  const turns = page.getByRole('switch', { name: 'New cards to play or judge' });
+  const results = page.getByRole('switch', { name: 'Results for cards I played' });
+  await expect(turns).not.toBeChecked();
+  await expect(results).not.toBeChecked();
+  await turns.click();
+  await page.getByText('Save settings').click();
+  await expect(page.getByText('Could not save. Refresh to check your settings.')).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(turns).not.toBeChecked();
+  await turns.click();
+  await results.click();
   await reminders.click();
+  await page.getByRole('switch', { name: /9 am recap/ }).click();
   await page.getByLabel('From one hour later').click();
   await page.getByText('Save settings').click();
   await expect(page.getByText('Preferences saved.')).toBeVisible();
   await page.getByText('Refresh').click();
   await expect(page.getByText('From 23:00')).toBeVisible();
   await expect(reminders).toBeChecked();
+  await expect(turns).toBeChecked();
+  await expect(results).toBeChecked();
+  await page.getByText('Back to activity').click();
+  await expect(page.getByText('Wins · 2')).toBeVisible();
+  await page.getByText('Notification settings').click();
   await page.getByText('Unsubscribe from all').click();
   await expect(reminders).not.toBeChecked();
+  await expect(turns).not.toBeChecked();
+  await expect(results).not.toBeChecked();
+  await page.getByText('Back to activity').click();
+  await expect(page.getByText('Wins · 2')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
 });

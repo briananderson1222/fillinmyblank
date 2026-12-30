@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import type { GameEvent } from '../events.ts';
 import { activityKey } from './events.ts';
 
-type Channel = 'reminder' | 'digest';
+type Channel = 'reminder' | 'digest' | 'turn' | 'verdict';
 type Recap = 'won' | 'reaction_received' | 'daily_completed';
 export interface Candidate {
   key: string;
@@ -13,12 +13,14 @@ export interface Candidate {
   items: { kind: Recap; circle: string | null }[];
 }
 interface Claim extends Candidate {
+  scheduled: number;
   lease: number;
   attempts: number;
 }
-type Notice = { channel: 'reminder' } | { channel: 'digest'; totals: Record<Recap, number> };
+type Notice =
+  { channel: Exclude<Channel, 'digest'> } | { channel: 'digest'; totals: Record<Recap, number> };
 function notice(job: Candidate): Notice {
-  if (job.channel === 'reminder') return { channel: 'reminder' };
+  if (job.channel !== 'digest') return { channel: job.channel };
   const totals = { won: 0, reaction_received: 0, daily_completed: 0 };
   for (const item of job.items) totals[item.kind]++;
   return { channel: 'digest', totals };
@@ -52,7 +54,7 @@ export function activityCheck(
 ): CheckActivity {
   return async (jobs) => {
     const scopes = jobs.map((job) =>
-      job.channel === 'reminder' ? [job.circle] : [...new Set(job.items.map((i) => i.circle))],
+      job.channel !== 'digest' ? [job.circle] : [...new Set(job.items.map((i) => i.circle))],
     );
     const access = await lookup(
       jobs.flatMap(({ player }, index) => scopes[index].map((circle) => ({ player, circle }))),
@@ -68,7 +70,9 @@ export function activityCheck(
           const rounds = byPlayer.get(JSON.stringify([job.player, circle]));
           return (
             rounds &&
-            (job.channel === 'digest' || rounds.some((id) => activityKey(id) === job.round))
+            (job.channel === 'digest' ||
+              job.channel === 'verdict' ||
+              rounds.some((id) => activityKey(id) === job.round))
           );
         })
       )
@@ -101,7 +105,7 @@ async function claim(db: Pool, now: number, limit: number, events: boolean, play
   // claimant loses its lease and cannot overwrite a newer worker's outcome.
   const { rows } = await db.query<Claim | Fact>(
     `WITH picked AS (
-       SELECT job_key FROM activity_outbox WHERE due <= $1 AND channel ${events ? '=' : '<>'} 'event'
+       SELECT job_key,due FROM activity_outbox WHERE due <= $1 AND channel ${events ? '=' : '<>'} 'event'
        ${player ? 'AND source IN (SELECT event_key FROM activity_events WHERE player=$4)' : ''}
        ORDER BY due, job_key
        LIMIT $2 FOR UPDATE SKIP LOCKED
@@ -109,18 +113,18 @@ async function claim(db: Pool, now: number, limit: number, events: boolean, play
      UPDATE activity_outbox q SET lease=q.lease+1, attempts=q.attempts+1, due=$3
      FROM picked, activity_events e
      WHERE q.job_key=picked.job_key AND e.event_key=q.source
-     RETURNING q.job_key AS key, q.channel, q.lease, q.attempts, e.player, e.circle, e.round_key AS round,
+     RETURNING picked.due::float8 AS scheduled, q.job_key AS key, q.channel, q.lease, q.attempts, e.player, e.circle, e.round_key AS round,
        q.source, e.kind, e.mode, e.happened::float8 AS happened,
        CASE WHEN q.channel='digest' THEN (
-         SELECT jsonb_agg(d) FROM (
+         SELECT coalesce(jsonb_agg(d),'[]'::jsonb) FROM (
            SELECT kind, circle FROM activity_events
-           WHERE player=e.player AND digest_day=e.digest_day
+           WHERE player=e.player AND digest_day=e.digest_day AND digest_generation=q.epoch
            ORDER BY happened DESC, event_key DESC LIMIT 20
          ) d
        ) ELSE '[]'::jsonb END AS items`,
     [now, limit, now + minute, ...(player ? [player] : [])],
   );
-  return rows;
+  return rows.sort((a, b) => a.scheduled - b.scheduled || a.key.localeCompare(b.key));
 }
 
 interface Outcome {
@@ -192,10 +196,18 @@ export async function dispatchEvents(
   return rows.length;
 }
 
+// Shared by the batch policy and the final reservation under the preference lock.
+export const channelEnabled = `CASE q.channel
+    WHEN 'turn' THEN p.turns AND p.turn_epoch=q.epoch
+    WHEN 'verdict' THEN p.verdicts AND p.verdict_epoch=q.epoch
+    WHEN 'reminder' THEN p.reminders AND p.reminder_epoch=q.epoch
+    WHEN 'digest' THEN p.digest AND p.digest_epoch=q.epoch
+    ELSE false END`;
+
 export async function drainActivity(
   db: Pool,
   check: CheckActivity,
-  sink: TestSink,
+  sink: { send: (notice: Notice & { key: string }, job: Claim) => Promise<void> },
   clock = Date.now,
   limit = 16,
 ) {
@@ -219,8 +231,7 @@ export async function drainActivity(
          ON q.job_key=claimed.key AND q.lease=claimed.lease
        WHERE q.due > $2 AND NOT p.muted
          AND e.happened > $2::bigint - 172800000
-         AND CASE WHEN q.channel='reminder' THEN p.reminders AND p.reminder_epoch=q.epoch
-           ELSE p.digest AND p.digest_epoch=q.epoch END
+         AND ${channelEnabled}
      ), hours AS (
        SELECT *, extract(hour FROM local_now) AS h FROM eligible
      )
@@ -246,7 +257,7 @@ export async function drainActivity(
     }
     if (allowed && clock() < now + minute) {
       try {
-        await sink.send({ key, ...notice(job) });
+        await sink.send({ key, ...notice(job) }, job);
         continue;
       } catch {
         // No error text in storage or logs. The sink deduplicates ambiguous retries.

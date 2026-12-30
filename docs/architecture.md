@@ -17,7 +17,7 @@ A player can belong to several circles. Sessions resolve to a player by token di
 
 A successful scoped move uses four statements. Begin a transaction, lock the authorized circle, update its snapshot with any new activity and verdict in the same statement, then commit. Revalidate the seat and actor under the lock. A duplicate verdict conflicts. A failed outbox write rolls back the turn. History, friendships, daily entries, progression and shop ledgers live outside the snapshot. Use explicit fields, bound parameters, indexed predicates, keyset pagination and bounded joins. Require plan evidence for new hot queries. Avoid an extra fetch per participant.
 
-The PostgreSQL pilot mounts the same services on Node and Workers. Opening Rewards claims a bounded batch of that player's committed events. A trusted operator can run `npm run pilot:drain` with DATABASE_URL for one batch across players and a simulated reminder pass. It records delivery to a disposable test sink. There is no scheduler or external delivery. Consumers must accept retries, including a crash between XP and wallet writes. Use server-issued event IDs throughout.
+The PostgreSQL pilot mounts the same services on Node and Workers. Opening Rewards claims a bounded batch of that player's committed events. A trusted operator can run `npm run pilot:drain` with DATABASE_URL for one reward batch across players. Separate [Activity jobs](push.md) handle simulation, pruning and opt-in native delivery. Delivery defaults off. There is no scheduler. Consumers must accept retries, including a crash between XP and wallet writes. Use server-issued event IDs throughout.
 
 ## Database upgrades
 

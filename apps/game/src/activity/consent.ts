@@ -38,3 +38,33 @@ export async function registerWithConsent(
     revision,
   });
 }
+
+export type PushStatus = Offer & { revision: number };
+
+// Checking an installation never requests permission or creates fresh consent.
+// A Keychain marker can survive iOS app deletion. Treat it as revoke-only.
+export async function syncInstallation(
+  saved: string,
+  installed: number,
+  actions: {
+    current: () => boolean;
+    permitted: () => Promise<boolean>;
+    revoke: (registration: string) => Promise<void>;
+    status: (registration: string) => Promise<PushStatus | undefined>;
+    supports: (offer: Offer) => boolean;
+    rotate?: (offer: PushStatus, registration: string) => Promise<void>;
+    open?: () => void;
+  },
+) {
+  const [registration, stamp] = saved.split('/');
+  if (!registration || !actions.current()) return;
+  if (!Number.isFinite(installed) || String(installed) !== stamp || !(await actions.permitted())) {
+    if (actions.current()) await actions.revoke(registration);
+    return;
+  }
+  if (!actions.current() || !(actions.rotate || actions.open)) return;
+  const offer = await actions.status(registration);
+  if (!offer?.registered || !actions.current() || !actions.supports(offer)) return;
+  actions.open?.();
+  await actions.rotate?.(offer, registration);
+}
