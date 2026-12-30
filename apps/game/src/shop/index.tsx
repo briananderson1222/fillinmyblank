@@ -1,30 +1,18 @@
-import type { ShopBadge, ShopCommand, ShopView } from '@fimb/contracts';
+import type { ShopCommand, ShopView } from '@fimb/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { gold, ink, mint, paper } from '../card-motion';
 import { Crown } from '../crown';
+import { useDismissOnBack } from '../feedback/back';
+import { ProfileBadge } from './badge';
+
+export { ProfileBadge };
 
 interface Props {
   playerId: string;
   request: (command?: ShopCommand) => Promise<ShopView>;
   onClose: () => void;
-}
-
-export function ProfileBadge({ badge }: { badge: ShopBadge }) {
-  return (
-    <View
-      accessible
-      accessibilityLabel={badge.name}
-      style={[s.stamp, { backgroundColor: badge.color }]}
-    >
-      <View style={s.ring}>
-        <Text allowFontScaling={false} style={s.mark}>
-          {badge.mark}
-        </Text>
-      </View>
-    </View>
-  );
 }
 
 function Action({
@@ -59,6 +47,7 @@ function Counter({ request, onClose }: Props) {
   const [selected, setSelected] = useState<string>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  useDismissOnBack(!!selected, () => setSelected(undefined));
   const pending = useRef(false);
   const generation = useRef(0);
   const send = useCallback(
@@ -130,11 +119,12 @@ function Counter({ request, onClose }: Props) {
         <Crown width={78} />
       </View>
       <Text style={s.light}>
-        Earn coins by playing with friends. Pick a badge for your profile.
+        Finish challenges with friends to earn Laugh Coins. Your pin appears in Rewards and stays
+        off anonymous cards.
       </Text>
       {wearing && (
         <View style={[s.row, s.wearing]}>
-          <ProfileBadge badge={wearing} />
+          <ProfileBadge compact badge={wearing} />
           <View style={s.copy}>
             <Text style={s.kicker}>EQUIPPED</Text>
             <Text style={s.name}>{wearing.name}</Text>
@@ -178,7 +168,7 @@ function Counter({ request, onClose }: Props) {
                   }}
                   style={({ pressed }) => [s.row, s.option, pressed && s.dim]}
                 >
-                  <ProfileBadge badge={badge} />
+                  <ProfileBadge compact badge={badge} />
                   <View style={s.copy}>
                     <Text style={s.name}>{badge.name}</Text>
                     <Text style={s.kicker}>{label}</Text>
@@ -269,28 +259,6 @@ const s = StyleSheet.create({
   remove: { minHeight: 46, justifyContent: 'center', padding: 5 },
   card: { backgroundColor: paper, borderRadius: 16, borderWidth: 3, borderColor: paper },
   option: { padding: 10 },
-  stamp: {
-    height: 52,
-    width: 52,
-    borderWidth: 2,
-    borderBottomWidth: 4,
-    borderColor: ink,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    transform: [{ rotate: '-10deg' }],
-  },
-  ring: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mark: { color: ink, fontFamily: 'Slab', fontSize: 17 },
   name: { fontFamily: 'Slab', fontSize: 17, color: ink },
   kicker: { fontSize: 13, fontWeight: '800', color: '#314856' },
   detail: { padding: 10, paddingTop: 2 },

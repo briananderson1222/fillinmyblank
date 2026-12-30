@@ -100,6 +100,15 @@
     },
     "plugins": [
       [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
+        }
+      ],
+      [
         "expo-secure-store",
         {
           "faceIDPermission": false
