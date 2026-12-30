@@ -11,7 +11,7 @@ export interface Receipt {
 type Slot = 'equipped' | 'avatar' | 'cardBack';
 export type Wallet = Pick<ShopView, 'balance' | Slot | 'owned'>;
 export interface ShopStore {
-  award(playerId: string, amount: number, sourceId: string): Promise<void>;
+  award(playerId: string, amount: number, sourceId: string): Promise<boolean>;
   buy(playerId: string, itemId: string, price: number): Promise<void>;
   equip(playerId: string, itemId: string | null, slot: Slot): Promise<boolean>;
   wallet(playerId: string, awardId?: string): Promise<Wallet & { awardedAmount?: number }>;
@@ -51,10 +51,11 @@ export class MemoryShop implements ShopStore {
 
   async award(playerId: string, amount: number, sourceId: string) {
     const a = this.account(playerId);
-    if (a.awards.has(sourceId)) return;
+    if (a.awards.has(sourceId)) return false;
     if (a.balance + amount > 2147483647) throw new RangeError('Balance overflow');
     a.awards.set(sourceId, amount);
     a.balance += amount;
+    return true;
   }
 
   async buy(playerId: string, itemId: string, price: number) {

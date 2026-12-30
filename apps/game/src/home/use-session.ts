@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { linkedSlot } from '../identity/web-session';
 import { resumeRedirect } from '../identity/redirect';
 import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
@@ -56,14 +57,14 @@ export function useSession(onInvite: (code: string) => void) {
   }, []);
 
   const clearGuest = useCallback(
-    async (solo: boolean) => {
+    async (solo: boolean, previous = current.current?.token) => {
       cache.clear();
       publish();
       pages.current = [];
       moves.current = new Map();
       setPending(new Map());
       if (!solo) forgetPortrait();
-      await saveGuest(null, solo);
+      await saveGuest(null, solo, previous);
       if (!solo) setSaveSeat(undefined);
       if (!solo) await forgetPush().catch(() => {});
     },
@@ -161,11 +162,11 @@ export function useSession(onInvite: (code: string) => void) {
     async (proof: IdentityFinish, token?: string) => {
       const result = await request<Session | undefined>('identity/finish', token, proof);
       if (proof.confirm === 'DELETE') {
-        await clearGuest(false);
+        await clearGuest(false, token);
         setDeleted(true);
       } else if (result) {
         forgetPortrait();
-        await saveGuest(result.token);
+        await saveGuest(result.token, false, token);
         await forgetPush().catch(() => {});
         await restore(true, []);
       }
@@ -196,6 +197,21 @@ export function useSession(onInvite: (code: string) => void) {
     return () => subscription.remove();
   }, [refresh, run, restore, finish, onInvite]);
   useEffect(() => () => cache.clear(), [cache]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const changed = (event: StorageEvent) => {
+      if (
+        (event.key === linkedSlot || event.key === null) &&
+        current.current?.token.startsWith('id1.')
+      ) {
+        // Drop the previous account's private panels and outstanding callbacks.
+        window.location.reload();
+      }
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, []);
 
   const start = (name: string, invite?: string, joined?: () => void) =>
     run(async () => {

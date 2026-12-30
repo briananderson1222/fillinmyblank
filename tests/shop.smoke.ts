@@ -43,10 +43,17 @@ export default function Fixture(){
   );
 
   const playerId = crypto.randomUUID();
-  const service = shopService(new MemoryShop(), {
-    isPlayer: async (id) => id === playerId,
-    members: async () => [],
-  });
+  let now = Date.now();
+  let claims = 0;
+  let loseReply = false;
+  const service = shopService(
+    new MemoryShop(),
+    {
+      isPlayer: async (id) => id === playerId,
+      members: async () => [],
+    },
+    () => now,
+  );
   const app = new Hono().route(
     '/v1',
     shopRouter(service, async () => ({ playerId })),
@@ -70,6 +77,10 @@ export default function Fixture(){
         headers: { Authorization: 'Bearer test', 'content-type': 'application/json' },
         body: r.postData() ?? undefined,
       });
+      if (r.method() === 'POST' && r.postDataJSON().kind === 'gift') {
+        claims++;
+        if (loseReply) return route.abort();
+      }
       return route.fulfill({
         status: resp.status,
         headers: Object.fromEntries(resp.headers),
@@ -84,17 +95,20 @@ export default function Fixture(){
   const btn = (name: string | RegExp) => page.getByRole('button', { name });
   const earn = btn(/0 Laugh Coins.*How to earn/);
   await earn.click({ timeout: 5000 });
-  await expect(page.getByText('+2 · Enter Daily Blank')).toBeVisible();
-  await expect(page.getByText('+5 · Answer 3 blanks in a day')).toBeVisible();
-  await expect(page.getByText('+20 · Crown 3 winners in a week')).toBeVisible();
+  await expect(page.getByText('Three answers today pay for a 5-coin pin.')).toBeVisible();
+  await expect(
+    page.getByText('Daily Blank +2 · Answer 3 today +5 · Judge 3 this week +20'),
+  ).toBeVisible();
+  await expect(page.getByText(/Coins land automatically/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await earn.click();
-  await expect(page.getByText('+2 · Enter Daily Blank')).toHaveCount(0);
+  await expect(page.getByText('Three answers today pay for a 5-coin pin.')).toHaveCount(0);
   await btn(/Mint condition/).click({ timeout: 5000 });
   await expect(page.getByText('Earn 5 more coins to unlock.')).toBeVisible();
   await service.award(playerId, 5, '1');
   await btn('Refresh').click();
   await expect(btn('Buy for 5 coins')).toBeVisible();
+  await expect(page.getByText('0 left after purchase')).toBeVisible();
   await btn('Buy for 5 coins').click();
   await btn('Equip badge').click();
   await expect(btn('Remove')).toBeVisible();
@@ -141,20 +155,54 @@ export default function Fixture(){
     },
     { times: 1 },
   );
-  await claim.click();
-  await expect(claim).toBeDisabled();
+  // Repeated clicks before React can render the disabled state.
+  await claim.evaluate((element) => {
+    for (let n = 0; n < 6; n++) (element as HTMLElement).click();
+  });
+  await expect(btn('Claiming…')).toBeDisabled();
+  await expect(page.getByText('Updating shop…')).toHaveCount(0);
   const burst = page.getByTestId('gift-coin');
   await expect(burst).toHaveCount(0);
-  await expect(page.getByText(/claimed · Back tomorrow/)).toHaveCount(0);
+  await expect(page.getByText(/added · Next gift at/)).toHaveCount(0);
   finish();
-  await expect(page.getByText(/claimed · Back tomorrow/)).toBeVisible();
+  await expect(page.getByText(/added · Next gift at/)).toBeVisible();
   await expect(burst).toHaveCount(coins);
+  expect(claims).toBe(1);
+  await expect(page.getByText(/Next gift at/)).toHaveCount(1);
+  await expect(btn(/^Claim /)).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(burst).toHaveCount(0);
   await page.reload();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect(page.getByText(/claimed · Back tomorrow/)).toBeVisible();
+  await expect(page.getByText(/Already claimed · Next gift at/)).toBeVisible();
   await expect(burst).toHaveCount(0);
   await expect(btn(/^Claim /)).toHaveCount(0);
+  // Another client collected first. No second celebration or second credit.
+  now += 86400000;
+  await btn('Refresh').click();
+  await expect(claim).toBeEnabled();
+  const day = new Date(now).toISOString().slice(0, 10);
+  const first = await service.shop(playerId, { kind: 'gift', day });
+  await claim.click();
+  await expect(page.getByText(/Already claimed · Next gift at/)).toBeVisible();
+  await expect(burst).toHaveCount(0);
+  expect((await service.shop(playerId)).balance).toBe(first.balance);
+  now += 86400000;
+  await btn('Refresh').click();
+  await expect(claim).toBeEnabled();
+  // Stale page across midnight must load the new gift without collecting it.
+  now += 86400000;
+  await claim.click();
+  await expect(claim).toBeEnabled();
+  expect((await service.shop(playerId)).balance).toBe(first.balance);
+  loseReply = true;
+  await claim.click();
+  await expect(page.getByText(/Already claimed · Next gift at/)).toBeVisible();
+  await expect(page.getByText(/Next gift at/)).toHaveCount(1);
+  await expect(burst).toHaveCount(0);
+  expect(claims).toBe(4);
+  const last = await service.shop(playerId);
+  expect(last.balance).toBe(first.balance + (last.gift?.coins ?? 0));
+  await expect(page.getByText(last.balance + ' Laugh Coins', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

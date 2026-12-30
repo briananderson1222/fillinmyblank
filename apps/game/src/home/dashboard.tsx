@@ -529,6 +529,8 @@ export function Dashboard({
       {Screen && !needsLink && (
         <Screen
           initialCircle={historyGroup}
+          visit={navigate}
+          portrait={place === 'shop' ? { id: avatar.value, photo } : undefined}
           feed={feed}
           token={token}
           reduce={reduce}

@@ -343,6 +343,17 @@ test(
     await back(restored);
     await button(restored, 'Shop').click();
     await expect(button(restored, /Mint condition/)).toBeVisible();
+    await button(restored, /^Claim [1-3] Laugh Coin/).click();
+    await expect(restored.getByText(/added · Next gift at/)).toHaveCount(1);
+    await button(restored, 'Sidekicks').click();
+    await button(restored, /Sprout, 5 coins/).click();
+    await expect(restored.getByText(/Preview · Sprout/)).toBeVisible();
+    await expect(restored.getByText(/A sidekick sits beside/)).toBeVisible();
+    await button(restored, /How to earn/).click();
+    await button(restored, 'My goals').click();
+    await button(restored, 'Visit shop').click();
+    await expect(restored.getByText(/Already claimed · Next gift at/)).toHaveCount(1);
+    await expect(button(restored, /^Claim /)).toHaveCount(0);
     await button(restored, /All games/).click();
     await button(restored, 'Activity & reminders').click();
     await expect(restored.getByText('You picked a winner')).toBeVisible();
@@ -670,6 +681,11 @@ test(
     await page.reload();
     await expect(button(page, 'Quick play & parties')).toBeVisible();
     expect(calls.filter((c) => c.endsWith('/matching'))).toHaveLength(1);
+    await page.close();
+    const returned = await context.newPage();
+    await returned.goto(settings.IDENTITY_WEB_ORIGIN);
+    await expect(button(returned, 'Laurel Profile & invites')).toBeVisible();
+    expect(await returned.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
   },
 );
 

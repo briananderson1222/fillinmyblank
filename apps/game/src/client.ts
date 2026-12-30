@@ -3,19 +3,20 @@ import { feedback } from './feedback';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { origin } from './origin';
-import { protect, restoreSession } from './identity/web-session';
+import { readPlayer, savePlayer } from './identity/web-session';
 import { report } from './diagnostics';
 const key = 'fimb.guest.v1';
 const practiceKey = 'fimb.practice.v1';
 export const readGuest = (practice = false) => {
   const slot = practice ? practiceKey : key;
-  return Platform.OS === 'web' ? restoreSession(slot) : SecureStore.getItemAsync(slot);
+  if (Platform.OS !== 'web') return SecureStore.getItemAsync(slot);
+  return practice ? sessionStorage.getItem(slot) : readPlayer(slot);
 };
-export async function saveGuest(token: string | null, practice = false) {
+export async function saveGuest(token: string | null, practice = false, previous?: string) {
   const slot = practice ? practiceKey : key;
   if (Platform.OS === 'web') {
-    if (token)
-      window.sessionStorage.setItem(slot, token.startsWith('id1.') ? await protect(token) : token);
+    if (!practice) return savePlayer(slot, token, previous);
+    if (token) sessionStorage.setItem(slot, token);
     else window.sessionStorage.removeItem(slot);
   } else if (token) await SecureStore.setItemAsync(slot, token);
   else await SecureStore.deleteItemAsync(slot);

@@ -265,6 +265,9 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
   for (const token of ['solo', 'robot']) assert.equal((await send(token, daily)).status, 403);
   const claims = await Promise.all(Array.from({ length: 8 }, () => view('two', daily)));
   assert.ok(claims.every((x) => x.balance === before.balance + 3 && x.gift?.claimed));
+  assert.equal(claims.filter((x) => x.gift?.credited).length, 1);
+  assert.equal((await view('two')).gift?.credited, undefined);
+  assert.equal((await view('two', daily)).gift?.credited, undefined);
   assert.equal((await view()).gift?.claimed, false);
   now++;
   assert.equal((await send('two', daily)).status, 409);

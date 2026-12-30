@@ -148,9 +148,13 @@ for (const blocked of [true, false])
         await button(/Profile & invites/).click();
         await button('Account & privacy').click();
         await expect(button(`Disconnect ${provider}`)).toBeVisible();
-        expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toMatch(
+        expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
+        expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toMatch(
           /^sealed\./,
         );
+        const other = await context.newPage();
+        await other.goto(settings.IDENTITY_WEB_ORIGIN);
+        await expect(other.getByRole('button', { name: 'River Profile & invites' })).toBeVisible();
         await page.reload();
         await button(/Profile & invites/).click();
         await button('Account & privacy').click();
@@ -159,6 +163,9 @@ for (const blocked of [true, false])
         await button('Sign out').click();
         await button('Confirm sign out').click();
         await expect(signIn).toBeVisible();
+        await expect(other.getByRole('button', { name: 'Sign in with ' + provider })).toBeVisible();
+        await other.close();
+        expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toBeNull();
         expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
         await page.goto(`${settings.IDENTITY_WEB_ORIGIN}/?delete=1`);
         await expect(signIn).toBeVisible();
@@ -175,6 +182,7 @@ for (const blocked of [true, false])
         fixture.subject = 'synthetic subject';
         await erase.click();
         await expect(page.getByText('Account permanently deleted.')).toBeVisible();
+        expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toBeNull();
         expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
         expect(
           await page.evaluate(() =>

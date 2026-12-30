@@ -54,13 +54,18 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
     return { packs: accessiblePacks(await store.activeProducts(players, clock())) };
   }
 
-  async function view(playerId: string, now = clock()): Promise<ShopView> {
+  async function view(playerId: string, now = clock(), credited = false): Promise<ShopView> {
     const gift = giftAt(now);
     const { awardedAmount, ...wallet } = await store.wallet(playerId, giftSource(gift.day));
     const products = await store.activeProducts([playerId], now);
     return {
       ...wallet,
-      gift: { ...gift, coins: awardedAmount ?? gift.coins, claimed: awardedAmount !== undefined },
+      gift: {
+        ...gift,
+        coins: awardedAmount ?? gift.coins,
+        claimed: awardedAmount !== undefined,
+        ...(credited && { credited: true as const }),
+      },
       badges,
       products,
       packs: accessiblePacks(products),
@@ -82,8 +87,8 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         const now = clock();
         const gift = giftAt(now);
         if (gift.day !== command.day) throw new ShopError('A new gift is ready. Refresh the shop.');
-        await store.award(playerId, gift.coins, giftSource(gift.day));
-        return view(playerId, now);
+        const credited = await store.award(playerId, gift.coins, giftSource(gift.day));
+        return view(playerId, now, credited);
       }
       const item = badges.find((b) => b.id === command.itemId);
       if (command.itemId !== null && !item)

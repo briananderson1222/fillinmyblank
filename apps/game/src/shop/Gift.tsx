@@ -1,5 +1,4 @@
 import type { ShopView } from '@fimb/contracts';
-import { useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { actionTarget } from '../action-target';
 import { gold, ink, mint, paper, useEntrance, useReducedMotion } from '../card-motion';
@@ -54,11 +53,24 @@ function OpenGift({ coins, color, reduce }: { coins: number; color: string; redu
     </>
   );
 }
-export function DailyGift({ gift, busy, open }: { gift: Gift; busy: boolean; open: () => void }) {
+export function DailyGift({
+  gift,
+  busy,
+  claiming,
+  open,
+}: {
+  gift: Gift;
+  busy: boolean;
+  claiming: boolean;
+  open: () => void;
+}) {
   const reduce = useReducedMotion();
   const { claimed, theme, coins } = gift;
-  const [requested, setRequested] = useState(false);
-  const reveal = requested && claimed;
+  const reveal = claimed && gift.credited;
+  const reset = new Date(gift.resetsAt).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
   const labels = {
     daily: 'Daily gift',
     weekend: 'Weekend gift',
@@ -93,19 +105,17 @@ export function DailyGift({ gift, busy, open }: { gift: Gift; busy: boolean; ope
         <Text style={s.title}>{gift.title}</Text>
         {claimed ? (
           <Text style={s.note} accessibilityLiveRegion="polite">
-            {reward} claimed · Back tomorrow
+            {reveal ? reward + ' added' : 'Already claimed'} · Next gift at {reset}
           </Text>
         ) : (
           <Pressable
-            onPress={() => {
-              setRequested(!reduce);
-              open();
-            }}
+            onPress={open}
+            accessibilityState={{ busy: claiming }}
             accessibilityRole="button"
             disabled={busy}
             style={({ pressed }) => [s.button, (pressed || busy) && { opacity: 0.6 }]}
           >
-            <Text style={s.label}>Claim {reward}</Text>
+            <Text style={s.label}>{claiming ? 'Claiming…' : 'Claim ' + reward}</Text>
           </Pressable>
         )}
       </View>

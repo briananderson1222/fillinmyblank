@@ -31,7 +31,7 @@ export function Daily({ feed, token, returnToRewards }: Props & { returnToReward
   );
   return <DailyScreen sessionId={feed.profile.id} client={client} onBack={returnToRewards} />;
 }
-export function Shop({ feed, token, refresh }: Props) {
+export function Shop({ feed, token, refresh, portrait, visit }: Props) {
   const send = useCallback(
     async (command?: ShopCommand) => {
       const result = await request<ShopView>('shop', token, command);
@@ -40,7 +40,15 @@ export function Shop({ feed, token, refresh }: Props) {
     },
     [token, refresh],
   );
-  return <ShopScreen token={token} playerId={feed.profile.id} request={send} />;
+  return (
+    <ShopScreen
+      visit={visit}
+      portrait={portrait && { ...portrait, profile: feed.profile }}
+      token={token}
+      playerId={feed.profile.id}
+      request={send}
+    />
+  );
 }
 export function Activity({ feed, token, openGame, refresh }: Props) {
   return (
@@ -141,7 +149,14 @@ export function Awards(props: Props) {
   );
 }
 
-function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: () => void }) {
+function AwardsPage({
+  token,
+  feed,
+  reduce,
+  openGame,
+  daily,
+  visit,
+}: Props & { daily: () => void }) {
   const [revision, refreshed] = useState(0);
   const [profile, setProfile] = useState<ProfileRewards>();
   const [error, setError] = useState('');
@@ -226,7 +241,7 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
           save={run}
           error={error}
           pending={pending}
-          wallet={<Wallet key={revision} token={token} />}
+          wallet={<Wallet key={revision} token={token} visit={visit} />}
           play={play}
         >
           <Standings token={token} games={games} revision={revision} />
@@ -250,7 +265,7 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
 }
 
 // The profile read settles challenge payouts first. A wallet outage shouldn't hide ribbons.
-function Wallet({ token }: { token: string }) {
+function Wallet({ token, visit }: Pick<Props, 'token' | 'visit'>) {
   const [shop, setShop] = useState<ShopView | null>();
   useEffect(() => {
     let active = true;
@@ -275,7 +290,18 @@ function Wallet({ token }: { token: string }) {
         </View>
       )}
       {badge && <ProfileBadge badge={badge} />}
-      <Text style={s.label}>{shop.balance} Laugh Coins</Text>
+      <Text style={s.label}>
+        {shop.balance} Laugh Coin{shop.balance === 1 ? '' : 's'}
+      </Text>
+      <Text style={s.body}>XP levels you up. Coins unlock pins, sidekicks and card backs.</Text>
+      {visit && (
+        <Tool
+          label={shop.gift && !shop.gift.claimed ? 'Open daily gift' : 'Visit shop'}
+          symbol="gift"
+          fallback="★"
+          act={() => visit('shop')}
+        />
+      )}
     </>
   ) : (
     <Text style={s.body}>

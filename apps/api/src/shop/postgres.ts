@@ -24,7 +24,7 @@ export function activeProductsSql(source: 'list' | 'circle') {
 export function postgresShop(pool: Pool): ShopStore {
   return {
     async award(playerId, amount, sourceId) {
-      await pool.query(
+      const credit = await pool.query(
         `WITH credit AS (
            INSERT INTO shop_ledger (player_id, kind, source_id, amount)
            VALUES ($1, 'award', $2, $3)
@@ -34,6 +34,7 @@ export function postgresShop(pool: Pool): ShopStore {
          ON CONFLICT (player_id) DO UPDATE SET balance = shop_wallet.balance + excluded.balance`,
         [playerId, sourceId, amount],
       );
+      return credit.rowCount === 1;
     },
     async buy(playerId, itemId, price) {
       // Recheck affordability under the wallet lock. A duplicate never returns a debit.

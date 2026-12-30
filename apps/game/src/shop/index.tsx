@@ -1,7 +1,15 @@
 import { actionTarget } from '../action-target';
-import type { ShopCommand, ShopView } from '@fimb/contracts';
+import type { HomeFeed, ShopCommand, ShopView } from '@fimb/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  AppState,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { gold, ink, mint, paper } from '../card-motion';
 import { RewardedOffer } from '../ads';
@@ -13,11 +21,14 @@ import { useDismissOnBack } from '../feedback/back';
 import { ProfileBadge } from './badge';
 
 import { Swatch } from './skins';
+import { Portrait, parseAvatar, type AvatarId } from '../home/avatar';
 export { CardBack, ShopAvatar } from './skins';
 export { ProfileBadge };
 
 interface Props {
   playerId: string;
+  visit?: (target: 'daily' | 'rewards') => void;
+  portrait?: { id: AvatarId; photo?: string; profile: HomeFeed['profile'] };
   token?: string;
   request: (command?: ShopCommand) => Promise<ShopView>;
   onClose?: () => void;
@@ -48,7 +59,7 @@ export function ShopScreen(props: Props) {
   return <Counter key={props.playerId} {...props} />;
 }
 
-function Counter({ request, onClose, token }: Props) {
+function Counter({ request, onClose, token, portrait, visit }: Props) {
   const { fontScale } = useWindowDimensions();
   const [view, setView] = useState<ShopView>();
   const [tab, setTab] = useState<'equipped' | 'avatar' | 'cardBack'>('equipped');
@@ -57,7 +68,9 @@ function Counter({ request, onClose, token }: Props) {
   useDismissOnBack(earning, () => setEarning(false));
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [claiming, setClaiming] = useState(false);
   useDismissOnBack(!!selected, () => setSelected(undefined));
+  const updates = useRef<BroadcastChannel | null>(null);
   const pending = useRef(false);
   const generation = useRef(0);
   const send = useCallback(
@@ -65,6 +78,8 @@ function Counter({ request, onClose, token }: Props) {
       if (pending.current) return;
       pending.current = true;
       const current = ++generation.current;
+      const claiming = command?.kind === 'gift';
+      setClaiming(claiming);
       setBusy(true);
       setMessage('');
       try {
@@ -77,12 +92,18 @@ function Counter({ request, onClose, token }: Props) {
           }
           if (current !== generation.current) return;
         }
-        const next = await request(command);
+        // A lost response can follow a committed gift. Check once without replaying the write.
+        const next = await request(command).catch((error) => {
+          if (!claiming || current !== generation.current) throw error;
+          return request();
+        });
         if (current !== generation.current) return;
         setView(next);
         if (feedback) setMessage(feedback);
         if (command?.kind === 'gift') {
-          if (!next.gift?.claimed) setMessage('Refresh to check today’s gift.');
+          if (next.gift?.claimed) updates.current?.postMessage('refresh');
+          if (next.gift?.day === command.day && !next.gift.claimed)
+            setMessage('Gift still available. Try again.');
         } else if (command) {
           const name = next.badges.find((b) => b.id === command.itemId)?.name;
           if (command.kind === 'buy') setMessage(`Unlocked ${name}! Ready to equip.`);
@@ -109,6 +130,7 @@ function Counter({ request, onClose, token }: Props) {
       } finally {
         if (current === generation.current) {
           pending.current = false;
+          setClaiming(false);
           setBusy(false);
         }
       }
@@ -129,8 +151,35 @@ function Counter({ request, onClose, token }: Props) {
   }, [send]);
 
   const gift = view?.gift;
+  // Tell other open shops to read their own wallet. No IDs or balances leave the tab.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof BroadcastChannel !== 'function' || !gift || gift.claimed)
+      return;
+    const channel = new BroadcastChannel('fimb.gift');
+    updates.current = channel;
+    channel.onmessage = (event) => {
+      if (event.data === 'refresh') void send();
+    };
+    return () => {
+      updates.current = null;
+      channel.close();
+    };
+  }, [gift, send]);
+  // One foreground read at the next daily boundary, even if the shop stays open.
+  useEffect(() => {
+    if (!gift || busy) return;
+    const delay = gift.resetsAt - Date.now();
+    if (delay <= 0 || delay > 86_400_000) return;
+    const timer = setTimeout(() => {
+      if (AppState.currentState === 'active') void send();
+    }, delay + 500);
+    return () => clearTimeout(timer);
+  }, [gift, busy, send]);
   const items = view?.badges.filter((b) => (b.slot ?? 'equipped') === tab) ?? [];
   const wearing = items.find((b) => b.id.replace(/^avatar-/, '') === view?.[tab]);
+  const preview = items.find((item) => item.id === selected);
+  const frame = tab === 'cardBack' && preview ? preview.id : view?.cardBack;
+  const companion = tab === 'avatar' && preview ? preview.id.slice(7) : view?.avatar;
   const mode = process.env.EXPO_PUBLIC_BILLING_MODE;
   return (
     <View style={s.page}>
@@ -165,23 +214,37 @@ function Counter({ request, onClose, token }: Props) {
         >
           <RefreshIcon color={ink} />
         </Pressable>
+        <Text style={s.note}>Daily Blank +2 · Answer 3 today +5 · Judge 3 this week +20</Text>
         {earning && (
           <View style={s.rules}>
-            <Text style={s.rule}>+1–3 · Open your daily gift</Text>
-            <Text style={s.rule}>+2 · Enter Daily Blank</Text>
-            <Text style={s.rule}>+5 · Answer 3 blanks in a day</Text>
-            <Text style={s.rule}>+20 · Crown 3 winners in a week</Text>
+            <Text style={s.rule}>Three answers today pay for a 5-coin pin.</Text>
             <Text style={s.note}>
-              Practice and bot games don’t earn coins. Days reset at midnight UTC. Weeks start
+              Play a card in Daily Blank or finish a goal in Rewards. Coins land automatically.
+              Practice and bots don’t count.
+            </Text>
+            <Text style={s.note}>
+              Open one gift a day for 1–3 coins. Goals reset at midnight UTC. A new week starts
               Monday.
             </Text>
+            {visit && (
+              <View style={[s.row, { justifyContent: 'flex-start' }]}>
+                <Action disabled={busy} label="Play Daily" act={() => visit('daily')} />
+                <Action disabled={busy} label="My goals" act={() => visit('rewards')} />
+              </View>
+            )}
           </View>
         )}
       </View>
+      {((busy && !claiming) || message) && (
+        <Text accessibilityLiveRegion="polite" style={s.status}>
+          {busy ? 'Updating shop…' : message}
+        </Text>
+      )}
       {gift && (
         <DailyGift
           key={gift.day}
           gift={gift}
+          claiming={claiming}
           busy={busy}
           open={() => send({ kind: 'gift', day: gift.day })}
         />
@@ -195,10 +258,6 @@ function Counter({ request, onClose, token }: Props) {
           supporter={view.products?.includes('supporter') ?? false}
         />
       )}
-      <Text style={s.light}>
-        Equip a sidekick or card back to style your avatar. Pins appear in Rewards. Only you see
-        your collection.
-      </Text>
       <View style={s.tabs}>
         {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
           <Pressable
@@ -219,6 +278,42 @@ function Counter({ request, onClose, token }: Props) {
           </Pressable>
         ))}
       </View>
+      <View style={s.row}>
+        {preview && tab === 'equipped' && (
+          <View style={{ maxWidth: '100%' }} aria-hidden>
+            <ProfileBadge badge={preview} />
+          </View>
+        )}
+        {portrait && tab !== 'equipped' && (
+          <View style={s.preview} aria-hidden>
+            <Portrait
+              {...portrait}
+              size={62}
+              profile={{
+                ...portrait.profile,
+                companion: parseAvatar(companion),
+                frame:
+                  frame === 'ripple' || frame === 'eclipse' || frame === 'sundae'
+                    ? frame
+                    : undefined,
+              }}
+            />
+          </View>
+        )}
+        <View style={s.copy}>
+          <Text style={s.light}>
+            {tab === 'avatar'
+              ? 'A sidekick sits beside your avatar.'
+              : tab === 'cardBack'
+                ? 'Your card back appears in Rewards and frames your avatar.'
+                : 'Wear a pin on your Rewards page.'}
+          </Text>
+          <Text style={s.guide}>
+            {preview ? 'Preview · ' + preview.name : 'Tap to preview'} · Keep it forever. Swap for
+            free. Only you see it.
+          </Text>
+        </View>
+      </View>
       {wearing && (
         <View style={[s.row, s.wearing]}>
           <Swatch item={wearing} />
@@ -235,11 +330,6 @@ function Counter({ request, onClose, token }: Props) {
             <Text style={s.label}>Remove</Text>
           </Pressable>
         </View>
-      )}
-      {(message || busy) && (
-        <Text accessibilityLiveRegion="polite" style={s.status}>
-          {busy ? 'Updating shop…' : message}
-        </Text>
       )}
       {view && (
         <>
@@ -300,13 +390,18 @@ function Counter({ request, onClose, token }: Props) {
                           Earn {short} more {short === 1 ? 'coin' : 'coins'} to unlock.
                         </Text>
                       ) : (
-                        <Action
-                          disabled={busy}
-                          label={`Buy for ${badge.price} coins`}
-                          act={() =>
-                            send({ kind: 'buy', itemId: badge.id, expectedPrice: badge.price })
-                          }
-                        />
+                        <>
+                          <Text style={s.kicker}>
+                            {view.balance - badge.price} left after purchase
+                          </Text>
+                          <Action
+                            disabled={busy}
+                            label={`Buy for ${badge.price} coins`}
+                            act={() =>
+                              send({ kind: 'buy', itemId: badge.id, expectedPrice: badge.price })
+                            }
+                          />
+                        </>
                       )}
                     </View>
                   )}
@@ -377,6 +472,8 @@ const s = StyleSheet.create({
   note: { fontSize: 15, color: ink },
   copy: { flexGrow: 1, flexBasis: 110, gap: 5 },
   light: { color: paper, fontSize: 16 },
+  preview: { padding: 9 },
+  guide: { color: '#bdd1d8', fontSize: 14 },
   refresh: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   tabs: {
     backgroundColor: '#243e50',
@@ -411,7 +508,7 @@ const s = StyleSheet.create({
     borderColor: paper,
   },
   option: { padding: 8, gap: 6, alignItems: 'center', flexGrow: 1 },
-  art: { height: 62, justifyContent: 'center' },
+  art: { minHeight: 62, maxWidth: '100%', justifyContent: 'center' },
   center: { textAlign: 'center', maxWidth: '100%' },
   tag: {
     marginTop: 'auto',
@@ -423,7 +520,7 @@ const s = StyleSheet.create({
   },
   name: { fontFamily: 'Slab', fontSize: 17, color: ink },
   kicker: { fontSize: 13, fontWeight: '800', color: '#314856' },
-  detail: { padding: 6, paddingTop: 2 },
+  detail: { padding: 6, paddingTop: 2, gap: 5, alignItems: 'center' },
   action: {
     ...actionTarget,
     alignSelf: 'center',
