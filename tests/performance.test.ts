@@ -4,7 +4,7 @@ import { api } from '../apps/api/src/http.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { connect } from '../apps/api/src/pool.ts';
-import type { Inbox } from '@fimb/contracts';
+import type { GroupInfo, HomeFeed, Inbox } from '@fimb/contracts';
 import budget from '../scripts/budgets.json' with { type: 'json' };
 
 const url = process.env.TEST_DATABASE_URL;
@@ -66,4 +66,55 @@ test('bound SQL work and payload for an eight-player inbox', { skip: !url }, asy
   t.diagnostic(
     `Largest inbox ${bytes} bytes. Local p95 ${durations.sort((a, b) => a - b)[47].toFixed(2)} ms`,
   );
+});
+
+// A one-query dashboard can still regress by shipping too much per circle.
+// Use the real API to populate all 64 seats and every pending hand.
+test('bound dashboard bytes and statements at maximum page size', { skip: !url }, async (t) => {
+  if (!url) throw new Error('Test DB required');
+  const pool = connect(url, 2);
+  t.after(() => pool.end());
+  await migrate(pool);
+  let queries = 0;
+  const app = api(postgres(pool, () => queries++));
+  async function send<T>(path: string, token: string, body?: unknown): Promise<T> {
+    const response = await app.request(`/v1/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.ok(response.ok, path);
+    return (await response.json()) as T;
+  }
+  const { token } = await send<{ token: string }>('sessions', '', { name: 'Host' });
+  const first = (await send<HomeFeed>('home', token)).games[0];
+  for (let i = 0; i < 8; i++) {
+    const { invite, circleId } = i
+      ? await send<GroupInfo>('groups', token, { title: `Group ${i}` })
+      : { invite: first.inbox.invite, circleId: first.circleId };
+    const players = [token];
+    for (let j = 1; j < 8; j++) {
+      players.push(
+        (await send<{ token: string }>('sessions', '', { name: `Guest ${j}`, invite })).token,
+      );
+    }
+    const view = await send<Inbox>('inbox', players[1]);
+    for (const [index, seat] of view.seats.entries()) {
+      await send(`games/${circleId}/moves`, players[index], {
+        kind: 'post',
+        seat: seat.id,
+        index: 0,
+      });
+    }
+  }
+  queries = 0;
+  const page = await send<HomeFeed>('home?limit=8', token);
+  assert.equal(queries, budget.inboxQueries);
+  assert.equal(page.games.length, 8);
+  for (const game of page.games)
+    assert.equal(game.inbox.seats.filter((s) => s.turn.kind === 'answer').length, 7);
+  const bytes = Buffer.byteLength(JSON.stringify(page));
+  t.diagnostic(`Eight full groups with 56 pending hands: ${bytes} bytes, ${queries} statement`);
+  assert.ok(bytes <= budget.homePageBytes, `Dashboard is ${bytes} bytes`);
+  assert.equal(pool.waitingCount, 0);
 });

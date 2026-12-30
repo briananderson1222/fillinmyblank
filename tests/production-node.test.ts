@@ -21,7 +21,7 @@ test('plain Node starts the deployed API module graph', { timeout: 20000 }, asyn
   for await (const line of lines) {
     const match = /^API listening (\d+) /.exec(line);
     if (!match) continue;
-    const response = await fetch('http://127.0.0.1:' + match[1] + '/health', {
+    const response = await fetch(`http://127.0.0.1:${match[1]}/health`, {
       signal: AbortSignal.timeout(5000),
     });
     assert.equal(response.status, 200);
