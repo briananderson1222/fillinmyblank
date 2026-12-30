@@ -17,8 +17,7 @@ export interface HomeFeatureProps {
   openGame: (circleId: string, seatId?: string) => void;
 }
 
-export type Feature =
-  'social' | 'daily' | 'rewards' | 'highlights' | 'shop' | 'matching' | 'activity';
+export type Feature = Exclude<import('./routes').Destination, 'home' | 'profile' | 'turn'>;
 
 export const features: Partial<
   Record<

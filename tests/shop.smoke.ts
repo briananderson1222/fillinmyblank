@@ -44,6 +44,7 @@ export default function Fixture(){
 
   const playerId = crypto.randomUUID();
   let now = Date.now();
+  let gate: Promise<void> | undefined;
   let claims = 0;
   let loseReply = false;
   const service = shopService(
@@ -60,13 +61,14 @@ export default function Fixture(){
   );
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width: 320, height: 740 },
     reducedMotion: 'reduce',
   });
+  const page = await context.newPage();
   let fail = false;
   const dist = resolve(cwd, 'dist');
-  await page.route('**/*', async (route) => {
+  await context.route('**/*', async (route) => {
     const r = route.request(),
       url = new URL(r.url());
     if (url.origin !== 'https://local.test') return route.abort();
@@ -79,6 +81,7 @@ export default function Fixture(){
       });
       if (r.method() === 'POST' && r.postDataJSON().kind === 'gift') {
         claims++;
+        await gate;
         if (loseReply) return route.abort();
       }
       return route.fulfill({
@@ -140,21 +143,16 @@ export default function Fixture(){
   await btn('Remove').click();
   await btn('Card backs').click();
   await expect(btn('Pool party, Equipped')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('https://local.test/');
+  await expect(other.getByRole('button', { name: /^Claim / })).toBeEnabled();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const claim = btn(/^Claim [1-3] Laugh Coin/);
   const coins = Number((await claim.innerText()).match(/[1-3]/)?.[0]);
   let finish!: () => void;
-  const gate = new Promise<void>((resolve) => {
+  gate = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  await page.route(
-    '**/v1/shop',
-    async (route) => {
-      await gate;
-      await route.fallback();
-    },
-    { times: 1 },
-  );
   // Repeated clicks before React can render the disabled state.
   await claim.evaluate((element) => {
     for (let n = 0; n < 6; n++) (element as HTMLElement).click();
@@ -167,6 +165,10 @@ export default function Fixture(){
   finish();
   await expect(page.getByText(/added · Next gift at/)).toBeVisible();
   await expect(burst).toHaveCount(coins);
+  await expect(other.getByText(/Already claimed · Next gift at/)).toBeVisible();
+  await expect(other.getByRole('button', { name: /^Claim / })).toHaveCount(0);
+  await expect(other.getByTestId('gift-coin')).toHaveCount(0);
+  await other.close();
   expect(claims).toBe(1);
   await expect(page.getByText(/Next gift at/)).toHaveCount(1);
   await expect(btn(/^Claim /)).toHaveCount(0);

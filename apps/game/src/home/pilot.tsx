@@ -136,27 +136,8 @@ export function History({ feed, token, initialCircle }: Props) {
   );
 }
 
-export function Awards(props: Props) {
-  const [dailyPlayer, setDailyPlayer] = useState<string>();
-  if (dailyPlayer === props.feed.profile.id)
-    return <Daily {...props} returnToRewards={() => setDailyPlayer(undefined)} />;
-  return (
-    <AwardsPage
-      key={props.feed.profile.id}
-      {...props}
-      daily={() => setDailyPlayer(props.feed.profile.id)}
-    />
-  );
-}
-
-function AwardsPage({
-  token,
-  feed,
-  reduce,
-  openGame,
-  daily,
-  visit,
-}: Props & { daily: () => void }) {
+export function Awards({ token, feed, reduce, openGame, visit }: Props) {
+  const daily = () => visit?.('daily');
   const [revision, refreshed] = useState(0);
   const [profile, setProfile] = useState<ProfileRewards>();
   const [error, setError] = useState('');
@@ -298,6 +279,7 @@ function Wallet({ token, visit }: Pick<Props, 'token' | 'visit'>) {
         <Tool
           label={shop.gift && !shop.gift.claimed ? 'Open daily gift' : 'Visit shop'}
           symbol="gift"
+          color={ink}
           fallback="★"
           act={() => visit('shop')}
         />

@@ -5,8 +5,6 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   Animated,
   AppState,
-  BackHandler,
-  Keyboard,
   PanResponder,
   Platform,
   Pressable,
@@ -32,18 +30,13 @@ import { Extras } from './shortcuts';
 import { BotStart } from '../matching/BotStart';
 import { Guide } from '../guide';
 import { Button, SeatPanel, Tool, s } from './play';
-import { features, type Feature } from './features';
+import { features } from './features';
+import { useNavigation } from './use-navigation';
+import type { Destination } from './routes';
 import { type Seat, type Target, canJudge, turns, nextTurn, waitingOn } from './feed';
 import type { useSession } from './use-session';
 
 const shortcuts = ['social', 'daily', 'rewards'] as const;
-
-type Place =
-  | 'home'
-  | 'profile'
-  | 'delete'
-  | Feature
-  | { circleId: string; seatId?: string; safety?: true; invites?: true };
 
 function Section({ title }: { title: string }) {
   return (
@@ -185,10 +178,12 @@ function Arrival({
   reduce,
   children,
   onBack,
+  reverse,
 }: {
   reduce: boolean;
   children: ReactNode;
   onBack?: () => void;
+  reverse: boolean;
 }) {
   const [drag] = useState(() => new Animated.Value(0));
   useEffect(() => () => drag.stopAnimation(), [drag]);
@@ -218,13 +213,21 @@ function Arrival({
           onPanResponderTerminate: reset,
         })
       : undefined;
-  const progress = useEntrance(!reduce, 180);
-  const translateY = progress.interpolate({ inputRange: [0, 0.7, 1], outputRange: [10, -1, 0] });
+  const progress = useEntrance(!reduce, reverse ? 165 : 210);
+  const slide = progress.interpolate({
+    inputRange: [0, 0.45, 1],
+    outputRange: reverse ? [-26, -5, 0] : [38, 8, 0],
+  });
+  const opacity = progress.interpolate({ inputRange: [0, 0.65, 1], outputRange: [0.4, 1, 1] });
   return (
     <Animated.View
       {...edge?.panHandlers}
       onAccessibilityEscape={onBack}
-      style={[styles.stack, !reduce && { transform: [{ translateY }, { translateX: drag }] }]}
+      testID="page-transition"
+      style={[
+        styles.stack,
+        !reduce && { opacity, transform: [{ translateX: Animated.add(slide, drag) }] },
+      ]}
     >
       {children}
     </Animated.View>
@@ -321,6 +324,8 @@ function JoinGroup({
 }
 
 export function Dashboard({
+  link,
+  consume,
   resumeMatching,
   setMatchingGuest,
   feed,
@@ -333,6 +338,8 @@ export function Dashboard({
   rail,
   avatar,
 }: {
+  link: Destination | undefined;
+  consume: () => void;
   resumeMatching: boolean;
   setMatchingGuest: (id?: string) => void;
   feed: HomeFeed;
@@ -355,9 +362,12 @@ export function Dashboard({
   const [photo, setPhoto] = useState<string>();
   useEffect(() => setPhoto(restorePortrait(owner)), [owner]);
   const [savingAvatar, setSavingAvatar] = useState(false);
-  const [historyGroup, setHistoryGroup] = useState<string>();
-  const [place, setPlace] = useState<Place>(
-    resumeMatching && owner && feed.pilot?.matching && !feed.pilot.bots ? 'matching' : 'home',
+  const { place, historyGroup, navigate, back, backLabel, home, reverse } = useNavigation(
+    feed,
+    top,
+    !!(resumeMatching && owner && feed.pilot?.matching && !feed.pilot.bots),
+    link,
+    consume,
   );
   const needsLink = place === 'matching' && feed.quickPlayRequiresLink;
   useEffect(() => {
@@ -371,12 +381,6 @@ export function Dashboard({
   }, [drafts, feed]);
   const { pending, operation, busy, play, refresh } = session;
   const sync = useCallback(() => refresh(true), [refresh]);
-  function navigate(next: Place) {
-    if (Platform.OS !== 'web') Keyboard.dismiss();
-    if (next !== 'highlights') setHistoryGroup(undefined);
-    setPlace(next);
-    top();
-  }
   useActivityPush(feed.pilot ? token : undefined, () => navigate('activity'));
   function openGame(circleId: string, seatId?: string) {
     navigate({ circleId, seatId });
@@ -384,17 +388,6 @@ export function Dashboard({
   function openSeat(game: HomeGame, seat: Seat) {
     openGame(game.circleId, seat.mine ? undefined : seat.id);
   }
-  const back = () => navigate('home');
-  useEffect(() => {
-    if (place === 'home') return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setPlace('home');
-      top();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [place, top]);
-
   const { judging, hands, results } = turns(feed.games);
   const waiting = waitingOn(feed.games);
   const ready = [...judging, ...hands];
@@ -524,7 +517,12 @@ export function Dashboard({
       />
     ) : undefined;
   return frame(
-    <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
+    <Arrival
+      key={key}
+      reverse={reverse}
+      reduce={reduce}
+      onBack={place !== 'home' && !busy ? back : undefined}
+    >
       {needsLink && <QuickPlayLink session={session} />}
       {Screen && !needsLink && (
         <Screen
@@ -552,11 +550,11 @@ export function Dashboard({
               id={game.circleId}
               owner={game.inbox.seats[0]?.mine}
               invite={game.inbox.invite}
-              back={back}
+              back={home}
             />
           </View>
         ) : game && safety ? (
-          <GroupControls game={game} session={session} back={back} />
+          <GroupControls game={game} session={session} back={home} />
         ) : game && seat ? (
           <>
             <SeatPanel
@@ -605,10 +603,7 @@ export function Dashboard({
                   label="See winning moments"
                   symbol="crown.fill"
                   fallback="★"
-                  act={() => {
-                    setHistoryGroup(game.circleId);
-                    navigate('highlights');
-                  }}
+                  act={() => navigate('highlights', game.circleId)}
                 />
               )}
               {game.mode === 'friends' && (
@@ -635,11 +630,7 @@ export function Dashboard({
           </Text>
         ))}
       {place === 'delete' && (
-        <DeleteAccount
-          session={session}
-          name={feed.profile.name}
-          cancel={() => navigate('profile')}
-        />
+        <DeleteAccount session={session} name={feed.profile.name} cancel={back} />
       )}
       {place === 'profile' && (
         <>
@@ -710,8 +701,8 @@ export function Dashboard({
             session={session}
             token={token}
             feed={feed}
-            back={back}
-            join={<JoinGroup session={session} joined={back} />}
+            back={home}
+            join={<JoinGroup session={session} joined={home} />}
             openGame={openGame}
             safety={(circleId) => navigate({ circleId, safety: true })}
             remove={() => navigate('delete')}
@@ -908,6 +899,7 @@ export function Dashboard({
     <Navigation
       photo={place === 'home' && owner ? photo : undefined}
       profile={place === 'home' ? { ...feed.profile, avatar: avatar.value } : undefined}
+      backLabel={backLabel}
       action={place === 'home' ? () => navigate('profile') : back}
       title={
         place === 'profile'

@@ -39,3 +39,9 @@ PRs compare budgets to their base commit, and CI enforces absolute limits. Reduc
 
 
 The rewards projection reads totals, this week and the most recent play run in one SQL statement. CI checks both a new player and a decade of weekly records against the same byte and query limits. The route also authenticates and may settle up to eight pending events, which have separate costs. Keep the shop and rankings out of the turn read. Home joins only the viewer’s equipped sidekick and frame through the wallet primary key.
+
+## Game links and history
+
+The game host serves the Expo shell at `/`, `/profile`, `/friends`, `/daily`, `/rewards`, `/shop`, `/activity`, `/moments`, `/play` and `/turn`. Keep the Android manifest and iOS site association in sync with these destinations. The root stays in the browser. Invites use the separate `/join` fragment handler. A same-tab identity return can restore a public destination after authentication.
+
+A fresh `/turn` opens the viewer’s next available turn, with judging first. If no turn is ready or a feature is unavailable, open the inbox. Never act on a hand, join a queue or claim a gift on navigation. Browser history stores a depth and a public return path. Exact seats, group filters and private actions stay in the current dashboard’s memory. Next turn replaces the table entry so Back can leave the table in one step. Back and Forward use directional motion unless the player prefers reduced motion.

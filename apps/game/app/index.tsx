@@ -37,7 +37,7 @@ export default function Home() {
   const [game, setGame] = useState(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const top = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
-  const { pending, dismiss, resume } = useInvitation(deleting, top);
+  const { pending, dismiss, resume, link, consume } = useInvitation(deleting, top);
   const session = useSession(resume);
   const { guest, error, operation, busy, refresh, soloGame, exitPractice } = session;
   // Linking rotates the token and briefly unmounts Dashboard. Keep this visit in memory only.
@@ -256,6 +256,8 @@ export default function Home() {
     return (
       <Dashboard
         key={view.profile.id}
+        link={link}
+        consume={consume}
         resumeMatching={matchingGuest === view.profile.id}
         setMatchingGuest={setMatchingGuest}
         session={session}

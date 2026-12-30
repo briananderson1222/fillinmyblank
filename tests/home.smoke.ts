@@ -1,4 +1,5 @@
 import { MemoryShop, shopService } from '../apps/api/src/shop/index.ts';
+import { destination } from '../apps/game/src/home/routes.ts';
 import { test, type TestContext } from 'node:test';
 import { resolve, sep } from 'node:path';
 import { chromium, expect, type Page, type Route } from '@playwright/test';
@@ -81,7 +82,10 @@ async function browserFixture(
         });
       return handle(route, url);
     }
-    const path = resolve(root, url.pathname.slice(1) || 'index.html');
+    const path = resolve(
+      root,
+      url.pathname === '/join' || destination(url.pathname) ? 'index.html' : url.pathname.slice(1),
+    );
     if (url.origin !== gameOrigin || !path.startsWith(root + sep)) return route.abort();
     return route.fulfill({ path });
   });
@@ -640,7 +644,6 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   // A saved profile beats a stale fallback and a new account inherits neither.
   await page.evaluate(() => sessionStorage.setItem('fimb.avatar.v1.player', 'miso'));
   await page.reload();
-  await button(page, /Profile & invites/).click();
   await expect(page.getByText('Your avatar · Sunny')).toBeVisible();
   account = { id: 'two', name: 'Bea', avatar: 'unknown' };
   await button(page, 'Refresh games').click();
@@ -972,7 +975,7 @@ test('linked photo is cropped locally, reversible, absent from ballots and remov
   await expect(button(page, 'Choose photo')).toHaveCount(0);
   feed.profile.provider = 'email';
   await page.reload();
-  await open();
+  await expect(page).toHaveURL(/\/profile$/);
   await expect(page.getByText('Photo · This device only · Current tab')).toBeVisible();
   const jpg = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -1042,7 +1045,7 @@ test('linked photo is cropped locally, reversible, absent from ballots and remov
   await choose();
   await button(page, 'Use photo').click();
   expect(requests.filter((request) => !request.includes('/v1/activity/'))).toEqual([]);
-  await page.reload();
+  await page.goto('https://game.fillinmyblank.com/');
   await expect(button(page, /Profile & invites/).locator('img')).toHaveJSProperty(
     'naturalWidth',
     192,
@@ -1092,7 +1095,7 @@ test('portrait cache rejects a different owner or external URL and clears on ver
       (data) => sessionStorage.setItem('fimb.portrait.v1', JSON.stringify(data)),
       record,
     );
-    await page.reload();
+    await page.goto('https://game.fillinmyblank.com/');
     await button(page, /Profile & invites/).click();
     if (record.photo !== photo || record.owner !== profile.id) {
       await expect(button(page, 'Choose photo')).toBeVisible();
@@ -1110,4 +1113,43 @@ test('portrait cache rejects a different owner or external URL and clears on ver
   await button(page, 'Delete account').click();
   await expect(page.getByText('Account permanently deleted.')).toBeVisible();
   expect(await stored()).toBeNull();
+});
+
+test('game links, back, forward and reload preserve the destination without exposing a seat', async (t) => {
+  const table = game('private-circle', 'Private table', true);
+  const page = await browserFixture(t, async (route, url) => {
+    expect(route.request().method()).toBe('GET');
+    if (url.pathname === '/v1/identity') return reply(route, { providers: [] });
+    return reply(route, { profile, games: [table] });
+  });
+  const root = 'https://game.fillinmyblank.com';
+  await button(page, 'Play next').click();
+  await expect(page).toHaveURL(root + '/turn');
+  await button(page, 'a marching band').click();
+  await button(page, 'Group safety').click();
+  await expect(page).toHaveURL(root + '/profile');
+  await expect(button(page, 'Back to game')).toBeVisible();
+  await page.goBack();
+  await expect(button(page, 'a marching band')).toHaveAttribute('aria-pressed', 'true');
+  await page.goForward();
+  await button(page, 'Back to game').click();
+  await expect(page).toHaveURL(root + '/turn');
+  await expect(page.getByTestId('page-transition')).toHaveCSS('transform', 'none');
+  await button(page, 'Next turn').click();
+  await expect(button(page, card)).toBeVisible();
+  expect(await page.evaluate(() => history.state)).toEqual({ fimb: 1, from: '/' });
+  await page.goBack();
+  await expect(page).toHaveURL(root + '/');
+  await page.goForward();
+  await expect(button(page, card)).toBeVisible();
+  await page.reload();
+  await expect(button(page, 'a marching band')).toBeVisible();
+  await expect(page).toHaveTitle('Game · Fill in my Blank');
+  await page.goto(root + '/profile');
+  await expect(button(page, 'Save avatar')).toBeVisible();
+  await button(page, 'All games').click();
+  await expect(page).toHaveURL(root + '/');
+  await page.goto(root + '/play');
+  await expect(button(page, 'Play next')).toBeVisible();
+  await expect(page).toHaveURL(root + '/');
 });

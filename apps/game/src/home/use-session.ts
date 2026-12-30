@@ -51,6 +51,19 @@ export function useSession(onInvite: (code: string) => void) {
   const pages = useRef<string[]>([]);
 
   const publish = useCallback((next?: Guest) => {
+    const old = current.current?.view;
+    const view = next?.view;
+    if (
+      Platform.OS === 'web' &&
+      old &&
+      'games' in old &&
+      (!next || (view && 'games' in view && old.profile.id !== view.profile.id)) &&
+      !location.search
+    ) {
+      // Never reopen another player's current page after sign-out or an account switch.
+      history.replaceState(null, '', '/');
+      document.title = 'Fill in my Blank';
+    }
     current.current = next;
     if (next) setDeleted(false);
     setGuest(next);
