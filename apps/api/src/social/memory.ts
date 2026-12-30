@@ -38,7 +38,10 @@ export class Memory implements Store {
   private invites = new Map<string, string>();
   private codes = new Map<string, Player>();
   private pairs = new Map<string, Relation>();
-  constructor(private record?: (facts: GameEvent[]) => void) {}
+  private readonly record?: (facts: GameEvent[]) => void;
+  constructor(record?: (facts: GameEvent[]) => void) {
+    this.record = record;
+  }
   private actor(digest: string) {
     return human(this.sessions.get(digest));
   }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { HomeGame } from '../home.ts';
-import { move, type Result } from '../index';
+import { move, type Result } from '../index.ts';
 
 export const matchingCommand = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('optIn'), botFill: z.boolean() }),
