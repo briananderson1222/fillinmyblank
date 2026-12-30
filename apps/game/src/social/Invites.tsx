@@ -85,7 +85,7 @@ export function ShareInvite({
       {showCode && !web && (
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ expanded: revealed }}
+          aria-expanded={revealed}
           style={styles.toggle}
           onPress={() => reveal(!revealed)}
         >

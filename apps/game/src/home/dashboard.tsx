@@ -67,7 +67,7 @@ function Stack<T>({
       {items.length > limit && (
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ expanded: all }}
+          aria-expanded={all}
           onPress={() => setAll(!all)}
           style={({ pressed }) => [styles.expand, pressed && styles.pressed]}
         >

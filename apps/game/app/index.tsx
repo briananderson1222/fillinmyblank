@@ -452,15 +452,25 @@ export default function Home() {
       )}
       {guest?.solo && (
         <>
-          <Text style={s.light}>
-            Exiting deletes only this practice game and its score. Your other games are unaffected.
-          </Text>
-          <Button
-            title="Exit practice & delete game"
-            act={exitPractice}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Exit practice & delete game"
             disabled={busy}
-            color={paper}
-          />
+            onPress={exitPractice}
+            style={({ pressed }) => ({
+              minHeight: 52,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: pressed || busy ? 0.55 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 15, fontWeight: '600', color: '#ffc1b3' }}>
+              Exit practice &amp; delete game
+            </Text>
+            <Text style={{ color: '#c4dadb', fontSize: 13, textAlign: 'center' }}>
+              Only this practice game and score are deleted.
+            </Text>
+          </Pressable>
         </>
       )}
     </>,

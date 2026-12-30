@@ -63,7 +63,7 @@ export function ProfileEditor({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Account & privacy"
-        accessibilityState={{ expanded: account }}
+        aria-expanded={account}
         disabled={session.busy}
         onPress={() => toggle('account')}
         style={({ pressed }) => [styles.account, pressed && styles.pressed]}
@@ -99,7 +99,7 @@ export function ProfileEditor({
               key={action}
               accessibilityRole="button"
               accessibilityLabel={label}
-              accessibilityState={{ expanded: active }}
+              aria-expanded={active}
               disabled={session.busy}
               onPress={() => toggle(action)}
               style={({ pressed }) => [

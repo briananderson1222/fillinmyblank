@@ -59,7 +59,7 @@ export function Guide() {
       <View style={s.links}>
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
+          aria-expanded={open}
           onPress={() => show(open ? undefined : 'guide')}
           style={s.help}
         >
@@ -67,7 +67,7 @@ export function Guide() {
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ expanded: settings }}
+          aria-expanded={settings}
           onPress={() => show(settings ? undefined : 'settings')}
           style={s.help}
         >
@@ -135,7 +135,7 @@ export function PracticeGuide({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Practice scores"
-          accessibilityState={{ expanded: scores }}
+          aria-expanded={scores}
           style={s.scoresButton}
           onPress={() => showScores(!scores)}
         >
