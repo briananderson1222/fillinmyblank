@@ -11,12 +11,17 @@ export const page = z.strictObject({
   cursor: identifier.optional(),
   limit: z.coerce.number().int().min(1).max(8).default(4),
 });
+export const avatarId = z.enum(['sprout', 'miso', 'sunny', 'pipkin']);
+export type AvatarId = z.infer<typeof avatarId>;
 export const profileEdit = z
   .strictObject({
     name: nickname.optional(),
     requests: z.boolean().optional(),
+    avatar: avatarId.optional(),
   })
-  .refine((body) => body.name !== undefined || body.requests !== undefined);
+  .refine(
+    (body) => body.name !== undefined || body.requests !== undefined || body.avatar !== undefined,
+  );
 export const groupCreate = z.strictObject({
   title: z
     .string()
@@ -38,6 +43,7 @@ export type FriendEdit = z.infer<typeof friendEdit>;
 export type Page = z.infer<typeof page>;
 export type ProfileEdit = z.infer<typeof profileEdit>;
 export interface Profile {
+  avatar?: AvatarId;
   id: string;
   name: string;
   requests: boolean;

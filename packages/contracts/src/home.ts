@@ -1,3 +1,4 @@
+import type { Profile } from './social.ts';
 import type { Inbox } from './index.ts';
 
 // The circle ID identifies a membership target. It never grants access.
@@ -11,7 +12,7 @@ export interface HomeGame {
 }
 export interface HomeFeed {
   pilot?: { matching: boolean };
-  profile: { id: string; name: string };
+  profile: Pick<Profile, 'id' | 'name' | 'avatar'>;
   games: HomeGame[];
   nextCursor?: string;
 }

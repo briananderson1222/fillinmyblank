@@ -36,7 +36,7 @@ import {
 export type RecordEvents = (tx: PoolClient, facts: GameEvent[]) => Promise<void>;
 const fields = 'c.id,c.title,c.mode,c.state AS circle,c.invite,c.expires::float8 AS expires';
 const actorSql =
-  'SELECT p.id,p.name,p.requests,p.practice FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1';
+  'SELECT p.id,p.name,p.requests,p.practice,p.avatar FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1';
 
 // All reads use bound values. Keep BEGIN, COMMIT and rollback visible to the query budget.
 export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEvents): Store {
@@ -216,10 +216,12 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       });
     },
     async home(digest, page, clock) {
-      const rows = await query<Group & { player: string; name: string; practice: boolean }>(
+      const rows = await query<
+        Group & Pick<Actor, 'name' | 'practice' | 'avatar'> & { player: string }
+      >(
         pool,
         `
-        SELECT p.id AS player,p.name,p.practice,${fields}
+        SELECT p.id AS player,p.name,p.practice,p.avatar,${fields}
         FROM sessions s JOIN players p ON p.id=s.player
         LEFT JOIN LATERAL (
           SELECT circle FROM memberships WHERE player=s.player AND circle > $2
@@ -230,7 +232,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       );
       const player = human(rows[0]);
       return feed(
-        { id: player.player, name: player.name },
+        { id: player.player, name: player.name, avatar: player.avatar },
         rows.filter((r) => r.id),
         page.limit,
         clock(),
@@ -278,15 +280,18 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         const [updated] = await query<Actor>(
           pool,
           `
-          UPDATE players p SET name=coalesce($2,p.name),requests=coalesce($3,p.requests)
+          UPDATE players p SET name=coalesce($2,p.name),requests=coalesce($3,p.requests),avatar=coalesce($4,p.avatar)
           FROM sessions s WHERE s.digest=$1 AND s.player=p.id AND NOT p.practice
-          RETURNING p.id,p.name,p.requests`,
-          [digest, patch.name, patch.requests],
+          RETURNING p.id,p.name,p.requests,p.avatar`,
+          [digest, patch.name, patch.requests, patch.avatar],
         );
-        if (updated) return updated;
+        if (updated) {
+          const { id, name, requests, avatar } = updated;
+          return { id, name, requests, ...(avatar && { avatar }) };
+        }
       }
-      const { id, name, requests } = await actor(pool, digest);
-      return { id, name, requests };
+      const { id, name, requests, avatar } = await actor(pool, digest);
+      return { id, name, requests, ...(avatar && { avatar }) };
     },
     async friends(digest, page) {
       const { id } = await actor(pool, digest);

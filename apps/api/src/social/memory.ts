@@ -138,8 +138,9 @@ export class Memory implements Store {
     const actor = this.actor(digest);
     actor.name = patch?.name ?? actor.name;
     actor.requests = patch?.requests ?? actor.requests;
-    const { id, name, requests } = actor;
-    return { id, name, requests };
+    if (patch?.avatar) actor.avatar = patch.avatar;
+    const { id, name, requests, avatar } = actor;
+    return { id, name, requests, ...(avatar && { avatar }) };
   }
   async friends(digest: string, page: Page) {
     const { id } = this.actor(digest);
