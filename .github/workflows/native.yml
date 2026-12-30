@@ -41,7 +41,13 @@ jobs:
           java-version: '21'
       - if: matrix.platform == 'android'
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - if: matrix.platform == 'ios'
+        run: |
+          if [[ "$(pod --version)" != '1.17.0' ]]; then
+            gem install --user-install --no-document cocoapods -v 1.17.0
+            echo "$(ruby -r rubygems -e 'puts Gem.user_dir')/bin" >> "$GITHUB_PATH"
+          fi
       - run: npm ci --no-fund
       - run: scripts/mobile/build.sh "${{ matrix.platform }}"
       - run: git diff --exit-code
