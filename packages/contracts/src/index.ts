@@ -92,3 +92,5 @@ export * from './diagnostics.ts';
 
 export * from './identity.ts';
 export type { RewardedClaim, RewardedStatus } from './ads.ts';
+
+export type { CatalogProposal } from './catalog.ts';

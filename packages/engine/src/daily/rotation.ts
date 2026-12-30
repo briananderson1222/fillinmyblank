@@ -1,4 +1,4 @@
-import { packs } from '../evergreen.ts';
+import { originalPacks as packs } from '../evergreen.ts';
 import { dailyStart, dayMs } from './competition.ts';
 
 // Edition 1, anchored to 2027-01-01 UTC. Explicit order so new packs cannot

@@ -40,6 +40,8 @@ The first read of a new round prunes older rounds and entries, retaining three d
 
 ## Evergreen catalog
 
+[Maintain evergreen prompts, answers and themed packs](catalog.md) with the offline catalog CLI.
+
 The original 24 prompts and 64 answers stay in House mix. The [16 themed packs](../packages/engine/src/packs) add 61 prompts and 246 answers each. The complete edition contains 1,000 prompts and 4,000 answers. Fourteen themes and House mix are free, for 878 prompts and 3,508 answers. The two shop themes are Scenic detour (`detour`) and Snow day (`snow-day`).
 
 Import `packCatalog` for metadata and `selectPacks(eligible)` for immutable server-side prompt and answer pools from `@fimb/engine`. For friend groups, pass the current authorized group pack IDs as the optional final argument to `join`, `playTurn` or `advance`. Supply the IDs returned by the shop for current members, never a raw product, a player-supplied choice or a cached entitlement. No grants are assumed. Unknown and repeated IDs add nothing. The host still needs to connect its entitlement lookup to those calls. Practice, matching and Daily use the free pool. Only free evergreen copy is eligible for public highlight sharing.

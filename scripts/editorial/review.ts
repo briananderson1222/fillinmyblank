@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { dailyCalendar, type DailyPack } from '@fimb/contracts';
 import { cardKey, dayMs, previewPack, dailyChallenge, dailyStart, safeLabel } from '@fimb/engine';
-import { packs } from '../../packages/engine/src/evergreen.ts';
+import { reservedCopy } from '../../packages/engine/src/evergreen.ts';
 import {
   DuplicateContent,
   editCalendar,
@@ -11,7 +11,7 @@ import {
   validatePacks,
 } from '../../apps/api/src/daily/calendar.ts';
 
-const evergreen = new Set(packs.flatMap((p) => [...p.prompts, ...p.answers]).map(cardKey));
+const evergreen = new Set(reservedCopy().map(cardKey));
 const end = (pack: DailyPack) => Math.min(pack.expiresAt, pack.endsAt);
 
 function checkCopy(pack: DailyPack) {
