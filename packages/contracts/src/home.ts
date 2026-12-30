@@ -12,7 +12,9 @@ export interface HomeGame {
 }
 export interface HomeFeed {
   pilot?: { matching: boolean };
-  profile: Pick<Profile, 'id' | 'name' | 'avatar'>;
+  profile: Pick<Profile, 'id' | 'name' | 'avatar'> & {
+    provider?: import('./identity.ts').Provider;
+  };
   games: HomeGame[];
   nextCursor?: string;
 }

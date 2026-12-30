@@ -1,4 +1,4 @@
-import type { Contact, ContactReport } from '@fimb/contracts';
+import type { Contact, ContactReport, Provider } from '@fimb/contracts';
 import {
   bucket,
   contactCase,
@@ -15,6 +15,7 @@ import { activityBatch } from './activity/events.ts';
 import type { GameEvent } from './events.ts';
 import type { FriendCommand, Store } from './store.ts';
 import {
+  SocialError,
   type Actor,
   type Clock,
   type Group,
@@ -277,12 +278,17 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
     },
     async home(digest, page, clock) {
       const rows = await query<
-        Group & Pick<Actor, 'name' | 'practice' | 'avatar'> & { player: string }
+        Group &
+          Pick<Actor, 'name' | 'practice' | 'avatar'> & {
+            player: string;
+            provider: Provider | null;
+          }
       >(
         pool,
         `
-        SELECT p.id AS player,p.name,p.practice,p.avatar,${fields}
+        SELECT p.id AS player,p.name,p.practice,p.avatar,i.provider,${fields}
         FROM sessions s JOIN players p ON p.id=s.player
+        LEFT JOIN identities i ON i.player=p.id
         LEFT JOIN LATERAL (
           SELECT circle FROM memberships WHERE player=s.player AND circle > $2
           ORDER BY circle LIMIT $3
@@ -292,7 +298,12 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       );
       const player = human(rows[0]);
       return feed(
-        { id: player.player, name: player.name, avatar: player.avatar },
+        {
+          id: player.player,
+          name: player.name,
+          avatar: player.avatar,
+          ...(player.provider ? { provider: player.provider } : {}),
+        },
         rows.filter((r) => r.id),
         page.limit,
         clock(),
@@ -434,17 +445,20 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       const [row] = await query(
         pool,
         `UPDATE sessions s SET recovery=$2 FROM players p
-        WHERE s.digest=$1 AND p.id=s.player AND NOT p.practice RETURNING p.id`,
+        WHERE s.digest=$1 AND p.id=s.player AND NOT p.practice AND NOT EXISTS (SELECT FROM identities WHERE player=p.id) RETURNING p.id`,
         [digest, hash],
       );
-      if (!row) await actor(pool, digest);
+      if (!row) {
+        await actor(pool, digest);
+        throw new SocialError(403, 'Use your linked sign-in to recover this profile.');
+      }
     },
     async recover(hash, digest) {
       const [row] = await query(
         pool,
         `
         UPDATE sessions SET digest=$2, recovery=NULL
-        WHERE recovery=$1 RETURNING player`,
+        WHERE recovery=$1 AND NOT EXISTS (SELECT FROM identities WHERE player=sessions.player) RETURNING player`,
         [hash, digest],
       );
       authenticated(row);

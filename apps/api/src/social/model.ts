@@ -175,6 +175,7 @@ export function feed(
       id: profile.id,
       name: profile.name,
       ...(profile.avatar && { avatar: profile.avatar }),
+      ...(profile.provider ? { provider: profile.provider } : {}),
     },
     games,
     nextCursor: rows.length > limit ? games.at(-1)?.circleId : undefined,

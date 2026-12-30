@@ -8,6 +8,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.fillinmyblank.game",
+      "usesAppleSignIn": true,
       "supportsTablet": false,
       "associatedDomains": ["applinks:fillinmyblank.com"],
       "infoPlist": {
@@ -134,6 +135,7 @@
       }
     },
     "plugins": [
+      "expo-apple-authentication",
       [
         "expo-notifications",
         {

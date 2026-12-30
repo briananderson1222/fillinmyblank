@@ -61,6 +61,7 @@ npm run ci
 
 ## Continue development
 
+- [Optional Apple and Google sign-in, configuration and verification](docs/identity.md)
 - [Product, original gameplay and feature threads](docs/product.md)
 - [Animated prototype](docs/design/prototype.html) — open the local HTML file for a simulated walkthrough.
 - [Architecture, query and cache policy](docs/architecture.md)
