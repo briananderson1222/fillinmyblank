@@ -4,6 +4,7 @@ export const rewardRules = {
   xp: { answered: 10, judged: 15, won: 50, reaction_received: 5, daily_completed: 100 },
   dailyLimit: { answered: 20, judged: 10, won: 5, reaction_received: 5, daily_completed: 1 },
   levelSize: 250,
+  dailyBlankCoins: 2,
   challenges: {
     daily: { kind: 'answered', goal: 'Answer three blanks', target: 3, coins: 5 },
     weekly: { kind: 'judged', goal: 'Crown three winners', target: 3, coins: 20 },
@@ -71,9 +72,18 @@ export function earnReward(
   const xp = rewardRules.xp[kind];
   const next = { ...days, [day]: { ...days[day], [kind]: count + 1 } };
   const previous = challenges(day, week, days);
-  const completed = challenges(day, week, next).filter(
-    (task, i) => task.progress === task.target && previous[i].progress < task.target,
-  );
+  const payouts =
+    kind === 'daily_completed'
+      ? [
+          {
+            period: 'daily_blank' as const,
+            coins: rewardRules.dailyBlankCoins,
+            resetsAt: (day + 1) * dayMs,
+          },
+        ]
+      : challenges(day, week, next).filter(
+          (task, i) => task.progress === task.target && previous[i].progress < task.target,
+        );
   // Incoming reactions and winning while away don't count as visits.
   const today = days[day];
   const active = kind === 'answered' || kind === 'judged' || kind === 'daily_completed';
@@ -87,7 +97,7 @@ export function earnReward(
     run: active && !visited ? extendRun(day, before, after) : undefined,
     // Even a change in score could identify an anonymous submission.
     score: kind === 'answered' || kind === 'daily_completed' ? 0 : xp,
-    completed,
+    payouts,
   };
 }
 

@@ -4,6 +4,8 @@ import { runBatch } from '../apps/api/src/drain.ts';
 import { test } from 'node:test';
 import type {
   ActivityFeed,
+  DailyFeed,
+  ShopView,
   Inbox,
   HomeFeed,
   MatchingView,
@@ -244,3 +246,51 @@ for (const early of [true, false])
       );
     },
   );
+
+test(
+  'Daily Blank credits once when the wallet retries after midnight and the event replays',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const midnight = Date.UTC(2026, 6, 1);
+    let now = midnight - 1;
+    const clock = () => now;
+    const app = pilot(pool, {}, false, clock);
+    let token = '';
+    async function call<T>(path: string, body?: unknown, status = 200) {
+      const response = await app.request(`/v1/${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, status, path);
+      return (await response.json()) as T;
+    }
+    token = (await call<Session>('sessions', { name: 'Indigo' }, 201)).token;
+    async function enter() {
+      const { today } = await call<DailyFeed>('daily');
+      assert.equal(today.turn.kind, 'enter');
+      await call('daily/moves', { kind: 'enter', round: today.id, card: today.turn.cards[0].id });
+    }
+    await enter();
+    // Fail the wallet write after the progression receipt commits.
+    await pool.query('ALTER TABLE shop_ledger ADD CONSTRAINT offline CHECK (amount <> 2)');
+    assert.equal((await call<ShopView>('shop')).balance, 0);
+    assert.equal((await call<ProfileRewards>('rewards')).xp, 100);
+    await pool.query('ALTER TABLE shop_ledger DROP CONSTRAINT offline');
+    now += 60_000;
+    await enter();
+    assert.equal((await call<ShopView>('shop')).balance, 4);
+    await pool.query("UPDATE activity_outbox SET due=0 WHERE channel='event'");
+    const drain = () => runBatch(pool, 'events', {}, clock, fetch);
+    assert.deepEqual(await drain(), { eventsClaimed: 2 });
+    assert.deepEqual(await drain(), { eventsClaimed: 0 });
+    assert.equal((await call<ShopView>('shop')).balance, 4);
+    assert.equal((await call<ProfileRewards>('rewards')).xp, 200);
+    const ledger = await pool.query('SELECT source_id FROM shop_ledger ORDER BY source_id');
+    assert.deepEqual(
+      ledger.rows.map(({ source_id }) => source_id.split(':').slice(-2).join(':')),
+      [`daily_blank:${midnight}`, `daily_blank:${midnight + 86_400_000}`],
+    );
+  },
+);

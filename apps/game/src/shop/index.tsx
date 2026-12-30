@@ -5,6 +5,7 @@ import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from
 import { gold, ink, mint, paper } from '../card-motion';
 import { Billing } from '../billing';
 import { RefreshIcon } from '../home/navigation';
+import { SymbolIcon } from '../home/system';
 import { useDismissOnBack } from '../feedback/back';
 import { ProfileBadge } from './badge';
 
@@ -49,6 +50,8 @@ function Counter({ request, onClose, token }: Props) {
   const [view, setView] = useState<ShopView>();
   const [tab, setTab] = useState<'equipped' | 'avatar' | 'cardBack'>('equipped');
   const [selected, setSelected] = useState<string>();
+  const [earning, setEarning] = useState(false);
+  useDismissOnBack(earning, () => setEarning(false));
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   useDismissOnBack(!!selected, () => setSelected(undefined));
@@ -131,14 +134,22 @@ function Counter({ request, onClose, token }: Props) {
         </Pressable>
       )}
       <View style={[s.hero, s.row]}>
-        <View style={s.copy}>
-          <Text accessibilityRole="header" style={s.title}>
-            Shop
-          </Text>
-          <Text style={s.balance}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: earning }}
+          onPress={() => setEarning(!earning)}
+          style={({ pressed }) => [s.earn, pressed && s.dim]}
+        >
+          <Text style={s.title}>
             {view ? `${view.balance} Laugh Coin${view.balance === 1 ? '' : 's'}` : 'Laugh Coins'}
           </Text>
-        </View>
+          <View style={s.hint}>
+            <Text style={s.label}>How to earn</Text>
+            <SymbolIcon name={earning ? 'chevron.up' : 'chevron.down'} color={ink} size={14}>
+              <View aria-hidden style={[s.chevron, earning && s.up]} />
+            </SymbolIcon>
+          </View>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Refresh"
@@ -148,10 +159,19 @@ function Counter({ request, onClose, token }: Props) {
         >
           <RefreshIcon color={ink} />
         </Pressable>
+        {earning && (
+          <View style={s.rules}>
+            <Text style={s.rule}>+2 · Enter Daily Blank</Text>
+            <Text style={s.rule}>+5 · Answer 3 blanks in a day</Text>
+            <Text style={s.rule}>+20 · Crown 3 winners in a week</Text>
+            <Text style={s.note}>
+              Practice and bot games don’t earn coins. Days reset at midnight UTC. Weeks start
+              Monday.
+            </Text>
+          </View>
+        )}
       </View>
-      <Text style={s.light}>
-        Dress up your Rewards page. Your profile picture and playing cards stay the same.
-      </Text>
+      <Text style={s.light}>These styles only appear on your Rewards page.</Text>
       <View style={s.tabs}>
         {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
           <Pressable
@@ -313,17 +333,21 @@ const s = StyleSheet.create({
     padding: 12,
     borderRadius: 18,
   },
-  title: { fontFamily: 'Slab', fontSize: 26, color: ink },
-  balance: {
-    alignSelf: 'flex-start',
-    backgroundColor: ink,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    color: paper,
-    fontSize: 15,
-    fontWeight: '900',
+  earn: { minHeight: 48, flexShrink: 1, alignItems: 'flex-start', gap: 4 },
+  title: { fontFamily: 'Slab', fontSize: 23, color: ink },
+  hint: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chevron: {
+    width: 8,
+    height: 8,
+    borderBottomWidth: 2,
+    borderRightWidth: 2,
+    borderColor: ink,
+    transform: [{ rotate: '45deg' }],
   },
+  up: { transform: [{ rotate: '225deg' }] },
+  rules: { width: '100%', gap: 5 },
+  rule: { fontSize: 16, fontWeight: '800', color: ink },
+  note: { fontSize: 15, color: ink },
   copy: { flexGrow: 1, flexBasis: 110, gap: 5 },
   light: { color: paper, fontSize: 16 },
   refresh: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },

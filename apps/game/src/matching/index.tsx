@@ -66,7 +66,10 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
               : seat.mine
                 ? 'Your blank'
                 : `${seat.owner}’s blank`;
-          const waiting = game.waiting || seat.turn.kind === 'collect' || seat.turn.kind === 'sent';
+          const waiting =
+            game.waiting ||
+            (seat.turn.kind === 'collect' && !seat.turn.canJudge) ||
+            seat.turn.kind === 'sent';
           return (
             <Panel key={game.circleId} title={title}>
               <Text style={s.body}>
@@ -82,7 +85,8 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                 title={
                   game.mode === 'party'
                     ? 'Open party'
-                    : seat.turn.kind === 'judge'
+                    : seat.turn.kind === 'judge' ||
+                        (seat.turn.kind === 'collect' && seat.turn.canJudge)
                       ? 'Choose a winner'
                       : seat.turn.kind === 'answer'
                         ? 'Play a card'
@@ -107,13 +111,8 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
         <BotCard
           solo={solo}
           busy={busy}
-          play={() =>
-            botGame
-              ? open(botGame)
-              : solo.circleId
-                ? refresh(solo.circleId)
-                : send({ kind: 'startBots' })
-          }
+          start={(botCount) => send({ kind: 'startBots', botCount })}
+          resume={() => (botGame ? open(botGame) : refresh(solo.circleId))}
         />
       )}
       {view.access !== 'bots' && (

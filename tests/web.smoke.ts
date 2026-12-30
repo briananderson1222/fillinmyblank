@@ -268,7 +268,7 @@ test('players can reconsider a pass and the judge can renew an unscored blank', 
 test('solo tutorial plays both roles, survives reload, and returns to a real guest safely', async (t) => {
   const { join, context } = await circle(t);
   const practice = async (p: Page) => {
-    await button(p, /Practice with 2 bots/).click();
+    await button(p, /Practice with 4 bots/).click();
     await expect(p.getByText(/SOLO PRACTICE/)).toBeVisible();
     await expect(p.getByText(/^Invite code/)).toHaveCount(0);
   };
@@ -276,6 +276,16 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await solo.goto('https://fillinmyblank.com/');
   await button(solo, /How to play/).click();
   await expect(solo.getByText('Everyone gets to judge')).toBeVisible();
+  const remove = button(solo, 'Remove a bot');
+  const add = button(solo, 'Add a bot');
+  await expect(button(solo, 'Practice with 4 bots')).toBeVisible();
+  for (let i = 0; i < 2; i++) await remove.click();
+  await expect(remove).toBeDisabled();
+  await expect(button(solo, 'Practice with 2 bots')).toBeVisible();
+  for (let i = 0; i < 5; i++) await add.click();
+  await expect(add).toBeDisabled();
+  await expect(button(solo, 'Practice with 7 bots')).toBeVisible();
+  for (let i = 0; i < 3; i++) await remove.click();
   await practice(solo);
   await expect(choices(solo)).toHaveCount(3);
   const scores = button(solo, 'Practice scores');
@@ -285,13 +295,13 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   expect(post && switcher && post.y + post.height < switcher.y).toBe(true);
   await scores.click();
   await expect(scores).toHaveAttribute('aria-expanded', 'true');
-  await expect(solo.getByText('★ 0', { exact: true })).toHaveCount(3);
+  await expect(solo.getByText('★ 0', { exact: true })).toHaveCount(5);
   await scores.click();
   await choices(solo).first().click();
   await button(solo, 'Post my blank').click();
-  await expect(choices(solo)).toHaveCount(2);
+  await expect(choices(solo)).toHaveCount(4);
   await solo.reload();
-  await expect(choices(solo)).toHaveCount(2);
+  await expect(choices(solo)).toHaveCount(4);
   await choices(solo).first().click();
   await button(solo, 'Crown a winner').click();
   await expect(solo.getByText(/BOT won!/)).toBeVisible();
@@ -318,11 +328,11 @@ test('a horizontal pull previews once, Undo clears the pick, and a failed verdic
   const page = await context.newPage();
   await page.setViewportSize({ width: 960, height: 900 });
   await page.goto('https://fillinmyblank.com/');
-  await button(page, /Practice with 2 bots/).click();
+  await button(page, /Practice with 4 bots/).click();
   const first = choices(page).first();
   await first.click();
   await button(page, 'Post my blank').click();
-  await expect(page.getByText('2 anonymous replies')).toBeVisible();
+  await expect(page.getByText('4 anonymous replies')).toBeVisible();
   const moves: unknown[] = [];
   await page.route('**/v1/moves', async (route) => {
     moves.push(route.request().postDataJSON());

@@ -82,6 +82,14 @@ export default function Fixture(){
   });
   await page.goto('https://local.test/');
   const btn = (name: string | RegExp) => page.getByRole('button', { name });
+  const earn = btn(/0 Laugh Coins.*How to earn/);
+  await earn.click({ timeout: 5000 });
+  await expect(page.getByText('+2 · Enter Daily Blank')).toBeVisible();
+  await expect(page.getByText('+5 · Answer 3 blanks in a day')).toBeVisible();
+  await expect(page.getByText('+20 · Crown 3 winners in a week')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await earn.click();
+  await expect(page.getByText('+2 · Enter Daily Blank')).toHaveCount(0);
   await btn(/Mint condition/).click({ timeout: 5000 });
   await expect(page.getByText('Earn 5 more coins to unlock.')).toBeVisible();
   await service.award(playerId, 5, '1');

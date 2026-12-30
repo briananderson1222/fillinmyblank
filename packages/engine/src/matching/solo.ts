@@ -16,7 +16,7 @@ export type BotCareer = {
   table?: { id: string; circle: Circle };
 };
 
-// A private table shares practice's deck and two distinct text preferences.
+// A persistent table shares practice's deck and characters.
 // No bot gets a session, a player row, an event, or a human leaderboard entry.
 export function botTable(
   career: BotCareer,
@@ -32,7 +32,8 @@ export function botTable(
     if (!current || command.kind === 'rematchBots') {
       const circle = empty();
       join(circle, actor, 'You', random);
-      startPractice(circle, random);
+      const count = command.kind === 'startBots' ? command.botCount : current?.circle.bots?.length;
+      startPractice(circle, random, count);
       career.table = { id: random.id(), circle };
     }
   } else if (command) {

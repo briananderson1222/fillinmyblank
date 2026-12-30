@@ -60,7 +60,7 @@ export type Group = {
 export type Membership = Group & { player: string };
 export type Entry = {
   session: string;
-  guest?: { name: string; practice?: true };
+  guest?: { name: string; practice?: true; botCount?: number };
   invite?: string;
   offer?: string;
   friends?: string[];
@@ -69,6 +69,8 @@ export type Entry = {
 };
 export type GroupAction = 'allowLines' | 'hideLines' | 'read' | 'rotate' | 'revoke' | 'leave';
 export type Clock = () => number;
+// Builds before the picker promise Pip and Dot and send no count.
+export const legacyBotCount = 2;
 export const week = 604800000;
 export function newGroup(entry: Entry, now: number): Group {
   return {
@@ -101,7 +103,7 @@ export function admit(
   checkLabel(name);
   if (!entry.invite) checkLabel(group.title);
   join(group.circle, actor.id, name, random, eligible);
-  if (actor.practice) startPractice(group.circle, random);
+  if (actor.practice) startPractice(group.circle, random, entry.guest?.botCount ?? legacyBotCount);
   return group;
 }
 export function info(group: Group, player: string, now: number): GroupInfo {

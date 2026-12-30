@@ -108,6 +108,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
       inbox.seats.some(
         ({ turn }) =>
           turn.kind === 'judge' ||
+          (turn.kind === 'collect' && turn.canJudge) ||
           turn.kind === 'answer' ||
           turn.kind === 'expired' ||
           (turn.kind === 'choose' && inbox.seats.length >= 3),
@@ -150,7 +151,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     '/',
     highlightsRouter(postgresHighlights(pool, friendsAccess(hash), recordActivity, clock)),
   );
-  app.route('/v1', shopRouter(shop, authenticate));
+  app.route('/v1', shopRouter(shop, authenticate, consume));
   app.route(
     '/v1/rewards',
     rewardsApi({

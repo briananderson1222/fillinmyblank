@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { botCount } from '../social.ts';
 import type { HomeGame } from '../home.ts';
 import { move, type Result } from '../index.ts';
 
 export const matchingCommand = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('startBots') }),
+  z.strictObject({ kind: z.literal('startBots'), botCount: botCount.optional() }),
   z.strictObject({ kind: z.literal('rematchBots'), circleId: z.uuid() }),
   z.strictObject({ kind: z.literal('moreBlocks'), after: z.uuid() }),
   z.strictObject({ kind: z.literal('unblock'), block: z.uuid() }),

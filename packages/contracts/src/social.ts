@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { minBotCount, maxBotCount } from './bots.ts';
+
+export const botCount = z.int().min(minBotCount).max(maxBotCount);
 
 export const nickname = z
   .string()

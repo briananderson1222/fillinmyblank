@@ -42,7 +42,7 @@ test(
         join(state, randomUUID(), name, random);
       const guest = state.players[0];
       const token = randomUUID() + randomUUID();
-      if (practice) startPractice(state, random);
+      if (practice) startPractice(state, random, 2);
       else
         playTurn(
           state,

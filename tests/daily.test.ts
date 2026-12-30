@@ -21,7 +21,7 @@ import {
 import { migrate } from '../apps/api/src/migrate.ts';
 import type { GameEvent } from '../apps/api/src/events.ts';
 
-const players = Array.from({ length: 5 }, () => crypto.randomUUID());
+const players = Array.from({ length: 7 }, () => crypto.randomUUID());
 const random = { id: () => crypto.randomUUID(), index: () => 0 };
 const start = Date.UTC(2027, 0, 1);
 function fixture(store: DailyStore) {
@@ -42,8 +42,8 @@ function fixture(store: DailyStore) {
       },
     }),
   );
-  const send = (token: string, move?: unknown) =>
-    app.request(`/v1/daily${move ? '/moves' : ''}`, {
+  const send = (token: string, move?: unknown, live = true) =>
+    app.request(`/v1/daily${move ? '/moves' : ''}${live ? '?live=1' : ''}`, {
       method: move ? 'POST' : 'GET',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: move ? JSON.stringify(move) : undefined,
@@ -60,6 +60,8 @@ function fixture(store: DailyStore) {
       'seed',
       'packIds',
       'appearances',
+      '"expected":',
+      '"missed":',
       'entries',
       'votes',
       'playerId',
@@ -104,10 +106,26 @@ async function competition(store: DailyStore) {
     const response = responses.find((r) => r.ok);
     assert.ok(response);
     const view = (await response.json()) as DailyRound;
-    assert.deepEqual(view.turn, { kind: 'entered', card: card.text });
+    if (n < 2) assert.deepEqual(view.turn, { kind: 'entered', card: card.text });
+    else {
+      assert.equal(view.closesAt, start + 2 * dayMs);
+      assert.ok(view.turn.kind === 'vote');
+      assert.equal(view.turn.card, card.text);
+      assert.equal(view.turn.cards.length, 2);
+    }
     assert.deepEqual((await read(n)).today, view);
     assert.equal((await send(`session${n}`, { ...move, kind: 'vote' })).status, 409);
   }
+  const legacy = (await (await send('session2', undefined, false)).json()) as DailyFeed;
+  assert.deepEqual(legacy.today.turn, { kind: 'entered', card: answers[2].text });
+  assert.equal(legacy.today.closesAt, start + dayMs);
+  const early = { kind: 'vote', round, card: answers[1].id, ballotSize: 2 };
+  assert.equal((await send('session0', { ...early, ballotSize: undefined })).status, 409);
+  assert.equal((await send('session0', { ...early, ballotSize: 7 })).status, 400);
+  assert.equal((await send('session0', { ...early, card: answers[0].id })).status, 409);
+  const race = await Promise.all([send('session0', early), send('alias0', early)]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual((await read(0)).today.turn, { kind: 'voted', card: answers[0].text });
   const late = (await read(3)).today.turn;
   assert.ok(late.kind === 'enter');
   set(start + dayMs);
@@ -121,6 +139,11 @@ async function competition(store: DailyStore) {
     const { ballot, today, result } = await read(n);
     assert.equal(result, undefined);
     assert.notEqual(today.id, round);
+    if (n === 0) {
+      assert.deepEqual(ballot?.turn, { kind: 'voted', card: answers[0].text });
+      assert.equal((await send('session0', early)).status, 409);
+      continue;
+    }
     assert.ok(ballot?.turn.kind === 'vote');
     assert.equal(ballot.id, round);
     const options = ballot.turn.cards;
@@ -133,11 +156,17 @@ async function competition(store: DailyStore) {
         .sort(),
     );
     for (const c of options) assert.deepEqual(Object.keys(c).sort(), ['id', 'text']);
-    const vote = { kind: 'vote', round, card: answers[n ? 0 : 1].id };
+    const vote = { kind: 'vote', round, card: answers[0].id };
     assert.equal((await send(`session${n}`, { ...vote, card: answers[n].id })).status, 409);
-    const pair = await Promise.all([send(`session${n}`, vote), send(`session${n}`, vote)]);
+    const oldFeed = (await (await send(`session${n}`, undefined, false)).json()) as DailyFeed;
+    assert.deepEqual(oldFeed.ballot, ballot);
+    assert.equal((await send(`session${n}`, vote)).status, 409);
+    const pair = await Promise.all([
+      send(`session${n}`, vote, false),
+      send(`session${n}`, vote, false),
+    ]);
     assert.deepEqual(pair.map((r) => r.status).sort(), [200, 409]);
-    assert.deepEqual((await read(n)).ballot?.turn, { kind: 'voted' });
+    assert.deepEqual((await read(n)).ballot?.turn, { kind: 'voted', card: answers[n].text });
   }
   set(start + 2 * dayMs - 1);
   assert.equal((await read(0)).result, undefined);
@@ -295,4 +324,95 @@ test('a known card outside the hand is rejected and a vote cannot target another
   assert.deepEqual(next, { card, voted: true });
   assert.equal(undealt.votes, 1);
   assert.equal(state.pool.find((c) => c.id === card)?.appearances, 0);
+});
+
+test('new choices invalidate stale ballots, duplicate replies do not, and only voters get early rankings', async () => {
+  const store = new DailyMemory();
+  const { read, send, set } = fixture(store);
+  const round = (await read(0)).today.id;
+  const answers: DailyCard[] = [];
+  const enter = async (n: number) => {
+    const { turn } = (await read(n)).today;
+    assert.ok(turn.kind === 'enter');
+    // Each of the first four can always choose something new from four cards.
+    const card = turn.cards.find((c) => !answers.some((a) => a.id === c.id)) ?? turn.cards[0];
+    answers.push(card);
+    assert.equal((await send(`session${n}`, { kind: 'enter', round, card: card.id })).status, 200);
+  };
+  for (let i = 0; i < 3; i++) await enter(i);
+  const stale = { kind: 'vote', round, card: answers[1].id, ballotSize: 2 };
+  assert.equal((await send('session0', stale)).status, 200);
+  await enter(3);
+  assert.equal((await send('session2', stale)).status, 409);
+  const updated = (await read(2)).today.turn;
+  assert.ok(updated.kind === 'vote');
+  assert.equal(updated.cards.length, 3);
+  assert.ok(updated.cards.some((c) => c.id === answers[3].id));
+  const duplicate = async (n: number) => {
+    const { turn } = (await read(n)).today;
+    assert.ok(turn.kind === 'enter');
+    const repeat = turn.cards.find((c) => answers.some((a) => a.id === c.id));
+    assert.ok(repeat);
+    const response = await send(`session${n}`, { kind: 'enter', round, card: repeat.id }, false);
+    assert.equal(response.status, 200);
+    assert.deepEqual(((await response.json()) as DailyRound).turn, {
+      kind: 'entered',
+      card: repeat.text,
+    });
+  };
+  await duplicate(4);
+  await duplicate(5);
+  assert.deepEqual((await read(2)).today.turn, updated);
+  for (let i = 1; i <= 4; i++) {
+    const { turn } = (await read(i)).today;
+    assert.ok(turn.kind === 'vote');
+    assert.ok(!('provisional' in turn));
+    const response = await send(`session${i}`, {
+      kind: 'vote',
+      round,
+      card: turn.cards[0].id,
+      ballotSize: 3,
+    });
+    assert.equal(response.status, 200);
+    const view = (await response.json()) as DailyRound;
+    assert.ok(view.turn.kind === 'voted');
+    assert.equal(!!view.turn.provisional, i === 4);
+  }
+  const waiting = (await read(5)).today.turn;
+  assert.equal(waiting.kind, 'vote');
+  assert.ok(!('provisional' in waiting));
+  const late = (await read(6)).today.turn;
+  assert.equal(late.kind, 'enter');
+  assert.ok(!('provisional' in late));
+  const early = (await read(0)).today.turn;
+  assert.ok(early.kind === 'voted' && early.provisional?.mine);
+  assert.equal(early.provisional.mine.card, answers[0].text);
+  set(start + dayMs);
+  assert.equal((await send('session5', stale)).status, 409);
+  assert.equal((await send('session1', stale)).status, 409);
+  assert.equal((await read(6)).ballot?.turn.kind, 'missed');
+  set(start + 2 * dayMs);
+  assert.deepEqual((await read(0)).result?.turn, { kind: 'results', ...early.provisional });
+  assert.equal(store.facts.length, 6);
+});
+
+test('changing ballot sizes normalize by chance and late tiny samples cannot win or void the ranking', () => {
+  const deck = editorialDeck();
+  const state = openDaily(start, deck, random);
+  const [a, b, c, d] = state.pool;
+  // A and B both earned exactly their expected share on different sizes.
+  Object.assign(a, { entries: 6, appearances: 8, votes: 4, expected: 240, missed: 0 });
+  Object.assign(b, { entries: 4, appearances: 9, votes: 3, expected: 180, missed: 0 });
+  Object.assign(c, { entries: 4, appearances: 8, votes: 2, expected: 180, missed: 0 });
+  Object.assign(d, { entries: 1, appearances: 2, votes: 2, expected: 40, missed: 8 });
+  const view = () =>
+    dailyView(state, players[0], { card: d.id, voted: true }, start + 2 * dayMs, deck).turn;
+  assert.deepEqual(view(), { kind: 'results', winners: [a.text, b.text], unplaced: d.text });
+  d.appearances++;
+  d.expected = 60;
+  assert.deepEqual(view(), {
+    kind: 'results',
+    winners: [d.text],
+    mine: { card: d.text, percentile: 97 },
+  });
 });

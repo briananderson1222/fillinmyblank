@@ -65,15 +65,7 @@ export function FeedbackSettings() {
   );
 }
 
-export function Guide({
-  practice,
-  busy,
-  dealing,
-}: {
-  practice?: () => void;
-  busy?: boolean;
-  dealing?: boolean;
-}) {
+export function Guide() {
   const [panel, show] = useState<'guide' | 'settings'>();
   useDismissOnBack(!!panel, () => show(undefined));
   const open = panel === 'guide';
@@ -81,20 +73,10 @@ export function Guide({
   return (
     <View>
       <View style={shared.actionRow}>
-        {practice && (
-          <Tool
-            label={dealing ? 'Dealing…' : 'Practice with 2 bots'}
-            caption={dealing ? 'Dealing…' : 'Practice'}
-            symbol="graduationcap.fill"
-            fallback="✦"
-            disabled={busy}
-            act={practice}
-          />
-        )}
         <Tool
           label="How to play"
           symbol="questionmark.circle"
-          fallback={practice ? undefined : '?'}
+          fallback="?"
           expanded={open}
           color={open ? mint : '#c4dadb'}
           act={() => show(open ? undefined : 'guide')}
@@ -102,7 +84,7 @@ export function Guide({
         <Tool
           label="Settings"
           symbol="gearshape"
-          fallback={practice ? undefined : '⚙︎'}
+          fallback="⚙︎"
           expanded={settings}
           color={settings ? mint : '#c4dadb'}
           act={() => show(settings ? undefined : 'settings')}
@@ -127,8 +109,9 @@ export function Guide({
             next blank.
           </Text>
           <Text style={s.copy}>
-            After 24 hours, two replies are enough to judge. Otherwise, friends get another day.
-            Judging lasts up to 48 hours.
+            Judge as soon as everyone plays or passes, or close early with 3 replies. After 24
+            hours, 2 replies are enough. Fewer than 2? Friends get another day. Judging lasts up to
+            48 hours.
           </Text>
         </View>
       )}
@@ -153,9 +136,14 @@ export function PracticeGuide({
   );
   if (!box.practice) return null;
   const players = box.practice.scores;
-  const avatar = (i: number) => (
-    <Avatar id={i === 0 ? 'sprout' : i === 1 ? 'miso' : 'pipkin'} size={32} />
-  );
+  const avatar = (i: number) =>
+    players[i].bot ? (
+      <View aria-hidden style={[s.initial, { backgroundColor: i % 2 ? gold : mint }]}>
+        <Text style={s.tabName}>{players[i].name[0]}</Text>
+      </View>
+    ) : (
+      <Avatar id="sprout" size={32} />
+    );
   return (
     <View style={s.practice}>
       <View style={s.row}>
@@ -188,10 +176,10 @@ export function PracticeGuide({
           ))}
         </View>
       )}
-      <View style={s.row}>
+      <View style={s.tabs}>
         {players.map((player, i) => {
           if (i === index) return null;
-          const label = player.bot ? `${player.name.split(' ·')[0]}’s blank` : 'My blank';
+          const label = player.bot ? player.name.split(' ·')[0] : 'My blank';
           return (
             <Pressable
               key={player.name}
@@ -234,8 +222,18 @@ const s = StyleSheet.create({
   scoresLabel: { fontSize: 14, fontWeight: '600', color: paper },
   scoreboard: { backgroundColor: paper, borderRadius: 16, padding: 12, marginBottom: 10 },
   score: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
+  initial: {
+    minWidth: 30,
+    minHeight: 30,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 15,
+  },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tab: {
-    flex: 1,
+    flexBasis: 132,
+    flexGrow: 1,
+    maxWidth: 190,
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: 54,

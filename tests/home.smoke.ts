@@ -121,7 +121,7 @@ test('secondary actions fit a narrow phone and keep a full tap target', async (t
   }
   // The welcome screen also offers Practice while the saved session loads.
   await expect(button(page, /Pick a winner/)).toBeVisible();
-  await compact('Practice with 2 bots');
+  await compact('Practice with 4 bots');
   await compact('Create or join a group');
   await button(page, /Profile & invites/).click();
   await compact('Save avatar');
@@ -795,4 +795,30 @@ test('private game shares and copies just the invite code without its host', asy
   await button(page, /^Manage Book club/).click();
   await button(page, 'Copy invite code').click();
   await expect(page.locator('body')).toHaveAttribute('data-copied', code);
+});
+
+test('a judge can wait for the fourth hand or close with three anonymous replies', async (t) => {
+  const table = game('one', 'Weekend', false);
+  table.inbox.seats[0].turn = { kind: 'collect', count: 3, total: 4, canJudge: true };
+  const feed: HomeFeed = { profile, games: [table] };
+  const moves: Move[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, feed);
+    moves.push(route.request().postDataJSON() as Move);
+    table.inbox.seats[0].turn = {
+      kind: 'judge',
+      answers: ['a marching band', 'unlimited soup', 'a peacock'].map((card, i) => ({
+        card,
+        id: String(i),
+      })),
+    };
+    return reply(route, table.inbox);
+  });
+  await button(page, /Judge 3 replies/).click();
+  await expect(page.getByText('3 of 4 replies in')).toBeVisible();
+  await expect(button(page, 'a peacock')).toHaveCount(0);
+  expect(moves).toEqual([]);
+  await button(page, 'Judge now').click();
+  await expect(page.getByText('3 anonymous replies')).toBeVisible();
+  expect(moves).toEqual([{ kind: 'openBallot', seat: 'mine' }]);
 });

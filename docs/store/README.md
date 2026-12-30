@@ -34,7 +34,7 @@ English (US) store drafts. Resolve the [privacy and account gaps](privacy.md#bef
 >
 > Play in several groups at once. Check back anytime to see who won.
 >
-> Want to try it solo first? Play a few rounds with Pip and Dot, our two practice bots. No invite needed.
+> Want to try it solo first? Play a few rounds with Pip, Dot and the rest of the crew. Pick 2–7 bots. No invite needed.
 >
 > Internet access is required, including for practice.
 
@@ -70,7 +70,7 @@ English (US) store drafts. Resolve the [privacy and account gaps](privacy.md#bef
 >
 > Try a practice round
 >
-> Meet Pip and Dot, our two practice bots. They’ll answer your blanks and judge your cards in a separate solo game so you can try both sides right away. No invite or nickname needed.
+> Meet Pip, Dot and the rest of the crew. Pick 2–7 bots. They’ll answer your blanks and judge your cards in a separate solo game so you can try both sides right away. No invite or nickname needed.
 >
 > All modes require an internet connection.
 
@@ -90,6 +90,6 @@ From the repository root, use Node 24, `npm ci` and HarfBuzz with `hb-view` on P
 
 ## Review and capture
 
-- On a clean install, choose **Practice with 2 bots**. Post a blank as **You**, preview both replies and crown one. Switch to **Pip** or **Dot**, try a card and send it. Exit practice to reach the nickname and invite fields. This path exercises both roles without private credentials.
+- On a clean install, choose **Practice with 4 bots**. Post a blank as **You**, preview the replies and crown one. Switch to **Pip** or **Dot**, try a card and send it. Exit practice to reach the nickname and invite fields. This path exercises both roles without private credentials.
 - For friend play, use three separate test profiles. One starts a game and shares the code from **Profile & invites** privately. The others join before anyone posts. Refresh between turns. Arrange reviewer access separately if the release service is restricted.
 - Capture real screens on each required device size with synthetic test data. Suggested sequence is a card preview, an anonymous ballot, then a genuine verdict. Exclude invite and recovery codes, identifiers, notifications, real names and unrevealed answer ownership. Screenshots and native configuration are separate from this kit.

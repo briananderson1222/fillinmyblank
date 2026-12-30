@@ -3,7 +3,14 @@ import type { Random } from '../index.ts';
 import type { editorialDeck } from './deck.ts';
 
 export type DailyDeck = ReturnType<typeof editorialDeck>;
-type Candidate = DailyCard & { entries: number; votes: number; appearances: number };
+type Candidate = DailyCard & {
+  entries: number;
+  votes: number;
+  appearances: number;
+  // Optional aggregate counters keep the old fixed-ballot JSON readable.
+  expected?: number;
+  missed?: number;
+};
 export interface DailyState {
   id: string;
   start: number;
@@ -49,15 +56,25 @@ function ordered(state: DailyState, actor: string, kind: 'enter' | 'vote') {
   return cards;
 }
 
-// Rank by votes per eligible ballot. Equal text shares a score and all
-// tied entrants get the midpoint of their percentile interval.
-function results(cards: Candidate[], mine?: DailyEntry): DailyTurn {
-  if (cards.length < 3 || cards.some((c) => c.appearances < 2)) return { kind: 'unranked' };
-  const compare = (a: Candidate, b: Candidate) => a.votes * b.appearances - b.votes * a.appearances;
+// 60 is divisible by every ballot size (2–6). An even split should score
+// the same on a two-choice ballot as a six-choice ballot. Compare integers.
+const share = (choices: number) => 60 / choices;
+const ballots = (cards: Candidate[]) => cards.reduce((n, c) => n + c.votes, 0);
+
+function ranking(submitted: Candidate[], mine?: DailyEntry) {
+  // A new answer can't win a busy day with a single lucky burst, or void
+  // everybody else's result. Only ballots before its debut count as missed.
+  const cards = submitted.filter((c) => c.appearances >= 2 && c.appearances * 3 >= (c.missed ?? 0));
+  if (cards.length < 3) return;
+  // Old rounds have no missed counters. Preserve their all-or-nothing gate.
+  if (submitted.some((c) => c.appearances < 2 && !c.missed)) return;
+  const expected = (c: Candidate) => c.expected ?? c.appearances * share(submitted.length - 1);
+  const compare = (a: Candidate, b: Candidate) => a.votes * expected(b) - b.votes * expected(a);
   const best = cards.reduce((a, b) => (compare(a, b) >= 0 ? a : b));
   const winners = cards.filter((c) => compare(c, best) === 0).map((c) => c.text);
-  const own = cards.find((c) => c.id === mine?.card);
-  if (!own) return { kind: 'results', winners };
+  const own = submitted.find((c) => c.id === mine?.card);
+  if (!own) return { winners };
+  if (!cards.includes(own)) return { winners, unplaced: own.text };
   let total = 0;
   let below = 0;
   for (const card of cards) {
@@ -65,11 +82,7 @@ function results(cards: Candidate[], mine?: DailyEntry): DailyTurn {
     const diff = compare(card, own);
     below += card.entries * (diff < 0 ? 1 : diff === 0 ? 0.5 : 0);
   }
-  return {
-    kind: 'results',
-    winners,
-    mine: { card: own.text, percentile: Math.round((100 * below) / total) },
-  };
+  return { winners, mine: { card: own.text, percentile: Math.round((100 * below) / total) } };
 }
 
 export function dailyView(
@@ -78,6 +91,7 @@ export function dailyView(
   mine: DailyEntry | undefined,
   now: number,
   deck: DailyDeck,
+  live = true,
 ): DailyRound {
   const { id, start, prompt, pool } = state;
   const phase = Math.floor((now - start) / dayMs);
@@ -87,23 +101,28 @@ export function dailyView(
   const submitted = pool.filter((c) => c.entries);
   const own = submitted.find((c) => c.id === mine?.card);
   let turn: DailyTurn;
-  if (phase === 0) {
-    if (own) turn = { kind: 'entered', card: own.text };
+  if (phase === 2) {
+    const result = ranking(submitted, mine);
+    turn = result ? { kind: 'results', ...result } : { kind: 'unranked' };
+  } else if (!own) {
+    if (phase === 1) turn = { kind: 'missed' };
     else if (submitted.reduce((n, c) => n + c.entries, 0) >= dailyLimit) turn = { kind: 'full' };
     else turn = { kind: 'enter', cards: ordered(state, actor, 'enter').slice(0, 4) };
-  } else if (phase === 1) {
-    if (!own) turn = { kind: 'missed' };
-    else if (submitted.length < 3) turn = { kind: 'unranked' };
-    else if (mine?.voted) turn = { kind: 'voted' };
-    else {
-      const options = new Set(submitted.filter((c) => c !== own).map((c) => c.id));
-      turn = {
-        kind: 'vote',
-        cards: ordered(state, actor, 'vote').filter((c) => options.has(c.id)),
-      };
-    }
-  } else turn = results(submitted, mine);
-  return { id, closesAt, prompt, turn };
+  } else if (submitted.length < 3 || (phase === 0 && !live)) {
+    turn = phase === 0 ? { kind: 'entered', card: own.text } : { kind: 'unranked' };
+  } else if (mine?.voted) {
+    const provisional = live && ballots(submitted) >= 5 ? ranking(submitted, mine) : undefined;
+    turn = { kind: 'voted', card: own.text, ...(provisional && { provisional }) };
+  } else {
+    const options = new Set(submitted.filter((c) => c !== own).map((c) => c.id));
+    turn = {
+      kind: 'vote',
+      card: own.text,
+      cards: ordered(state, actor, 'vote').filter((c) => options.has(c.id)),
+    };
+  }
+  const voting = turn.kind === 'vote' || turn.kind === 'voted';
+  return { id, closesAt: voting ? start + 2 * dayMs : closesAt, prompt, turn };
 }
 
 // Mutate only a transaction-local copy. No record maps a voter to their pick.
@@ -125,12 +144,20 @@ export function playDaily(
   if (move.kind === 'enter') {
     const choice = state.pool.find((c) => c.id === move.card);
     if (!choice) throw new DailyConflict();
+    if (!choice.entries) choice.missed = ballots(state.pool);
     choice.entries++;
     return { card: choice.id, voted: false };
   }
-  if (!mine) throw new DailyConflict();
+  if (!mine || turn.kind !== 'vote') throw new DailyConflict();
+  // Submitted distinct choices only grow. Count therefore identifies the
+  // exact set shown, even when a ballot stays open across midnight. Accept
+  // older clients without a count only on the fixed second-day ballot.
+  const size = turn.cards.length;
+  if (move.ballotSize !== size && (move.ballotSize !== undefined || now < state.start + dayMs))
+    throw new DailyConflict();
   for (const card of state.pool) {
     if (!card.entries || card.id === mine.card) continue;
+    card.expected = (card.expected ?? card.appearances * share(size)) + share(size);
     card.appearances++;
     if (card.id === move.card) card.votes++;
   }

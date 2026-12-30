@@ -20,6 +20,7 @@ type Session = { playerId: string; practice?: boolean; automated?: boolean };
 export function shopRouter(
   service: ShopService,
   resolve: (token: string) => Promise<Session | undefined>,
+  consume?: (playerId: string) => Promise<number>,
 ) {
   const app = new Hono<{ Variables: { playerId: string } }>();
   app.use('/shop/*', async (c, next) => {
@@ -36,7 +37,11 @@ export function shopRouter(
     if (error instanceof ShopError) return c.json({ error: error.message }, error.status);
     return c.json({ error: 'Shop unavailable' }, 500);
   });
-  app.get('/shop', async (c) => c.json(await service.shop(c.get('playerId'))));
+  app.get('/shop', async (c) => {
+    const player = c.get('playerId');
+    await consume?.(player);
+    return c.json(await service.shop(player));
+  });
   app.post('/shop', bodyLimit({ maxSize: 2048 }), async (c) => {
     const parsed = shopCommand.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid shop action' }, 400);

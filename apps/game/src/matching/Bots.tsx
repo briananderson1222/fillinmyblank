@@ -2,6 +2,7 @@ import type { MatchGame, MatchingView } from '@fimb/contracts';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { gold, ink, mint, paper } from '../card-motion';
 import { Crown } from '../crown';
+import { BotStart } from './BotStart';
 import { Button, s } from '../home/play';
 
 // Two paper robots. Their mood and taste are permanent, never a clue
@@ -31,11 +32,13 @@ function Robot({ dot = false }: { dot?: boolean }) {
 
 export function BotCard({
   solo,
-  play,
+  start,
+  resume,
   busy,
 }: {
   solo: NonNullable<MatchingView['solo']>;
-  play: () => void;
+  start: (botCount: number) => void;
+  resume: () => void;
   busy: boolean;
 }) {
   return (
@@ -46,10 +49,7 @@ export function BotCard({
         <Robot dot />
       </View>
       <Text accessibilityRole="header" style={s.h2}>
-        Pip &amp; Dot
-      </Text>
-      <Text style={s.body}>
-        Three blanks, two bots. Pip loves odd characters. Dot loves food and everyday disasters.
+        Bot table
       </Text>
       <Text style={s.label}>
         Bot level {solo.level} · {solo.wins} wins · {solo.rounds} rounds
@@ -57,13 +57,11 @@ export function BotCard({
       <Text style={s.body}>
         Unranked. Level up every 10 rounds. Each win counts for 2 extra rounds.
       </Text>
-      <Button
-        compact
-        title={solo.circleId ? 'Resume bot table' : 'Play with 2 bots'}
-        color={gold}
-        act={play}
-        disabled={busy}
-      />
+      {solo.circleId ? (
+        <Button compact title="Resume bot table" color={gold} act={resume} disabled={busy} />
+      ) : (
+        <BotStart play={start} busy={busy} />
+      )}
     </View>
   );
 }
@@ -89,16 +87,15 @@ export function BotSeats({
           accessibilityLabel={`${player.name}, ${player.stars} stars`}
           disabled={busy}
           style={({ pressed }) => [
-            s.button,
+            art.tab,
             {
-              flexGrow: 1,
-              backgroundColor: i === selected ? gold : paper,
+              backgroundColor: i === selected ? gold : '#243f50',
               opacity: pressed ? 0.8 : 1,
             },
           ]}
           onPress={() => choose(i)}
         >
-          <Text style={s.label}>
+          <Text style={[s.label, { fontSize: 14, color: i === selected ? ink : paper }]}>
             {player.name.replace(' · BOT', '')} ★ {player.stars}
           </Text>
         </Pressable>
@@ -118,6 +115,15 @@ const art = StyleSheet.create({
     borderColor: ink,
   },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  tab: {
+    flexGrow: 1,
+    minHeight: 48,
+    minWidth: 72,
+    maxWidth: 140,
+    justifyContent: 'center',
+    borderRadius: 14,
+    padding: 6,
+  },
   row: {
     flexDirection: 'row',
     justifyContent: 'center',

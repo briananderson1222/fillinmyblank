@@ -114,12 +114,19 @@ test(
     const capped = await rewards.profile(a, start);
     assert.equal(capped.xp, 25);
     assert.equal(capped.streak.days, 0);
-    await Promise.all([
-      rewards.consume(fact('daily_completed')),
-      rewards.consume(fact('daily_completed')),
-    ]);
+    const daily = (reset: number) => ({
+      playerId: a,
+      amount: 2,
+      reason: 'daily_blank',
+      idempotencyKey: `progression:${a}:daily_blank:${reset}`,
+    });
+    const entries = [fact('daily_completed'), fact('daily_completed')];
+    const grants = await Promise.all(entries.map(rewards.consume));
+    assert.deepEqual(grants.flat(), [daily(start + day)]);
     assert.equal((await rewards.profile(a, start)).xp, 125);
-    await rewards.consume(fact('daily_completed', { occurredAt: start + day }));
+    const nextDay = fact('daily_completed', { occurredAt: start + day });
+    assert.deepEqual(await rewards.consume(nextDay), [daily(start + 2 * day)]);
+    assert.deepEqual(await Promise.all(entries.map(rewards.consume)), grants);
     assert.equal((await rewards.profile(a, start + day)).xp, 225);
   },
 );

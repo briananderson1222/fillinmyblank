@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { bundledWorker, type Dispatch } from './pilot-fixture.ts';
-import type { Inbox, Session } from '@fimb/contracts';
+import { defaultBotCount, type Inbox, type Session } from '@fimb/contracts';
+import { empty, favorite, inbox, join, playTurn, RuleError, startPractice } from '@fimb/engine';
+import budgets from '../scripts/budgets.json' with { type: 'json' };
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
@@ -34,6 +36,34 @@ async function round(dispatch: Dispatch) {
   }
   assert.equal((await request('inbox')).status, 401);
   assert.equal((await request('sessions', undefined, { name: ' ' })).status, 400);
+  const learner = { name: 'Player', practice: true };
+  for (const botCount of [1, 8, 2.5, '4', null]) {
+    assert.equal((await request('sessions', undefined, { ...learner, botCount })).status, 400);
+  }
+  assert.equal((await request('sessions', undefined, { name: 'Player', botCount: 4 })).status, 400);
+  for (const botCount of [2, defaultBotCount, 7]) {
+    const session = await request('sessions', undefined, { ...learner, botCount });
+    assert.equal(session.status, 201);
+    const { token } = (await session.json()) as Session;
+    const { seats, practice } = await read(token);
+    assert.equal(seats.length, botCount + 1);
+    assert.equal(practice?.scores.filter((p) => p.bot).length, botCount);
+    const seat = seats[0].id;
+    assert.equal((await request('moves', token, { kind: 'post', seat, index: 0 })).status, 200);
+    const { turn } = (await read(token)).seats[0];
+    assert.ok(turn.kind === 'judge');
+    assert.equal(turn.answers.length, botCount);
+    const crown = { kind: 'crown', seat, answer: turn.answers[0].id };
+    assert.equal((await request('moves', token, crown)).status, 200);
+    assert.equal((await request('moves', token, crown)).status, 409);
+    const updated = await read(token);
+    assert.equal(
+      updated.practice?.scores.reduce((n, s) => n + s.stars, 0),
+      1,
+    );
+    assert.deepEqual(updated.seats.slice(1), seats.slice(1));
+  }
+  // Existing app builds have a two-opponent layout and send no count.
   const practice = await request('sessions', undefined, { name: 'Player', practice: true });
   assert.equal(practice.status, 201);
   const solo = ((await practice.json()) as Session).token;
@@ -133,6 +163,56 @@ async function round(dispatch: Dispatch) {
   assert.equal((await request('moves', b, renew)).status, 409);
   assert.equal((await read(b)).seats.find((s) => s.mine)?.turn.kind, 'choose');
 }
+test('practice sizes keep anonymous hands frozen through other verdicts and long breaks', () => {
+  const random = { id: () => crypto.randomUUID(), index: () => 0 };
+  const state = empty();
+  const player = random.id();
+  join(state, player, 'Player', random);
+  for (const count of [1, 8, 3.5, NaN]) {
+    assert.throws(() => startPractice(state, random, count), RuleError);
+    assert.equal(state.players.length, 1);
+  }
+  startPractice(state, random);
+  assert.equal(state.bots?.length, 4);
+  const preferences = ['raccoon', 'lasagna', 'planet', 'coach', 'pencil', 'wizard', 'piano'];
+  for (let i = 0; i < preferences.length; i++) assert.equal(favorite(preferences, i, random), i);
+
+  for (let count = 2; count <= 7; count++) {
+    const circle = empty();
+    join(circle, player, 'Player', random);
+    startPractice(circle, random, count);
+    assert.throws(() => join(circle, random.id(), 'Late player', random), RuleError);
+    const hand = inbox(circle, player, '', 0);
+    const names = hand.seats.slice(1).map((seat) => seat.owner);
+    assert.equal(new Set(names).size, count);
+    for (const name of names) assert.match(name, / · BOT$/);
+    for (const { turn } of hand.seats.slice(1)) {
+      assert.ok(turn.kind === 'answer');
+      assert.equal(new Set(turn.cards).size, 4);
+    }
+    const seat = hand.seats[0].id;
+    playTurn(circle, player, { kind: 'post', seat, index: 0 }, random, 0);
+    const frozen = structuredClone(circle.seats[0]);
+    assert.equal(frozen.entries.length, count);
+    assert.equal(new Set(frozen.entries.flatMap((e) => e.cards)).size, 4 * count);
+    for (const bot of hand.seats.slice(1)) {
+      playTurn(circle, player, { kind: 'play', seat: bot.id, index: 0 }, random, 1e12);
+    }
+    assert.deepEqual(circle.seats[0], frozen);
+    const view = inbox(circle, player, '', 1e12);
+    assert.ok(Buffer.byteLength(JSON.stringify(view)) <= budgets.inboxBytes);
+    const ballot = view.seats[0].turn;
+    assert.ok(ballot.kind === 'judge');
+    assert.equal(ballot.answers.length, count);
+    for (const answer of ballot.answers)
+      assert.deepEqual(Object.keys(answer).sort(), ['card', 'id']);
+    assert.equal(
+      view.practice?.scores.reduce((n, p) => n + p.stars, 0),
+      count,
+    );
+  }
+});
+
 test('guest round, privacy, parallel games and retries in memory', async () => {
   const app = api(new Memory());
   await round(async (req) => app.fetch(req));
