@@ -1,4 +1,5 @@
-import { AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
+import { report } from '../diagnostics';
 import { effect, prepare } from './player';
 import * as SecureStore from 'expo-secure-store';
 import { decodePreferences, preferences, updatePreferences, type Preferences } from './preferences';
@@ -7,19 +8,28 @@ const key = 'fimb.feedback.v1';
 let saving = Promise.resolve();
 let changed = false;
 
-// Only these three switches live on this device. No player or game data.
+// Only these switches live on this device. No player or game data.
 async function restore() {
   try {
     const raw =
       Platform.OS === 'web'
         ? window.localStorage.getItem(key)
         : await SecureStore.getItemAsync(key);
-    if (!changed) updatePreferences(decodePreferences(raw));
+    if (!changed) {
+      updatePreferences(decodePreferences(raw));
+      report('started');
+    }
   } catch {
     // Storage may be blocked. The controls still work for this visit.
   }
 }
 void restore();
+if (Platform.OS === 'web') {
+  window.addEventListener('storage', (event) => {
+    if ((event.key === key || event.key === null) && !decodePreferences(event.newValue).diagnostics)
+      updatePreferences({ ...preferences(), diagnostics: false });
+  });
+}
 
 export function toggle(setting: keyof Preferences) {
   changed = true;
@@ -31,7 +41,20 @@ export function toggle(setting: keyof Preferences) {
       if (Platform.OS === 'web') window.localStorage.setItem(key, raw);
       else await SecureStore.setItemAsync(key, raw);
     })
-    .catch(() => {});
+    .catch(async () => {
+      if (setting !== 'diagnostics' || next.diagnostics) return;
+      // Remove stale opt-in if a full preferences write failed.
+      try {
+        if (Platform.OS === 'web') window.localStorage.removeItem(key);
+        else await SecureStore.deleteItemAsync(key);
+      } catch {
+        const message =
+          'Reporting is off for this visit. Couldn’t save the change. Check Game feedback next time you open the game.';
+        if (Platform.OS === 'web') window.alert(message);
+        else Alert.alert('Diagnostics', message);
+      }
+    });
+  if (setting === 'diagnostics' && next.diagnostics) report('started');
   if (setting === 'sound') {
     if (next.sound) void playSound(false).catch(() => {});
     else stopSound?.();

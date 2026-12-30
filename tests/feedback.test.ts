@@ -4,13 +4,14 @@ import { test } from 'node:test';
 import { decodePreferences } from '../apps/game/src/feedback/preferences.ts';
 
 test('only explicit switches enable feedback, even with corrupted device storage', () => {
-  const quiet = { sound: false, haptics: false, reduce: false };
+  const quiet = { sound: false, haptics: false, reduce: false, diagnostics: false };
   for (const value of [null, '{', 'null', '{"sound":"true","haptics":1}'])
     assert.deepEqual(decodePreferences(value), quiet);
   assert.deepEqual(decodePreferences('{"sound":true,"reduce":true,"unknown":true}'), {
     sound: true,
     haptics: false,
     reduce: true,
+    diagnostics: false,
   });
 });
 

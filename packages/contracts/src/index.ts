@@ -78,3 +78,4 @@ export {
   type ActivityFeed,
 } from './activity.ts';
 export * from './billing.ts';
+export * from './diagnostics.ts';

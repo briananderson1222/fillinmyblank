@@ -2,10 +2,8 @@ import type { HomeFeed, Inbox, Move, Session } from '@fimb/contracts';
 import { feedback } from './feedback';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-
-const origin =
-  process.env.EXPO_PUBLIC_API_URL ??
-  (__DEV__ ? 'http://127.0.0.1:8787' : 'https://api.fillinmyblank.com');
+import { origin } from './origin';
+import { report } from './diagnostics';
 const key = 'fimb.guest.v1';
 const practiceKey = 'fimb.practice.v1';
 export const readGuest = (practice = false) => {
@@ -58,8 +56,10 @@ export async function request<T>(
       },
       body: payload ? JSON.stringify(payload) : undefined,
     }).catch(() => {
+      report('unreachable');
       throw unavailable();
     });
+    if (response.status >= 500) report('server');
     if (response.status === 401) {
       if (!token) throw new Error('Invalid or already used recovery code.');
       for (const listener of expiredListeners) listener(token);

@@ -1,6 +1,11 @@
 import { useSyncExternalStore } from 'react';
 
-export type Preferences = { sound: boolean; haptics: boolean; reduce: boolean };
+export type Preferences = {
+  sound: boolean;
+  haptics: boolean;
+  reduce: boolean;
+  diagnostics: boolean;
+};
 
 export function decodePreferences(raw: string | null): Preferences {
   try {
@@ -9,9 +14,10 @@ export function decodePreferences(raw: string | null): Preferences {
       sound: value?.sound === true,
       haptics: value?.haptics === true,
       reduce: value?.reduce === true,
+      diagnostics: value?.diagnostics === true,
     };
   } catch {
-    return { sound: false, haptics: false, reduce: false };
+    return { sound: false, haptics: false, reduce: false, diagnostics: false };
   }
 }
 

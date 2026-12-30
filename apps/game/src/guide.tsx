@@ -10,6 +10,7 @@ const controls = [
   ['sound', 'Card sounds'],
   ['haptics', 'Haptic taps'],
   ['reduce', 'Always reduce motion'],
+  ['diagnostics', 'Share app diagnostics'],
 ] as const;
 
 export function FeedbackSettings() {
@@ -20,7 +21,7 @@ export function FeedbackSettings() {
         Game feedback
       </Text>
       <Text style={s.copy}>
-        On this device only. We always respect reduced motion in your system settings.
+        These settings apply to this device. We always respect your system’s reduced motion setting.
       </Text>
       {controls.map(([key, label]) => (
         <Pressable
@@ -37,6 +38,10 @@ export function FeedbackSettings() {
           </Text>
         </Pressable>
       ))}
+      <Text style={s.copy}>
+        Optional diagnostics send launch and error categories with platform and build to the game
+        service. No names, cards or error text. Switch off to stop.
+      </Text>
       <Text style={s.copy}>Haptics depend on your device. Turn on a sound or tap to try it.</Text>
     </View>
   );

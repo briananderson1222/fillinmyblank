@@ -464,3 +464,39 @@ test('earned pins stay on the player’s own Rewards page and off anonymous ball
   await expect(page.getByText('Sunny side up')).toHaveCount(0);
   await expect(page.getByLabel(/Equipped badge/)).toHaveCount(0);
 });
+
+test('diagnostics require consent and omit account data, error text and referrers', async (t) => {
+  const sent: unknown[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home')
+      return reply(route, { profile, games: [game('one', 'Weekend', false)] });
+    expect(url.pathname).toBe('/v1/diagnostics');
+    const req = route.request();
+    for (const field of ['authorization', 'cookie', 'referer'])
+      expect(req.headers()[field]).toBeUndefined();
+    sent.push(req.postDataJSON());
+    return reply(route, {});
+  });
+  await button(page, /Game feedback/).click();
+  const opt = page.getByRole('switch', { name: 'Share app diagnostics' });
+  await expect(opt).not.toBeChecked();
+  const fault = () =>
+    window.dispatchEvent(
+      new ErrorEvent('error', { message: 'private nickname and invite', filename: location.href }),
+    );
+  await page.evaluate(fault);
+  await opt.click();
+  await expect.poll(() => sent.length).toBe(1);
+  await page.evaluate(fault);
+  await page.evaluate(fault);
+  await expect.poll(() => sent.length).toBe(2);
+  await opt.click();
+  await page.evaluate(() => window.dispatchEvent(new Event('unhandledrejection')));
+  await page.reload();
+  await button(page, /Game feedback/).click();
+  await expect(opt).not.toBeChecked();
+  expect(sent).toEqual([
+    { kind: 'started', platform: 'web', build: 0 },
+    { kind: 'unhandled', platform: 'web', build: 0 },
+  ]);
+});

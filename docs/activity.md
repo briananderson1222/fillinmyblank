@@ -1,6 +1,6 @@
 # Private activity pilot
 
-External delivery is disabled. There is no provider client, registration endpoint, device address, permission prompt, timer or scheduled binding. A test sink records an opaque job key, a channel and, for recaps, three counts in process memory. No infrastructure, credentials or account setup is required for local testing.
+External delivery is disabled in the default build. [Opt-in native push](push.md) requires separate configuration. No scheduled delivery runs in the pilot. A test sink records an opaque job key, a channel and, for recaps, three counts in process memory. No infrastructure, credentials or account setup is required for local testing.
 
 ## Integration
 
