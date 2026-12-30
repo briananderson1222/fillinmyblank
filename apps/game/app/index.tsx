@@ -1,8 +1,6 @@
 import { createInboxCache } from '../src/inbox-cache';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import {
-  AccessibilityInfo,
-  Animated,
   AppState,
   Platform,
   Pressable,
@@ -16,144 +14,197 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Inbox, Move } from '@fimb/contracts';
 import { enter, load, submit, readGuest, saveGuest, Expired } from '../src/client';
 import { Crown } from '../src/crown';
+import {
+  Choice,
+  Preview,
+  WinningLine,
+  useReducedMotion,
+  ink,
+  mint,
+  gold,
+  paper,
+} from '../src/card-motion';
 
-const ink = '#142736',
-  mint = '#63ebc1',
-  gold = '#ffce46',
-  paper = '#fff9eb';
 function Button({
   title,
   act,
   disabled = false,
   color = mint,
+  sending = false,
 }: {
   title: string;
   act: () => void;
   disabled?: boolean;
   color?: string;
+  sending?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       disabled={disabled}
+      aria-busy={sending}
       onPress={act}
       style={({ pressed }) => [
         s.button,
         {
           backgroundColor: color,
-          opacity: disabled ? 0.55 : 1,
-          transform: [{ translateY: pressed ? 3 : 0 }],
+          opacity: disabled && !sending ? 0.55 : pressed ? 0.8 : 1,
         },
       ]}
     >
-      <Text style={s.label}>{title}</Text>
+      <Text accessibilityLiveRegion="polite" style={s.label}>
+        {title}
+      </Text>
     </Pressable>
   );
 }
 
-function Seat({
+type Seat = Inbox['seats'][number];
+
+// The API has no audience field for the previous round. Only display results
+// we can place this guest in, without storing a history of cards or players.
+function visibleInbox(next: Inbox, previous?: Inbox): Inbox {
+  const sameGuest = previous?.invite === next.invite && previous.name === next.name;
+  return {
+    ...next,
+    seats: next.seats.map((seat) => {
+      if (!seat.last || seat.mine || seat.last.winner === next.name) return seat;
+      const prior = sameGuest
+        ? previous.seats.find((other) => other.owner === seat.owner)
+        : undefined;
+      if (prior?.id === seat.id && prior.last) return seat;
+      if (
+        prior &&
+        prior.id !== seat.id &&
+        (prior.turn.kind === 'sent' || prior.turn.kind === 'answer')
+      )
+        return seat;
+      return { ...seat, last: undefined };
+    }),
+  };
+}
+
+function Hand({
   seat,
-  ready,
   play,
   busy,
+  sending,
+  reduce,
 }: {
-  seat: Inbox['seats'][number];
-  ready: boolean;
+  seat: Seat;
   play: (m: Move) => void;
   busy: boolean;
+  sending: boolean;
+  reduce: boolean;
 }) {
-  const { turn, id, mine, last } = seat;
+  const { turn, id } = seat;
+  const [pick, setPick] = useState<number>();
+  if (turn.kind !== 'choose' && turn.kind !== 'answer' && turn.kind !== 'judge') return null;
   const choices =
     turn.kind === 'choose'
       ? turn.prompts
       : turn.kind === 'answer'
         ? turn.cards
-        : turn.kind === 'judge'
-          ? turn.answers.map((a) => a.card)
-          : [];
-  const [pick, setPick] = useState<number>();
-  const pressed = pick !== undefined;
-  const motion = useRef(new Animated.Value(1)).current;
-  useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (!reduce && active) {
-        motion.setValue(0);
-        Animated.spring(motion, {
-          toValue: 1,
-          useNativeDriver: Platform.OS !== 'web',
-          friction: 6,
-        }).start();
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [motion]);
+        : turn.answers.map((a) => a.card);
+  const [action, inProgress] = {
+    choose: ['Post my blank', 'Posting…'],
+    judge: ['Crown a winner', 'Crowning…'],
+    answer: ['Send my card', 'Sending…'],
+  }[turn.kind];
   const send = () => {
     if (pick === undefined) return;
     if (turn.kind === 'judge') play({ kind: 'crown', seat: id, answer: turn.answers[pick].id });
     else play({ kind: turn.kind === 'choose' ? 'post' : 'play', seat: id, index: pick });
   };
   return (
-    <Animated.View
-      style={[
-        s.seat,
-        {
-          backgroundColor: mine ? mint : paper,
-          transform: [
-            { translateY: motion.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
-          ],
-        },
-      ]}
-    >
-      <Text style={s.kicker}>{mine ? '★   YOUR BLANK' : `${seat.owner}’s blank`}</Text>
-      {last && (
-        <View style={s.result}>
-          <Text style={s.kicker}>{last.winner} WON</Text>
-          <Text style={s.label}>{last.prompt.replace('____', last.card)}</Text>
+    <>
+      {seat.prompt && (
+        <View accessibilityLiveRegion="polite">
+          <Preview
+            key={pick ?? 'blank'}
+            prompt={seat.prompt}
+            card={pick === undefined ? undefined : choices[pick]}
+            reduce={reduce}
+          />
         </View>
       )}
-      {mine && turn.kind === 'choose' && (
-        <Text style={s.h2}>{ready ? 'Pick a blank' : 'Invite two friends'}</Text>
+      {turn.kind !== 'choose' && (
+        <Text style={s.kicker}>{turn.kind === 'judge' ? 'PICK A WINNER' : 'PLAY A CARD'}</Text>
       )}
-      {seat.prompt && (
-        <Text style={s.h2}>{seat.prompt.replace('____', pressed ? choices[pick] : '____')}</Text>
-      )}
-      {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
-      {turn.kind === 'collect' && (
-        <Text style={s.body}>
-          {turn.count} of {turn.total} replies in. Come back later to judge.
-        </Text>
-      )}
-      {turn.kind === 'sent' && (
-        <Text style={s.body}>You played “{turn.card}”. Waiting for the verdict.</Text>
-      )}
-      {ready &&
-        choices.map((title, index) => (
-          <Button
+      <View style={{ gap: 10 }}>
+        {choices.map((title, index) => (
+          <Choice
             key={turn.kind === 'judge' ? turn.answers[index].id : title}
             title={title}
-            color={pick === index ? gold : '#ffffff'}
-            act={() => setPick(index)}
+            index={index}
+            selected={pick === index}
+            onPress={() => setPick(pick === index ? undefined : index)}
             disabled={busy}
           />
         ))}
-      {ready && choices.length > 0 && (
-        <Button
-          title={
-            turn.kind === 'choose'
-              ? 'Post my blank'
-              : turn.kind === 'judge'
-                ? 'Crown a winner'
-                : 'Send my card'
-          }
-          color={gold}
-          disabled={busy || !pressed}
-          act={send}
+      </View>
+      <Button
+        title={sending ? inProgress : action}
+        color={gold}
+        disabled={busy || pick === undefined}
+        sending={sending}
+        act={send}
+      />
+    </>
+  );
+}
+
+function SeatPanel({
+  seat,
+  ready,
+  play,
+  pending,
+  reduce,
+}: {
+  seat: Seat;
+  ready: boolean;
+  play: (m: Move) => void;
+  pending?: string;
+  reduce: boolean;
+}) {
+  const { turn, mine, last } = seat;
+  return (
+    <View style={[s.seat, { backgroundColor: mine ? mint : paper }]}>
+      <View>
+        <Text style={s.kicker}>{mine ? '★   YOUR BLANK' : `${seat.owner}’s blank`}</Text>
+        <View accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'} aria-atomic>
+          {last && <WinningLine key={seat.id} result={last} reduce={reduce} />}
+        </View>
+      </View>
+      {mine && turn.kind === 'choose' && (
+        <Text style={s.h2}>{ready ? 'Pick a blank' : 'Invite two friends'}</Text>
+      )}
+      {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
+      {turn.kind === 'collect' && (
+        <>
+          <Text style={s.h2}>{seat.prompt}</Text>
+          <Text style={s.body}>
+            {turn.count} of {turn.total} replies in. Come back later to judge.
+          </Text>
+        </>
+      )}
+      {turn.kind === 'sent' && (
+        <>
+          <Text style={s.h2}>{seat.prompt}</Text>
+          <Text style={s.body}>You played “{turn.card}”. Waiting for the verdict.</Text>
+        </>
+      )}
+      {ready && (
+        <Hand
+          key={seat.id + turn.kind}
+          seat={seat}
+          busy={!!pending}
+          sending={pending === seat.id}
+          play={play}
+          reduce={reduce}
         />
       )}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -162,16 +213,18 @@ export default function Home() {
   const [box, setBox] = useState<Inbox>();
   const [name, setName] = useState(''),
     [invite, setInvite] = useState('');
-  const [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [operation, setOperation] = useState<string>();
+  const busy = !!operation;
+  const reduce = useReducedMotion();
   const [cache] = useState(createInboxCache);
   useEffect(() => () => cache.clear(), [cache]);
   const pending = useRef(false);
   const run = useCallback(
-    async (job: () => Promise<void>) => {
+    async (job: () => Promise<void>, operation = 'refresh') => {
       if (pending.current) return;
       pending.current = true;
-      setBusy(true);
+      setOperation(operation);
       setError('');
       try {
         await job();
@@ -185,7 +238,7 @@ export default function Home() {
         setError(e instanceof Error ? e.message : 'Please try again.');
       } finally {
         pending.current = false;
-        setBusy(false);
+        setOperation(undefined);
       }
     },
     [cache],
@@ -196,7 +249,8 @@ export default function Home() {
         const guest = await readGuest();
         if (guest) {
           setToken(guest);
-          setBox(await cache.read(guest, () => load(guest), force));
+          const next = await cache.read(guest, () => load(guest), force);
+          setBox((previous) => visibleInbox(next, previous));
         }
       }),
     [run, cache],
@@ -213,7 +267,7 @@ export default function Home() {
       const session = await enter(name.trim(), invite.trim() || undefined);
       setToken(session.token);
       await saveGuest(session.token);
-      setBox(await cache.read(session.token, () => load(session.token)));
+      setBox(visibleInbox(await cache.read(session.token, () => load(session.token))));
     });
   return (
     <SafeAreaView style={s.screen}>
@@ -273,7 +327,7 @@ export default function Home() {
         ) : null}
         {token && (
           <Button
-            title={busy ? 'Refreshing…' : 'Refresh games'}
+            title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
             act={() => refresh(true)}
             disabled={busy}
           />
@@ -290,23 +344,24 @@ export default function Home() {
             {[...box.seats]
               .sort((a, b) => Number(b.mine) - Number(a.mine))
               .map((seat) => (
-                <Seat
-                  key={seat.id + seat.turn.kind}
+                <SeatPanel
+                  key={seat.owner}
                   seat={seat}
                   ready={box.seats.length >= 3}
-                  busy={busy}
+                  pending={operation}
+                  reduce={reduce}
                   play={(m) =>
                     run(async () => {
                       if (!token) return;
                       try {
                         const result = await submit(token, m);
                         await cache.accept(token, result);
-                        setBox(result);
+                        setBox((previous) => visibleInbox(result, previous));
                       } catch (e) {
                         cache.clear();
                         throw e;
                       }
-                    })
+                    }, m.seat)
                   }
                 />
               ))}
@@ -331,9 +386,8 @@ const s = StyleSheet.create({
   kicker: { fontSize: 13, fontWeight: '900', color: ink, letterSpacing: 1 },
   body: { color: ink, fontSize: 16, lineHeight: 23 },
   light: { color: paper, fontSize: 15, lineHeight: 22 },
-  label: { fontSize: 16, fontWeight: '800', color: ink },
+  label: { fontSize: 16, fontWeight: '800', color: ink, textAlign: 'center' },
   seat: { borderRadius: 20, padding: 18, gap: 14 },
-  result: { backgroundColor: gold, borderRadius: 12, padding: 14, gap: 8 },
   field: { backgroundColor: paper, borderRadius: 13, color: ink, padding: 16, fontSize: 16 },
   button: {
     borderWidth: 2,
