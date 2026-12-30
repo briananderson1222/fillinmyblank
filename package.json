@@ -18,6 +18,7 @@
     "web:build": "npm run build -w @fimb/game",
     "activity:deliver": "tsx apps/api/src/drain.ts deliver",
     "activity:prune": "tsx apps/api/src/drain.ts prune",
+    "safety": "node apps/api/src/safety/review.ts",
     "pilot:drain": "tsx apps/api/src/drain.ts",
     "db:migrate": "tsx apps/api/src/migrate.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/game/tsconfig.json",
