@@ -18,15 +18,23 @@ import { DeleteAccount, PrivacyLink } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
 import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
+import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
+import { Cast } from './welcome';
 import { Crown } from '../crown';
 import { Guide } from '../guide';
 import { Button, SeatPanel, s } from './play';
 import { features, type Feature } from './features';
-import { type Seat, type Target, turns } from './feed';
+import { type Seat, type Target, turns, nextTurn, waitingOn } from './feed';
 import type { useSession } from './use-session';
 
+const shortcuts = ['social', 'daily', 'rewards'] as const;
+
 type Place =
-  'home' | 'profile' | 'delete' | Feature | { circleId: string; seatId?: string; safety?: true };
+  | 'home'
+  | 'profile'
+  | 'delete'
+  | Feature
+  | { circleId: string; seatId?: string; safety?: true; invites?: true };
 
 function Section({ title }: { title: string }) {
   return (
@@ -41,11 +49,13 @@ function Row({
   detail,
   act,
   quiet = false,
+  accent,
 }: {
   title: string;
   detail: string;
   act: () => void;
   quiet?: boolean;
+  accent?: string;
 }) {
   return (
     <Pressable
@@ -57,6 +67,7 @@ function Row({
         pressed && styles.pressed,
       ]}
     >
+      {accent && <View style={[styles.stripe, { backgroundColor: accent }]} />}
       <View style={styles.copy}>
         <Text style={[styles.title, quiet && { color: paper }]}>{title}</Text>
         <Text style={quiet ? s.light : s.body}>{detail}</Text>
@@ -91,7 +102,7 @@ function summary(seat: Seat, game: HomeGame) {
   }
 }
 
-function Spotlight({ target, act }: { target: Target; act: () => void }) {
+function Spotlight({ target, act, reduce }: { target: Target; act: () => void; reduce: boolean }) {
   const { game, seat } = target;
   return (
     <Pressable
@@ -100,14 +111,16 @@ function Spotlight({ target, act }: { target: Target; act: () => void }) {
       style={({ pressed }) => [styles.row, styles.spotlight, pressed && styles.pressed]}
     >
       <View style={styles.copy}>
-        <Text style={s.kicker}>YOU’RE THE JUDGE</Text>
+        <Text style={styles.badge}>YOU’RE THE JUDGE</Text>
         <Text style={s.h2}>{summary(seat, game)} →</Text>
         <Text style={s.body}>
           {game.title}
           {seat.turn.kind === 'judge' && ` · ${seat.turn.answers.length} answers`}
         </Text>
       </View>
-      <Crown width={80} />
+      <Bounce reduce={reduce}>
+        <Crown width={92} />
+      </Bounce>
     </Pressable>
   );
 }
@@ -122,11 +135,18 @@ function Arrival({
   onBack?: () => void;
 }) {
   const [drag] = useState(() => new Animated.Value(0));
+  useEffect(() => () => drag.stopAnimation(), [drag]);
   function reset() {
-    Animated.spring(drag, { toValue: 0, speed: 24, bounciness: 0, useNativeDriver: true }).start();
+    if (reduce) drag.setValue(0);
+    else
+      Animated.spring(drag, {
+        toValue: 0,
+        speed: 24,
+        bounciness: 0,
+        useNativeDriver: true,
+      }).start();
   }
-  // Keep the system's left-edge convention. Never intercept vertical scrolling
-  // or commit the action under the finger when a page is dismissed.
+  // Reserve the left edge for iOS back. Swipes only navigate, never send a card.
   const edge =
     Platform.OS === 'ios' && onBack
       ? PanResponder.create({
@@ -155,6 +175,32 @@ function Arrival({
   );
 }
 
+// The table owns horizontal drags on cards. Only the navigation bar
+// may recognize a swipe to the next seat.
+function TurnBar({ back, advance }: { back: () => void; advance: () => void }) {
+  const swipe =
+    Platform.OS === 'web'
+      ? undefined
+      : PanResponder.create({
+          onMoveShouldSetPanResponderCapture: (_, g) =>
+            g.numberActiveTouches === 1 && g.dx < -16 && -g.dx > Math.abs(g.dy) * 2,
+          onPanResponderRelease: (_, g) => {
+            if (-g.dx > Math.abs(g.dy) * 2 && (g.dx <= -96 || (g.dx < -36 && g.vx < -0.55)))
+              advance();
+          },
+        });
+  return (
+    <View style={styles.bar} {...swipe?.panHandlers}>
+      <View style={styles.dock}>
+        <Button title="← Home" color={paper} act={back} />
+        <View style={{ flex: 1 }}>
+          <Button title="Next turn →" act={advance} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function JoinGroup({
   session,
   joined,
@@ -175,6 +221,11 @@ function JoinGroup({
         value={invite}
         onChangeText={setInvite}
       />
+      {!!invite.trim() && !pastedInvite(invite) && (
+        <Text accessibilityLiveRegion="polite" style={s.light}>
+          Paste a valid invite link or code.
+        </Text>
+      )}
       <Button
         title={session.operation === 'join' ? 'Joining…' : 'Join another group →'}
         disabled={session.busy || !pastedInvite(invite)}
@@ -190,13 +241,20 @@ export function Dashboard({
   session,
   reduce,
   top,
+  frame,
+  wide,
+  avatar,
 }: {
   feed: HomeFeed;
   token: string;
   session: ReturnType<typeof useSession>;
   reduce: boolean;
   top: () => void;
+  wide: boolean;
+  frame: (content: ReactNode, dock?: ReactNode, expand?: boolean) => ReactNode;
+  avatar: ReturnType<typeof useAvatar>;
 }) {
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [historyGroup, setHistoryGroup] = useState<string>();
   const [place, setPlace] = useState<Place>('home');
   // Only keep reversible picks for the rounds still present on this page.
@@ -231,7 +289,11 @@ export function Dashboard({
   }, [place, top]);
 
   const { judging, hands, results } = turns(feed.games);
-  const needsFriends = feed.games.some((g) => g.inbox.invite && g.inbox.seats.length < 3);
+  const waiting = waitingOn(feed.games);
+  const short = feed.games.find(
+    (g) => g.mode === 'friends' && g.inbox.seats.length < 3 && g.inbox.seats[0]?.mine,
+  );
+  const setup = feed.games.find((g) => g.mode === 'friends' && g.inbox.seats.length < 3);
   const game =
     typeof place === 'object' ? feed.games.find((g) => g.circleId === place.circleId) : undefined;
   const seat =
@@ -242,14 +304,66 @@ export function Dashboard({
     typeof place === 'string' && place !== 'home' && place !== 'profile' && place !== 'delete'
       ? features[place]?.Screen
       : undefined;
+  const invites = typeof place === 'object' && place.invites;
   const safety = typeof place === 'object' && place.safety;
   const key =
-    typeof place === 'string' ? place : JSON.stringify([place.circleId, safety || seat?.id]);
+    typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();
   }, [round, top]);
-  return (
+  const next = nextTurn([...judging, ...hands], pending, game && seat ? { game, seat } : undefined);
+  const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
+  const dock =
+    place === 'home' ? (
+      <View style={styles.bar}>
+        <View style={styles.dock}>
+          <Pressable
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.tab, styles.go, pressed && styles.pressed]}
+            disabled={!!operation}
+            accessibilityLabel={next ? 'Play next' : 'Groups'}
+            onPress={advance ?? (() => navigate('profile'))}
+          >
+            <Text style={[styles.glyph, { color: ink }]}>{next ? '→' : '+'}</Text>
+            <Text style={styles.tabText}>{next ? 'Play next' : 'Groups'}</Text>
+          </Pressable>
+          {shortcuts.map((id) => {
+            if (!feed.pilot && id !== 'social') return null;
+            const item = features[id];
+            if (!item) return null;
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                accessibilityLabel={item.title}
+                onPress={() => navigate(id)}
+                style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+              >
+                {id === 'social' ? (
+                  <View style={{ flexDirection: 'row' }}>
+                    <Avatar id="miso" size={28} />
+                    <View style={{ marginLeft: -5 }}>
+                      <Avatar id="sprout" size={28} />
+                    </View>
+                  </View>
+                ) : (
+                  <Text style={[styles.glyph, { color: id === 'daily' ? mint : gold }]}>
+                    {id === 'daily' ? '☀︎' : '★'}
+                  </Text>
+                )}
+                <Text style={[styles.tabText, { color: paper }]}>
+                  {id === 'social' ? 'Friends' : id === 'daily' ? 'Daily' : 'Rewards'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    ) : game && seat && !safety && !invites && advance ? (
+      <TurnBar back={back} advance={advance} />
+    ) : undefined;
+  return frame(
     <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
       {place !== 'home' && place !== 'daily' && place !== 'shop' && (
         <Button title="← All games" color={paper} act={back} />
@@ -266,7 +380,27 @@ export function Dashboard({
         />
       )}
       {typeof place === 'object' &&
-        (game && safety ? (
+        (game && invites ? (
+          <View style={[s.seat, { backgroundColor: paper }]}>
+            <Text style={s.h2}>{game.title}</Text>
+            <Text style={s.body}>
+              Share only with friends. New players can answer the next blank.
+            </Text>
+            {!!game.inbox.invite && (
+              <Text selectable style={s.body}>
+                Invite code{'\n'}
+                {game.inbox.invite}
+              </Text>
+            )}
+            <GroupEditor
+              session={session}
+              id={game.circleId}
+              owner={game.inbox.seats[0]?.mine}
+              invite={game.inbox.invite}
+              back={back}
+            />
+          </View>
+        ) : game && safety ? (
           <GroupControls game={game} session={session} back={back} />
         ) : game && seat ? (
           <>
@@ -312,8 +446,11 @@ export function Dashboard({
                 act={() => navigate({ circleId: game.circleId, safety: true })}
               />
             )}
-            {!!game.inbox.invite && (
-              <Button title="Profile & invitations" act={() => navigate('profile')} />
+            {game.mode === 'friends' && game.inbox.seats[0]?.mine && (
+              <Button
+                title="Invite friends →"
+                act={() => navigate({ circleId: game.circleId, invites: true })}
+              />
             )}
           </>
         ) : (
@@ -330,9 +467,38 @@ export function Dashboard({
       )}
       {place === 'profile' && (
         <>
-          <Text style={[s.h2, { color: paper }]}>{feed.profile.name}</Text>
+          <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+            {feed.profile.name}
+          </Text>
+          <AvatarPicker
+            value={avatar.value}
+            choose={avatar.choose}
+            reduce={reduce}
+            disabled={busy}
+          />
+          <Text style={s.light} accessibilityLiveRegion="polite">
+            {avatar.failed
+              ? 'Couldn’t save this avatar. It will last for this visit.'
+              : avatar.serverId === avatar.value
+                ? 'Character saved to your profile.'
+                : 'Save to use this character on other devices. Ballots stay anonymous.'}
+          </Text>
+          <Button
+            title={savingAvatar ? 'Saving character…' : 'Save character'}
+            disabled={busy || avatar.serverId === avatar.value}
+            act={async () => {
+              setSavingAvatar(true);
+              try {
+                await session.edit('profile', { avatar: avatar.value }, 'PATCH');
+              } finally {
+                setSavingAvatar(false);
+              }
+            }}
+          />
+          <Section title="CONNECTIONS" />
           <Button title="Friends & requests" act={() => navigate('social')} />
           {feed.pilot && <Button title="Rewards & standings" act={() => navigate('rewards')} />}
+          <Section title="CREATE OR JOIN" />
           <JoinGroup session={session} joined={back} />
           <ProfileEditor
             key={feed.profile.name}
@@ -392,10 +558,13 @@ export function Dashboard({
             <Pressable
               accessibilityRole="button"
               onPress={() => navigate('profile')}
-              style={styles.profile}
+              style={[styles.row, styles.profile]}
             >
-              <Text style={[styles.title, { color: paper }]}>{feed.profile.name}</Text>
-              <Text style={styles.link}>Profile & invites →</Text>
+              <Avatar id={avatar.value} size={52} />
+              <View style={styles.copy}>
+                <Text style={[styles.title, { color: paper }]}>{feed.profile.name}</Text>
+                <Text style={styles.link}>Profile & invites →</Text>
+              </View>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -409,105 +578,173 @@ export function Dashboard({
               </Text>
             </Pressable>
           </View>
-          {judging.map(({ game, seat }, index) =>
-            index === 0 ? (
-              <Spotlight
-                key={game.circleId}
-                target={{ game, seat }}
-                act={() => openSeat(game, seat)}
-              />
-            ) : (
-              <Row
-                key={game.circleId}
-                title={summary(seat, game)}
-                detail={game.title}
-                act={() => openSeat(game, seat)}
-              />
-            ),
+          {avatar.failed && (
+            <Text accessibilityRole="alert" style={s.light}>
+              Couldn’t save this avatar. It will last for this visit.
+            </Text>
           )}
-          {hands.length > 0 && <Section title={`PLAY A CARD · ${hands.length}`} />}
-          {hands.map(({ game, seat }) => (
-            <Row
-              key={JSON.stringify([game.circleId, seat.id])}
-              title={`${seat.owner} · ${game.title}`}
-              detail={summary(seat, game)}
-              act={() => openSeat(game, seat)}
-            />
-          ))}
-          {needsFriends && <Button title="Invite friends →" act={() => navigate('profile')} />}
-          {!judging.length && !hands.length && !needsFriends && (
-            <View style={[s.seat, { backgroundColor: mint }]}>
-              <Text style={s.h2}>{!feed.games.length ? 'No groups yet' : 'All caught up.'}</Text>
-              <Text style={s.body}>
-                {!feed.games.length
-                  ? 'Have a code? Open Profile & invites to join a group.'
-                  : 'Come back when your friends have played.'}
-              </Text>
-            </View>
-          )}
-          {results.length > 0 && <Section title="LAST ROUND" />}
-          {results.map(
-            ({ game, seat }) =>
-              seat.last && (
+          <View style={wide ? styles.columns : styles.stack}>
+            <View style={[styles.stack, wide && { flex: 1.2 }]}>
+              {judging.map(({ game, seat }, index) =>
+                index === 0 ? (
+                  <Spotlight
+                    reduce={reduce}
+                    key={game.circleId}
+                    target={{ game, seat }}
+                    act={() => openSeat(game, seat)}
+                  />
+                ) : (
+                  <Row
+                    key={game.circleId}
+                    title={summary(seat, game)}
+                    detail={game.title}
+                    act={() => openSeat(game, seat)}
+                  />
+                ),
+              )}
+              {hands.length > 0 && <Section title={`READY TO PLAY · ${hands.length}`} />}
+              {hands.map(({ game, seat }) => (
                 <Row
                   key={JSON.stringify([game.circleId, seat.id])}
-                  title={`★ ${seat.last.winner} won · ${game.title}`}
-                  detail={seat.last.prompt.replace('____', seat.last.card)}
+                  accent={mint}
+                  title={`${seat.owner} · ${game.title}`}
+                  detail={summary(seat, game)}
                   act={() => openSeat(game, seat)}
                 />
-              ),
-          )}
-          {feed.games.length > 0 && <Section title="YOUR GROUPS" />}
-          {feed.games.map((game) => {
-            const mine = game.inbox.seats.find((s) => s.mine);
-            return (
-              <Row
-                quiet
-                key={game.circleId}
-                title={game.title}
-                detail={
-                  pending.has(game.circleId)
-                    ? 'Sending…'
-                    : mine?.turn.kind === 'collect'
-                      ? summary(mine, game)
+              ))}
+              {!judging.length && !hands.length && (
+                <View style={[s.seat, { backgroundColor: mint }]}>
+                  <Cast reduce={reduce} />
+                  <Text style={s.h2}>
+                    {!feed.games.length
+                      ? 'No groups yet'
+                      : short
+                        ? 'Save them a seat'
+                        : setup
+                          ? 'Almost ready'
+                          : 'All caught up.'}
+                  </Text>
+                  <Text style={s.body}>
+                    {!feed.games.length
+                      ? 'Make a private group, or join one with a code from a friend.'
+                      : short
+                        ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}. Share a private invite to get started.`
+                        : setup
+                          ? 'The group owner can invite more friends. You can post a blank once there are three players.'
+                          : 'You’re free to go. Refresh when you come back to check for new turns.'}
+                  </Text>
+                  {!feed.games.length && (
+                    <Button
+                      title="Create or join a group →"
+                      act={() => navigate('profile')}
+                      color={gold}
+                    />
+                  )}
+                  {short && (
+                    <Button
+                      title="Invite friends →"
+                      color={gold}
+                      act={() => navigate({ circleId: short.circleId, invites: true })}
+                    />
+                  )}
+                </View>
+              )}
+              {results.length > 0 && <Section title="WINNING LINES" />}
+              {results.map(
+                ({ game, seat }) =>
+                  seat.last && (
+                    <Row
+                      key={JSON.stringify([game.circleId, seat.id])}
+                      accent={gold}
+                      title={`★ ${seat.last.winner} won · ${game.title}`}
+                      detail={seat.last.prompt.replace('____', seat.last.card)}
+                      act={() => openSeat(game, seat)}
+                    />
+                  ),
+              )}
+              {waiting.length > 0 && <Section title="WAITING ON FRIENDS" />}
+              {waiting.map(({ game, seat }) => (
+                <Row
+                  key={draftKey(game, seat)}
+                  quiet
+                  title={`${seat.mine ? 'Your blank' : `${seat.owner}’s blank`} · ${game.title}`}
+                  detail={summary(seat, game)}
+                  act={() => openSeat(game, seat)}
+                />
+              ))}
+            </View>
+            <View style={[styles.stack, wide && { flex: 1 }]}>
+              {!!feed.games.length && <Section title="YOUR GROUPS" />}
+              {short && !!(judging.length || hands.length) && (
+                <Button
+                  title="Invite friends →"
+                  color={gold}
+                  act={() => navigate({ circleId: short.circleId, invites: true })}
+                />
+              )}
+              {feed.games.map((game) => (
+                <Row
+                  quiet
+                  key={game.circleId}
+                  title={game.title}
+                  detail={
+                    pending.has(game.circleId)
+                      ? 'Sending…'
                       : `${game.inbox.seats.length} ${game.inbox.seats.length === 1 ? 'player' : 'players'} · ★ ${game.inbox.stars}`
-                }
-                act={() => openGame(game.circleId)}
+                  }
+                  act={() => openGame(game.circleId)}
+                />
+              ))}
+              {session.previous && (
+                <Button
+                  title="Previous groups"
+                  disabled={busy}
+                  act={() => {
+                    session.page();
+                    top();
+                  }}
+                />
+              )}
+              {!!feed.nextCursor && (
+                <Button
+                  title="More groups →"
+                  disabled={busy}
+                  act={() => {
+                    session.page(feed.nextCursor);
+                    top();
+                  }}
+                />
+              )}
+              {!!feed.games.length && (
+                <Button
+                  title="Create or join a group"
+                  color={paper}
+                  act={() => navigate('profile')}
+                />
+              )}
+              <Section title="EXPLORE" />
+              {Object.entries(features)
+                .filter(
+                  ([id]) =>
+                    !shortcuts.some((shortcut) => shortcut === id) &&
+                    feed.pilot &&
+                    (id !== 'matching' || feed.pilot.matching),
+                )
+                .map(
+                  ([id, entry]) =>
+                    entry && (
+                      <Button key={id} title={entry.title} act={() => navigate(id as Feature)} />
+                    ),
+                )}
+              <Button
+                title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+                act={session.soloGame}
+                disabled={busy}
+                color={gold}
               />
-            );
-          })}
-          {session.previous && (
-            <Button
-              title="Previous groups"
-              disabled={busy}
-              act={() => {
-                session.page();
-                top();
-              }}
-            />
-          )}
-          {!!feed.nextCursor && (
-            <Button
-              title="More groups →"
-              disabled={busy}
-              act={() => {
-                session.page(feed.nextCursor);
-                top();
-              }}
-            />
-          )}
-          <Section title="MORE TO PLAY & EXPLORE" />
-          {Object.entries(features)
-            .filter(
-              ([id]) =>
-                id === 'social' || (feed.pilot && (id !== 'matching' || feed.pilot.matching)),
-            )
-            .map(
-              ([id, entry]) =>
-                entry && (
-                  <Button key={id} title={entry.title} act={() => navigate(id as Feature)} />
-                ),
-            )}
+              <Guide />
+            </View>
+          </View>
         </>
       )}
       {place !== 'home' && place !== 'delete' && !Screen && (
@@ -517,31 +754,62 @@ export function Dashboard({
           act={() => refresh(true)}
         />
       )}
-      {place === 'home' && (
-        <>
-          <Button
-            title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
-            act={session.soloGame}
-            disabled={busy}
-            color={gold}
-          />
-          <Guide />
-        </>
-      )}
-    </Arrival>
+    </Arrival>,
+    dock,
+    place === 'home',
   );
 }
 
 const styles = StyleSheet.create({
   stack: { gap: 12 },
+  columns: { flexDirection: 'row', gap: 34 },
+  stripe: { width: 5, borderRadius: 4, alignSelf: 'stretch' },
+  badge: {
+    ...s.kicker,
+    fontSize: 11,
+    borderRadius: 7,
+    color: paper,
+    backgroundColor: ink,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    overflow: 'hidden',
+    alignSelf: 'flex-start',
+  },
+  bar: { backgroundColor: '#203746', borderTopColor: '#476070', borderTopWidth: 1 },
+  dock: {
+    flexDirection: 'row',
+    gap: 4,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 510,
+    alignSelf: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  tab: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  go: { backgroundColor: mint, borderRadius: 16, flex: 1.25 },
+  glyph: { fontSize: 23, fontWeight: '900', lineHeight: 28 },
+  tabText: { fontSize: 13, fontWeight: '900', textAlign: 'center', color: ink },
   profile: { flex: 1, minHeight: 48, justifyContent: 'center', gap: 4 },
   section: { color: gold, marginTop: 10 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 10 },
-  spotlight: { backgroundColor: mint, borderRadius: 20, padding: 18 },
+  spotlight: {
+    backgroundColor: mint,
+    borderRadius: 20,
+    padding: 16,
+    borderBottomWidth: 5,
+    borderBottomColor: '#229e81',
+  },
   copy: { flex: 1, gap: 5 },
   title: { fontWeight: '900', color: ink, fontSize: 17 },
   link: { fontWeight: '800', color: mint, fontSize: 15 },
   quiet: { borderBottomColor: '#476070', borderBottomWidth: 1, paddingVertical: 10 },
-  card: { backgroundColor: paper, borderRadius: 16, padding: 14 },
+  card: {
+    backgroundColor: paper,
+    borderRadius: 16,
+    padding: 14,
+    borderBottomWidth: 4,
+    borderBottomColor: '#d9ceba',
+  },
   pressed: { opacity: 0.82, transform: [{ translateY: 2 }] },
 });

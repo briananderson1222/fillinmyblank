@@ -73,7 +73,7 @@ async function browserFixture(
           headers: {
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Headers': 'authorization, content-type',
-            'Access-Control-Allow-Methods': 'GET, POST, DELETE',
+            'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE',
           },
         });
       return handle(route, url);
@@ -83,7 +83,8 @@ async function browserFixture(
       return route.abort();
     return route.fulfill({ path });
   });
-  await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), guestToken);
+  if (guestToken)
+    await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), guestToken);
   await page.goto('https://fillinmyblank.com/');
   return page;
 }
@@ -499,4 +500,165 @@ test('diagnostics require consent and omit account data, error text and referrer
     { kind: 'started', platform: 'web', build: 0 },
     { kind: 'unhandled', platform: 'web', build: 0 },
   ]);
+});
+
+test('sample is reversible and offline, avatar stays local until an explicit save', async (t) => {
+  const calls: string[] = [];
+  let account: { id: string; name: string; avatar?: string } = { ...profile };
+  let reject = true;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      const req = route.request();
+      calls.push(`${req.method()} ${url.pathname}`);
+      if (url.pathname === '/v1/sessions') {
+        expect(req.postDataJSON()).toEqual({ name: 'Ari' });
+        return reply(route, { token: 'local' }, 201);
+      }
+      if (url.pathname === '/v1/profile') {
+        expect(req.postDataJSON()).toEqual({ avatar: 'sunny' });
+        if (reject) return reply(route, { error: 'Character not supported.' }, 400);
+        account.avatar = 'sunny';
+        return reply(route, {});
+      }
+      return reply(route, { profile: account, games: [] });
+    },
+    '',
+  );
+  const sample = page.getByText(/^My plus-one is/);
+  await button(page, 'a tiny lawyer').click();
+  await expect(sample).toContainText('a tiny lawyer');
+  await expect(sample.locator('..')).toHaveCSS('transform', 'none');
+  await button(page, 'three raccoons').click();
+  await expect(sample).toContainText('three raccoons');
+  await button(page, 'three raccoons').click();
+  await expect(sample).toContainText('____');
+  await button(page, 'Miso avatar').click();
+  await page.getByPlaceholder('Your nickname').fill('Ari');
+  await page.getByPlaceholder('Invite code (optional)').fill('invalid');
+  await expect(button(page, /Start a game/)).toBeDisabled();
+  await page.getByPlaceholder('Invite code (optional)').fill('');
+  expect(calls).toEqual([]);
+  await button(page, /Start a game/).click();
+  await expect(page.getByText('No groups yet')).toBeVisible();
+  await page.reload();
+  await button(page, /Profile & invites/).click();
+  await expect(page.getByText('Your avatar · Miso')).toBeVisible();
+  await button(page, 'Sunny avatar').click();
+  expect(calls).toEqual(['POST /v1/sessions', 'GET /v1/home', 'GET /v1/home']);
+  await button(page, 'Save character').click();
+  await expect(page.getByRole('alert')).toHaveText('Character not supported.');
+  await expect(page.getByText('Your avatar · Sunny')).toBeVisible();
+  reject = false;
+  await button(page, 'Save character').click();
+  await expect(page.getByText('Character saved to your profile.')).toBeVisible();
+  await expect(button(page, 'Save character')).toBeDisabled();
+  // A saved profile beats a stale fallback and a new account inherits neither.
+  await page.evaluate(() => sessionStorage.setItem('fimb.avatar.v1.player', 'miso'));
+  await page.reload();
+  await button(page, /Profile & invites/).click();
+  await expect(page.getByText('Your avatar · Sunny')).toBeVisible();
+  account = { id: 'two', name: 'Bea', avatar: 'unknown' };
+  await button(page, 'Refresh games').click();
+  await button(page, /Bea Profile/).click();
+  await expect(page.getByText('Your avatar · Sprout')).toBeVisible();
+  expect(calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(2);
+});
+
+test('one-handed navigation preserves drafts and never submits, even across matching seat ids', async (t) => {
+  const a = game('one', 'Book club', true);
+  const b = game('two', 'Weekend', false);
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    return reply(route, { profile, games: [a, b] });
+  });
+  await expect(page.getByText('1 of 2 replies in')).toBeVisible();
+  await expect(button(page, 'Play next')).toBeInViewport();
+  await button(page, 'Play next').click();
+  await button(page, 'a marching band').click();
+  await button(page, /Next turn/).click();
+  await expect(page.getByText(/Book club · ★/)).toBeVisible();
+  await button(page, card).click();
+  await button(page, /Next turn/).click();
+  await expect(page.getByText(/Weekend · ★/)).toBeVisible();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'false');
+  await button(page, /Next turn/).click();
+  await expect(button(page, 'a marching band')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, /Home/).click();
+  await page.setViewportSize({ width: 1100, height: 820 });
+  await expect
+    .poll(async () => {
+      const hand = await button(page, /Bea · Book club/).boundingBox();
+      const group = await button(page, /Book club 3 players/).boundingBox();
+      return hand && group && hand.x + hand.width < group.x;
+    })
+    .toBe(true);
+  expect(calls).toEqual(['/v1/home']);
+});
+
+test('a short group can create an invite and a failed device save is visible', async (t) => {
+  const target = game('one', 'Book club', false);
+  target.inbox.invite = '';
+  target.inbox.seats = [
+    { id: 'me', owner: 'Ari', mine: true, turn: { kind: 'choose', prompts: [] } },
+  ];
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/groups/one/invite') {
+      target.inbox.invite = 'new-private-invite';
+      return reply(route, {});
+    }
+    return reply(route, { profile, games: [target] });
+  });
+  await expect(page.getByText(/needs two more players/)).toBeVisible();
+  await button(page, /Invite friends/).click();
+  await button(page, 'Create invite').click();
+  await expect(page.getByText(/new-private-invite/)).toBeVisible();
+  await button(page, /All games/).click();
+  await expect(page.getByText(/new-private-invite/)).toHaveCount(0);
+  await button(page, /Profile & invites/).click();
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('fimb.avatar.')) throw new Error('blocked');
+      set.call(this, key, value);
+    };
+  });
+  await button(page, 'Pipkin avatar').click();
+  await expect(page.getByText(/Couldn’t save this avatar/)).toBeVisible();
+  await expect(page.getByText('Your avatar · Pipkin')).toBeVisible();
+});
+
+test('a practice verdict offers a deliberate path into profile setup after reload', async (t) => {
+  const app = api(new Memory());
+  const page = await browserFixture(
+    t,
+    async (route) => {
+      const req = route.request();
+      const response = await app.request(req.url(), {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() ?? undefined,
+      });
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    },
+    '',
+  );
+  await button(page, /Practice with/).click();
+  const cta = button(page, /End practice & set up profile/);
+  await expect(cta).toHaveCount(0);
+  await page.locator('[aria-pressed]').first().click();
+  await button(page, 'Post my blank').click();
+  await page.locator('[aria-pressed]').first().click();
+  await button(page, 'Crown a winner').click();
+  await expect(cta).toBeVisible();
+  await page.reload();
+  await cta.click();
+  await expect(page.getByPlaceholder('Your nickname')).toBeFocused();
+  await expect(page.getByPlaceholder('Your nickname')).toBeInViewport();
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.practice.v1'))).toBeNull();
 });

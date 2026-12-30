@@ -35,3 +35,25 @@ export function turns(games: HomeGame[]) {
   );
   return { judging, hands, results };
 }
+
+// Pending circles still have the previous snapshot. Keep them out of shortcuts
+// until the server confirms or rejects the move.
+export function nextTurn(ready: Target[], pending: ReadonlyMap<string, string>, current?: Target) {
+  const index = ready.findIndex(
+    ({ game, seat }) => game.circleId === current?.game.circleId && seat.id === current.seat.id,
+  );
+  for (let step = 1; step <= ready.length; step++) {
+    const i = (index + step) % ready.length;
+    if (i !== index && !pending.has(ready[i].game.circleId)) return ready[i];
+  }
+}
+
+export function waitingOn(games: HomeGame[]) {
+  return games.flatMap((game) =>
+    game.inbox.seats
+      .filter(
+        ({ turn }) => turn.kind === 'collect' || turn.kind === 'sent' || turn.kind === 'passed',
+      )
+      .map((seat) => ({ game, seat })),
+  );
+}

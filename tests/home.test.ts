@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { HomeFeed, HomeGame, Turn } from '@fimb/contracts';
 import { createInboxCache } from '../apps/game/src/inbox-cache.ts';
-import { turns, updateGame } from '../apps/game/src/home/feed.ts';
+import { turns, updateGame, nextTurn, waitingOn } from '../apps/game/src/home/feed.ts';
 
 function group(circleId: string, mine: Turn, other: Turn = { kind: 'idle' }): HomeGame {
   return {
@@ -71,4 +71,36 @@ test('a late read cannot roll back a move or put one player’s groups into anot
   await cache.read('second', async () => empty);
   await cache.accept('guest', next, true);
   assert.deepEqual(await cache.read('second', read), empty);
+});
+
+test('next turn wraps between groups, skips pending circles and never falls back to a wait', () => {
+  const judging = group('a', { kind: 'judge', answers: [] }, { kind: 'answer', cards: [] });
+  const playing = group(
+    'b',
+    { kind: 'collect', count: 0, total: 2 },
+    { kind: 'answer', cards: [] },
+  );
+  const waiting = group(
+    'c',
+    { kind: 'collect', count: 1, total: 2 },
+    { kind: 'sent', card: 'a card' },
+  );
+  waiting.inbox.seats[2].turn = { kind: 'passed' };
+  const games = [playing, waiting, judging];
+  const board = turns(games);
+  const ready = [...board.judging, ...board.hands];
+  const pending = new Map<string, string>();
+  assert.equal(nextTurn(ready, pending), ready[0]);
+  assert.equal(nextTurn(ready, pending, ready[1]), ready[2]);
+  assert.equal(nextTurn(ready, pending, ready[2]), ready[0]);
+  pending.set('a', 'same');
+  assert.equal(nextTurn(ready, pending), ready[1]);
+  assert.equal(nextTurn(ready, pending, ready[1]), undefined);
+  pending.set('b', 'friend');
+  assert.equal(nextTurn(ready, pending), undefined);
+  assert.equal(nextTurn([], pending), undefined);
+  assert.deepEqual(
+    waitingOn(games).map(({ seat }) => seat.turn.kind),
+    ['collect', 'collect', 'sent', 'passed'],
+  );
 });

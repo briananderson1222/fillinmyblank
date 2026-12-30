@@ -1,4 +1,4 @@
-import { type ComponentRef, useCallback, useEffect, useState, useRef } from 'react';
+import { type ComponentRef, type ReactNode, useCallback, useEffect, useState, useRef } from 'react';
 import {
   Platform,
   RefreshControl,
@@ -7,11 +7,14 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DeleteAccount, PrivacyLink } from '../src/social/Privacy';
 import { Guide, PracticeGuide } from '../src/guide';
-import { Crown } from '../src/crown';
+import { readGuest } from '../src/client';
+import { Sample } from '../src/home/welcome';
+import { AvatarPicker, parseAvatar, useAvatar, type AvatarId } from '../src/home/avatar';
 import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
 import { Button, SeatPanel, s } from '../src/home/play';
 import { Dashboard } from '../src/home/dashboard';
@@ -33,16 +36,45 @@ export default function Home() {
   const [name, setName] = useState(''),
     [invite, setInvite] = useState('');
   const reduce = useReducedMotion();
+  const wide = useWindowDimensions().width >= 800;
+  const profile = view && 'games' in view ? view.profile : undefined;
+  const serverId = parseAvatar(profile && 'avatar' in profile ? profile.avatar : undefined);
+  const avatar = useAvatar(profile?.id, serverId, session.deleted);
+  const [choice, choose] = useState<AvatarId>('sprout');
+  const [fromStart, setFromStart] = useState(false);
+  useEffect(() => {
+    if (!guest?.solo) return;
+    let active = true;
+    void Promise.resolve()
+      .then(() => readGuest())
+      .then((token) => {
+        if (active) setFromStart(!token);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [guest?.solo]);
+  const [afterPractice, setAfterPractice] = useState(false);
+  const nickname = useRef<ComponentRef<typeof TextInput>>(null);
   const top = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
   useEffect(() => {
     if (!guest?.solo) setGame(0);
     if (guest?.solo === false) {
+      choose('sprout');
+      setFromStart(false);
       setCode('');
       setName('');
       setInvite('');
     }
     top();
   }, [guest?.solo, top]);
+  useEffect(() => {
+    if (afterPractice && !busy) {
+      setAfterPractice(false);
+      if (!guest) nickname.current?.focus();
+    }
+  }, [afterPractice, busy, guest]);
   const cancel = useCallback(() => {
     window.history.replaceState(null, '', '/');
     setDeleting(false);
@@ -51,149 +83,210 @@ export default function Home() {
   useEffect(() => {
     if (deleting && session.deleted) cancel();
   }, [cancel, deleting, session.deleted]);
+  useEffect(() => {
+    if (error) top();
+  }, [error, top]);
   const { pending, dismiss } = useInvitation(deleting || session.deleted, top);
   const joining = pending || pastedInvite(invite);
-  const start = () => session.start(name.trim(), joining || undefined, dismiss);
-  return (
-    <SafeAreaView style={s.screen}>
-      <StatusBar barStyle="light-content" />
-      <ScrollView
-        ref={scroll}
-        contentContainerStyle={s.page}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-        automaticallyAdjustKeyboardInsets
-        indicatorStyle="white"
-        refreshControl={
-          Platform.OS !== 'web' && guest && !guest.solo && !deleting ? (
-            <RefreshControl
-              refreshing={operation === 'refresh'}
-              enabled={!busy}
-              onRefresh={() => refresh(true)}
-              tintColor={mint}
-              colors={[mint, gold]}
-              progressBackgroundColor="#142736"
-            />
-          ) : undefined
-        }
-      >
-        <Text style={s.logo}>
-          FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
-        </Text>
-        {!deleting && pending !== undefined && (
-          <View style={[s.seat, { backgroundColor: paper }]}>
-            <Text accessibilityRole="header" style={s.h2}>
-              {pending ? 'Private invitation' : 'Invalid invite link'}
-            </Text>
-            <Text style={s.body}>
-              {!pending
-                ? 'Ask the owner for a fresh link.'
-                : guest?.solo
-                  ? 'Exit practice to join your friends.'
-                  : guest
-                    ? 'Join only if you know the sender. Group members will see your nickname.'
-                    : 'Enter your nickname below to join or recover your profile first.'}
-            </Text>
-            {!!pending && guest && view && 'games' in view && (
-              <Button
-                title={`Join as ${view.profile.name}`}
-                color={gold}
-                disabled={busy}
-                act={() =>
-                  session.join(pending, () => {
-                    dismiss();
-                    top();
-                  })
-                }
+  const start = () =>
+    session.start(name.trim(), joining || undefined, () => {
+      avatar.onCreated(choice);
+      dismiss();
+    });
+  const welcome = !guest && !deleting;
+  const split = wide && welcome && !pending;
+  function frame(content: ReactNode, dock?: ReactNode, expand = false) {
+    return (
+      <SafeAreaView style={s.screen}>
+        <StatusBar barStyle="light-content" />
+        <ScrollView
+          ref={scroll}
+          contentContainerStyle={[
+            s.page,
+            (split || (expand && wide)) && { maxWidth: 960 },
+            { paddingTop: 12, paddingHorizontal: 16, gap: 13 },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets
+          indicatorStyle="white"
+          refreshControl={
+            Platform.OS !== 'web' && guest && !guest.solo && !deleting ? (
+              <RefreshControl
+                refreshing={operation === 'refresh'}
+                enabled={!busy}
+                onRefresh={() => refresh(true)}
+                tintColor={mint}
+                colors={[mint, gold]}
+                progressBackgroundColor="#142736"
               />
-            )}
-            <Button title="Dismiss invite" act={dismiss} disabled={busy} />
-          </View>
-        )}
-        {session.deleted && (
-          <Text accessibilityRole="alert" style={s.light}>
-            Account permanently deleted.
+            ) : undefined
+          }
+        >
+          <Text
+            accessibilityRole="header"
+            style={[
+              s.logo,
+              { marginVertical: welcome ? 14 : 4, fontSize: wide && welcome ? 42 : 24 },
+            ]}
+          >
+            FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
           </Text>
-        )}
-        {deleting && !guest && (
-          <>
-            <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-              Delete your account
-            </Text>
-            <Text style={s.light}>
-              Recover your profile first. This signs out your old session and uses the code once.
-              You’ll review the account before deleting it.
-            </Text>
-            <Text style={s.light}>
-              Still signed in elsewhere? Open Profile &amp; invites there to delete directly or
-              create a recovery code. Without either, see the privacy policy for help.
-            </Text>
-            <Button title="Back to the game" act={cancel} disabled={busy} />
-          </>
-        )}
-        {!guest && !deleting && (
-          <>
-            <View
-              style={[
-                s.seat,
-                { backgroundColor: mint, flexDirection: 'row', alignItems: 'center' },
-              ]}
-            >
-              <Text style={[s.h2, { flex: 1, fontSize: 26 }]}>
-                One blank.{'\n'}Your friends.{'\n'}Any time.
+          {!deleting && pending !== undefined && (
+            <View style={[s.seat, { backgroundColor: paper }]}>
+              <Text accessibilityRole="header" style={s.h2}>
+                {pending ? 'Private invitation' : 'Invalid invite link'}
               </Text>
-              <Crown />
+              <Text style={s.body}>
+                {!pending
+                  ? 'Ask the owner for a fresh link.'
+                  : guest?.solo
+                    ? 'Exit practice to join your friends.'
+                    : guest
+                      ? 'Join only if you know the sender. Group members will see your nickname.'
+                      : 'Enter your nickname below to join or recover your profile first.'}
+              </Text>
+              {!!pending && guest && view && 'games' in view && (
+                <Button
+                  title={`Join as ${view.profile.name}`}
+                  color={gold}
+                  disabled={busy}
+                  act={() =>
+                    session.join(pending, () => {
+                      dismiss();
+                      top();
+                    })
+                  }
+                />
+              )}
+              <Button title="Dismiss invite" act={dismiss} disabled={busy} />
             </View>
-            <Button
-              title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
-              act={soloGame}
-              disabled={busy}
-            />
-            <Text style={[s.light, { textAlign: 'center' }]}>
-              No signup. Take a turn as judge and play both bots’ blanks.
+          )}
+          {session.deleted && (
+            <Text accessibilityRole="alert" style={s.light}>
+              Account permanently deleted.
             </Text>
-            <Guide />
-            <Text style={[s.kicker, { color: gold }]}>PLAY WITH FRIENDS / 3–8 PLAYERS</Text>
-            <TextInput
-              style={s.field}
-              placeholder="Your nickname"
-              autoCorrect={false}
-              autoCapitalize="words"
-              returnKeyType="done"
-              accessibilityLabel="Nickname"
-              maxLength={20}
-              value={name}
-              onChangeText={setName}
-              placeholderTextColor="#54636c"
-            />
-            {!pending && (
-              <TextInput
-                style={s.field}
-                placeholder="Invite code (optional)"
-                accessibilityLabel="Invite code"
-                autoCapitalize="none"
-                value={invite}
-                onChangeText={setInvite}
-                placeholderTextColor="#54636c"
+          )}
+          {deleting && !guest && (
+            <>
+              <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+                Delete your account
+              </Text>
+              <Text style={s.light}>
+                Recover your profile first. This signs out your old session and uses the code once.
+                You’ll review the account before deleting it.
+              </Text>
+              <Text style={s.light}>
+                Still signed in elsewhere? Open Profile &amp; invites there to delete directly or
+                create a recovery code. Without either, see the privacy policy for help.
+              </Text>
+              <Button title="Back to the game" act={cancel} disabled={busy} />
+            </>
+          )}
+          {error ? (
+            <Text accessibilityRole="alert" style={[s.light, { color: '#ffac97' }]}>
+              {error}
+            </Text>
+          ) : null}
+          {content}
+        </ScrollView>
+        {dock}
+      </SafeAreaView>
+    );
+  }
+  if (guest && view && 'games' in view && !deleting) {
+    return (
+      <Dashboard
+        key={view.profile.id}
+        session={session}
+        feed={view}
+        token={guest.token}
+        reduce={reduce}
+        top={top}
+        frame={frame}
+        avatar={avatar}
+        wide={wide}
+      />
+    );
+  }
+  return frame(
+    <>
+      {!guest && (
+        <View style={{ gap: split ? 40 : 20, flexDirection: split ? 'row' : 'column' }}>
+          {welcome && !pending && (
+            <View style={{ gap: 12, flex: split ? 1 : undefined }}>
+              <Sample reduce={reduce} />
+              <Text style={[s.light, { textAlign: 'center' }]}>
+                Play a card. Crown the funniest answer. Take turns whenever you have a minute.
+              </Text>
+              <Button
+                title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+                act={soloGame}
+                disabled={busy}
+                color={gold}
               />
+              <Guide />
+            </View>
+          )}
+          <View style={{ gap: 12, flex: split ? 1 : undefined }}>
+            {welcome && (
+              <>
+                <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+                  {pending ? 'Join your friends' : 'Play with friends'}
+                </Text>
+                <Text style={s.light}>
+                  {pending
+                    ? 'Group members will see your nickname.'
+                    : 'Start a private group for 3–8 players or join with an invite.'}
+                </Text>
+                <AvatarPicker value={choice} choose={choose} reduce={reduce} disabled={busy} />
+                <TextInput
+                  ref={nickname}
+                  style={s.field}
+                  editable={!busy}
+                  placeholder="Your nickname"
+                  autoCorrect={false}
+                  autoCapitalize="words"
+                  returnKeyType="done"
+                  accessibilityLabel="Nickname"
+                  maxLength={20}
+                  value={name}
+                  onChangeText={setName}
+                  placeholderTextColor="#54636c"
+                />
+                {!pending && (
+                  <TextInput
+                    style={s.field}
+                    editable={!busy}
+                    placeholder="Invite code (optional)"
+                    autoCorrect={false}
+                    accessibilityLabel="Invite code"
+                    autoCapitalize="none"
+                    value={invite}
+                    onChangeText={setInvite}
+                    placeholderTextColor="#54636c"
+                  />
+                )}
+                {!pending && !!invite.trim() && !joining && (
+                  <Text style={s.light}>Paste a valid invite link or code.</Text>
+                )}
+                <Button
+                  title={joining ? 'Join friends →' : 'Start a game →'}
+                  act={start}
+                  disabled={busy || !name.trim() || (!!invite.trim() && !joining)}
+                  color={mint}
+                />
+                <Text style={s.light}>
+                  Save a private recovery code from Profile &amp; invites to return on another
+                  device.
+                </Text>
+              </>
             )}
-            {!pending && !!invite.trim() && !joining && (
-              <Text style={s.light}>Paste a valid invite link or code.</Text>
-            )}
-            <Button
-              title={joining ? 'Join friends →' : 'Start a game →'}
-              act={start}
-              disabled={busy || !name.trim() || (!!invite.trim() && !joining)}
-              color={gold}
-            />
-            <Text style={s.light}>
-              Save a private recovery code from Profile &amp; invites to return on another device.
+            <Text accessibilityRole="header" style={[s.kicker, { color: gold, marginTop: 8 }]}>
+              RETURNING PLAYER
             </Text>
-          </>
-        )}
-        {!guest && (
-          <>
             <TextInput
+              editable={!busy}
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}
@@ -210,94 +303,90 @@ export default function Home() {
               act={() => session.recover(code.trim())}
             />
             <PrivacyLink />
-          </>
-        )}
-        {error ? (
-          <Text accessibilityRole="alert" style={[s.light, { color: '#ffac97' }]}>
-            {error}
+          </View>
+        </View>
+      )}
+      {guest && view && 'games' in view && deleting && (
+        <DeleteAccount session={session} name={view.profile.name} cancel={cancel} />
+      )}
+      {guest && (!view || (box && !box.practice)) && (
+        <Button
+          title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
+          act={() => refresh(true)}
+          disabled={busy}
+        />
+      )}
+      {deleting && guest?.solo && (
+        <Text style={s.light}>Exit practice first to manage your separate account.</Text>
+      )}
+      {box && (
+        <>
+          {box.practice ? (
+            <PracticeGuide reduce={reduce} box={box} index={game} select={setGame} />
+          ) : (
+            <>
+              <Text style={s.light}>
+                {box.name} ★ {box.stars} · {box.seats.length} players
+              </Text>
+              <Text selectable style={s.light}>
+                Invite code{'\n'}
+                {box.invite}
+              </Text>
+              <Button title="Practice with 2 bots →" act={soloGame} disabled={busy} color={gold} />
+            </>
+          )}
+          {(box.practice ? [box.seats[game]] : [...box.seats])
+            .sort((a, b) => Number(b.mine) - Number(a.mine))
+            .map((seat) => (
+              <SeatPanel
+                key={seat.owner}
+                seat={
+                  box.practice && seat.last?.winner === box.name
+                    ? { ...seat, last: { ...seat.last, winner: 'You' } }
+                    : seat
+                }
+                ready={box.seats.length >= 3}
+                pending={operation}
+                reduce={reduce}
+                play={async (move) => {
+                  await session.play(move);
+                  if (box.practice) scroll.current?.scrollTo({ y: 0, animated: !reduce });
+                }}
+              />
+            ))}
+          {box.practice && !deleting && fromStart && box.seats.some((seat) => seat.last) && (
+            <View style={[s.seat, { backgroundColor: paper }]}>
+              <Text style={s.h2}>Bring your friends</Text>
+              <Text style={s.body}>
+                This deletes your practice game and score. Pick a nickname to start a private group.
+              </Text>
+              <Button
+                title="End practice & set up profile →"
+                color={gold}
+                disabled={busy}
+                act={() => {
+                  setAfterPractice(true);
+                  void exitPractice();
+                }}
+              />
+            </View>
+          )}
+          <Guide />
+        </>
+      )}
+      {guest?.solo && (
+        <>
+          <Text style={s.light}>
+            Exiting deletes only this practice game and its score. Your other games are unaffected.
           </Text>
-        ) : null}
-        {guest && view && 'games' in view && deleting && (
-          <DeleteAccount session={session} name={view.profile.name} cancel={cancel} />
-        )}
-        {guest && view && 'games' in view && !deleting && (
-          <Dashboard
-            key={view.profile.id}
-            session={session}
-            feed={view}
-            token={guest.token}
-            reduce={reduce}
-            top={top}
-          />
-        )}
-        {guest && (!view || (box && !box.practice)) && (
           <Button
-            title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
-            act={() => refresh(true)}
+            title="Exit practice & delete game"
+            act={exitPractice}
             disabled={busy}
+            color={paper}
           />
-        )}
-        {deleting && guest?.solo && (
-          <Text style={s.light}>Exit practice first to manage your separate account.</Text>
-        )}
-        {box && (
-          <>
-            {box.practice ? (
-              <PracticeGuide box={box} index={game} select={setGame} />
-            ) : (
-              <>
-                <Text style={s.light}>
-                  {box.name} ★ {box.stars} · {box.seats.length} players
-                </Text>
-                <Text selectable style={s.light}>
-                  Invite code{'\n'}
-                  {box.invite}
-                </Text>
-                <Button
-                  title="Practice with 2 bots →"
-                  act={soloGame}
-                  disabled={busy}
-                  color={gold}
-                />
-              </>
-            )}
-            {(box.practice ? [box.seats[game]] : [...box.seats])
-              .sort((a, b) => Number(b.mine) - Number(a.mine))
-              .map((seat) => (
-                <SeatPanel
-                  key={seat.owner}
-                  seat={
-                    box.practice && seat.last?.winner === box.name
-                      ? { ...seat, last: { ...seat.last, winner: 'You' } }
-                      : seat
-                  }
-                  ready={box.seats.length >= 3}
-                  pending={operation}
-                  reduce={reduce}
-                  play={async (move) => {
-                    await session.play(move);
-                    if (box.practice) scroll.current?.scrollTo({ y: 0, animated: !reduce });
-                  }}
-                />
-              ))}
-            <Guide />
-          </>
-        )}
-        {guest?.solo && (
-          <>
-            <Text style={s.light}>
-              Exiting deletes only this practice game and its score. Your other games are
-              unaffected.
-            </Text>
-            <Button
-              title="Exit practice & delete game"
-              act={exitPractice}
-              disabled={busy}
-              color={paper}
-            />
-          </>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+        </>
+      )}
+    </>,
   );
 }
