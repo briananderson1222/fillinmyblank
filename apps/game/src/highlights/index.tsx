@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import type { Highlight, HighlightReply, Reaction, ShareCard } from '@fimb/contracts';
 import { gold, ink, mint, paper, Preview, useReducedMotion } from '../card-motion';
+import { Flourish, frames, type Frame } from './frames';
 import { Poster } from './Poster';
 import type { ExportImage } from './image';
 import { useDismissOnBack } from '../feedback/back';
@@ -89,8 +90,7 @@ function Reactions({
   );
 }
 
-function Reveal({ round }: { round: Highlight }) {
-  const reduce = useReducedMotion();
+function Reveal({ round, reduce }: { round: Highlight; reduce: boolean }) {
   const [play, replay] = useState(0);
   const { winner, prompt } = round;
   const line = `${winner.author} won! ${prompt.replace('____', () => winner.card)}`;
@@ -144,6 +144,26 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
   const [warning, warn] = useState('');
   const poster = useRef<ExportImage>(null);
   const [ready, setReady] = useState(false);
+  const reduce = useReducedMotion();
+  const [frame, setFrame] = useState<Frame>('classic');
+  const [play, replay] = useState(0);
+  const [owned, setOwned] = useState<boolean | undefined>();
+  const open = !!card;
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    client.souvenir().then((result) => {
+      if (active) setOwned(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, client]);
+  function chooseFrame(next: Frame) {
+    if (next !== frame) setReady(false);
+    setFrame(next);
+    replay((value) => value + 1);
+  }
   useDismissOnBack(!!card && !busy, () => setCard(undefined));
   const load = useCallback(() => {
     const current = ++version.current;
@@ -191,6 +211,10 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
       const result = await action();
       if (current !== version.current || !result) return;
       if ('redacted' in result) {
+        if (!card) {
+          setOwned(undefined);
+          setFrame('classic');
+        }
         if (card?.redacted !== result.redacted) setReady(false);
         else if (card.redacted)
           warn('This line is private right now. Refresh to check if everyone opted in.');
@@ -210,11 +234,19 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
     }
   }
   function exportImage(download = false) {
-    if (!card || !round) return;
+    if (!card || !round || !ready) return;
     const current = version.current;
     return run(async () => {
-      const checked = await client.preview(round, !card.redacted);
+      const [checked, entitled] = await Promise.all([
+        client.preview(round, !card.redacted),
+        frame === 'classic' || client.souvenir(),
+      ]);
       if (current !== version.current) return;
+      if (!entitled) {
+        setOwned(entitled);
+        chooseFrame('classic');
+        warn('We couldn’t verify this frame. Review Classic before sharing.');
+      }
       if (
         checked.redacted !== card.redacted ||
         (!checked.redacted &&
@@ -224,6 +256,7 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
         warn('Sharing permissions changed, so we hid the line. Check the preview before sharing.');
         return { redacted: true };
       }
+      if (!entitled) return;
       try {
         const action = download ? poster.current?.download : poster.current?.share;
         if (!action) throw new Error();
@@ -243,12 +276,59 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
     return (
       <View style={s.stack}>
         <Text style={s.title}>Share card preview</Text>
-        <Poster
-          key={String(card.redacted)}
-          ref={poster}
-          card={card}
-          onReady={() => setReady(true)}
-        />
+        <View style={s.artwork}>
+          <Poster
+            key={`${frame}-${card.redacted}`}
+            ref={poster}
+            frame={frame}
+            card={card}
+            onReady={() => setReady(true)}
+          />
+          {ready && !reduce && frame !== 'classic' && <Flourish key={play} frame={frame} />}
+        </View>
+        {owned ? (
+          <>
+            <Text style={s.label}>Choose a postcard frame</Text>
+            <View style={[s.row, { justifyContent: 'center' }]}>
+              {(Object.keys(frames) as Frame[]).map((id) => (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityLabel={frames[id].name}
+                  accessibilityState={{ selected: frame === id }}
+                  aria-pressed={Platform.OS === 'web' ? frame === id : undefined}
+                  disabled={busy}
+                  onPress={() => chooseFrame(id)}
+                  style={({ pressed }) => [
+                    s.button,
+                    {
+                      minWidth: 118,
+                      backgroundColor: frame === id ? gold : '#fff',
+                      opacity: pressed ? 0.6 : 1,
+                    },
+                  ]}
+                >
+                  <View style={[s.swatch, { backgroundColor: frames[id].color }]} />
+                  <Text style={s.label}>
+                    {frame === id ? '✓ ' : ''}
+                    {frames[id].name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {!reduce && frame !== 'classic' && (
+              <Button
+                label="Replay animation"
+                disabled={busy || !ready}
+                press={() => replay(play + 1)}
+              />
+            )}
+          </>
+        ) : owned === false ? (
+          <Text style={s.label}>
+            Classic is free. The Souvenir set adds High Tide, Starstruck and Encore.
+          </Text>
+        ) : null}
         <Text style={s.label}>
           The image leaves out names and group details. You choose where to share it. Anyone who
           gets it can save a copy.
@@ -317,7 +397,7 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
       )}
       {round && (
         <>
-          <Reveal key={round.roundId} round={round} />
+          <Reveal key={round.roundId} round={round} reduce={reduce} />
           {[round.winner, ...round.others].some((r) => r.canReact) && (
             <Text style={s.label}>Drop one reaction on your favorite reply from this round.</Text>
           )}
@@ -411,6 +491,8 @@ const s = StyleSheet.create({
     backgroundColor: '#fff',
     padding: 8,
   },
+  artwork: { width: '100%', maxWidth: 480, alignSelf: 'center' },
+  swatch: { height: 6, borderRadius: 3, marginBottom: 4 },
   label: { fontSize: 15, fontWeight: '800', color: ink, textAlign: 'center' },
   answer: { fontFamily: 'Slab', fontSize: 17, color: ink },
   quote: { backgroundColor: '#fff', padding: 12, gap: 8, borderRadius: 10, alignSelf: 'stretch' },
