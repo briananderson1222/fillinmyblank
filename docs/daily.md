@@ -30,6 +30,31 @@ A card's score is the fraction of completed eligible ballots choosing it. Identi
 
 The first read of a new round prunes older rounds and entries, retaining three days (at most 1,536 entries). Idle time creates no traffic. No service, job, polling, dependency or extra pool is required. A normal read uses one statement. The first reader needs one additional statement, and a losing creation race one more read. A move uses four statements including BEGIN and COMMIT plus the transactional outbox append for entry. At 500 daily players each reading once, entering and voting, budget about 1,500 requests and 5,000 SQL statements per day before identity, retries, outbox delivery or other features. Verify combined usage and Neon suspension before any live pilot. Writes serialize per day.
 
+## Evergreen catalog
+
+The original 24 prompts and 64 answers stay in House mix. The [16 themed packs](../packages/engine/src/packs) add 61 prompts and 246 answers each. The complete edition contains 1,000 prompts and 4,000 answers. Fourteen themes and House mix are free, for 878 prompts and 3,508 answers. The two shop themes are Scenic detour (`detour`) and Snow day (`snow-day`).
+
+Import `packCatalog` for metadata and `selectPacks(eligible)` for immutable server-side prompt and answer pools from `@fimb/engine`. For friend groups, pass the current authorized group pack IDs as the optional final argument to `join`, `playTurn` or `advance`. Supply the IDs returned by the shop for current members, never a raw product, a player-supplied choice or a cached entitlement. No grants are assumed. Unknown and repeated IDs add nothing. The host still needs to connect its entitlement lookup to those calls. Practice, matching and Daily use the free pool. Only free evergreen copy is eligible for public highlight sharing.
+
+A new member gets three prompts. On post, sample four distinct cards per eligible respondent without replacement. A late joiner gets no hand. Grant changes affect the next draw. Do not rewrite pending choices, existing hands, previous results or favorites. A verdict or renewal gets a new seat ID and excludes the previous prompt. Retrying the old seat conflicts. There is no data migration, background work, new request or per-player content cache. The four possible pool combinations share references to bundled strings. A full post draws 28 answers and shuffles seven seats.
+
+### Calendar and review
+
+`dailyChallenge(now)` maps UTC days to a repeating 365-day edition starting January 1, 2027, including dates before the anchor and leap days. Its stable editorial IDs run from `daily-v1-001` through `daily-v1-365`. Each of the first 364 challenges mixes seven themes. The last revisits House mix. Every fallback prompt and all 2,555 pool answers are distinct within the cycle. Round and ballot IDs stay opaque. Scheduled releases can replace the prompt and at most one answer on first open. Already opened rounds retain their stored text.
+
+Run these offline after `npm ci`.
+
+```sh
+mkdir -p .local
+node scripts/editorial/cli.ts audit
+node scripts/editorial/cli.ts edition > .local/daily.json
+node scripts/editorial/cli.ts pairings leftovers > .local/leftovers.json
+```
+
+The audit screens for normalized duplicates, fixed articles and number agreement around the blank, formatting, flagged language and repeated words of five or more letters in a Daily pairing. It samples ten sentences per card and checks all seven combinations per calendar slot. Run `node scripts/editorial/cli.ts audit --all` to additionally screen all four million combinations with the label filter. It cannot certify humor or safety. Read each set aloud, mark awkward or repetitive copy, and check for private or unsafe references before sign-off. IDs use the pack ID, a hyphen, `p` or `a`, and a one-based slot. Append new lines and preserve existing slots. Review changes to the pinned ID and text digest in [the catalog test](../tests/catalog.test.ts) against the actual diff. Keep private house cards and identities out of all tools.
+
+For a playtest, run `node scripts/editorial/cli.ts playtest .local/totals.json` on an array of anonymous counts such as `[{"id":"starter-a1","impressions":40,"plays":10,"wins":3,"reports":1}]`. Compare plays per impression and wins per play alongside raw counts and reports. An absent denominator produces null. The tool rejects unknown IDs and extra fields. Nothing collects or uploads these totals automatically.
+
 ## Editorial discovery
 
 [Daily editorial](../.github/workflows/editorial.yml) checks the next 21 UTC dates every Monday at 13:17 UTC on the default branch. Maintainers can run it manually. Download the seven-day `daily-drafts` artifact and extract `drafts.json` under `.local/`, or reproduce the run from the repository root with Node 24 after `npm ci`.
@@ -41,12 +66,12 @@ node scripts/editorial/cli.ts discover > .local/drafts.json
 
 The only remote inputs are the U.S. Naval Observatory's [moon phases](https://aa.usno.navy.mil/api/moon/phases/year?year=2027) and [seasons and orbit](https://aa.usno.navy.mil/api/seasons?year=2027) JSON for each year in the window. Discovery maps exact event labels and real UTC dates to locally written prompts and answers. It never copies external prose or follows links. A proposal is a lead for verification. The event date, original URL, locale, draft status and three-day window travel with the cards. IDs are stable across runs. Repeated, previously reviewed and recalled events are skipped while retained. Keep [the manual examples](daily-calendar.json) offline. They use the same review process.
 
-The job allows two GETs per week, four at a year boundary, with an eight-second timeout, 32 KiB decoded limit per feed, no redirects or retries, and at most eight drafts. A failed feed makes the run red and saves any partial drafts. Ignore a missing or invalid artifact. A quiet week can return `[]`. Neither case affects serving. No player data, house cards, secrets, model, DB connections, queries or idle compute are involved. Budget $0 within GitHub's included allowance, at most 25 scheduled Linux runner minutes per month at the five-minute timeout plus PR checks and manual runs. The only retained output is small public-safe draft JSON. Disable the schedule if runner or artifact allowances are exhausted.
+The job allows two GETs per week, four at a year boundary, with an eight-second timeout, 32 KiB decoded limit per feed, no redirects or retries, and up to eight upcoming events. The queue rotates through original proposals for all four lunar phases, both season boundaries and the nearest and farthest points in Earth’s orbit. Each event has six prompts and nineteen answers. A typical run offers 25–36 individual card drafts across the available events. No eligible events, duplicate copy or a full release calendar can reduce that count. Candidate IDs persist across overlapping weekly runs. Maintain the order of [topic lines](../scripts/editorial/topics.ts) within each type. A failed feed makes the run red and saves any partial drafts. Ignore a missing or invalid artifact. A quiet week can return `[]`. Neither case affects serving. No player data, house cards, secrets, model, DB connections, queries or idle compute are involved. Budget $0 within GitHub's included allowance, at most 25 scheduled Linux runner minutes per month at the five-minute timeout plus PR checks and manual runs. The only retained output is small public-safe draft JSON. Disable the schedule if runner or artifact allowances are exhausted.
 
 ## Human review
 
-1. Select one draft ID. Open the public source yourself, verify the UTC event and locale, and independently corroborate anything uncertain. Reject unsafe or unverifiable references, private people, tragedy and allegations. Write any revisions in the local draft.
-2. Preview it against the current calendar. Read the ten pairings per card aloud and check the extra combinations with this and overlapping packs. Check grammar, repetition, unintended meanings and humor without context. Use a public-safe editor alias of 2–32 lowercase letters, digits or hyphens, starting with a letter or digit.
+1. Select one draft ID. Alternatives for a source and event date compete for one release. To consider several cards together, copy the chosen lines into one local draft for that same event before previewing. Open the public source yourself, verify the UTC event and locale, and independently corroborate anything uncertain. Reject unsafe or unverifiable references, private people, tragedy and allegations. Write any revisions in the local draft.
+2. Preview it against the current calendar. Read the ten pairings per card aloud and check the extra combinations with this and overlapping packs, including the actual fallback pairings in `daily` for each affected UTC day. Check grammar, repetition, unintended meanings and humor without context. Use a public-safe editor alias of 2–32 lowercase letters, digits or hyphens, starting with a letter or digit.
 3. Only after approval, pass the displayed digest and alias to `approve`. The digest binds the draft and pairings to the preview. A changed preview requires another review. The command prints the merged proposal to stdout, preserving other releases and omitting siblings. Always redirect to a separate file.
 
 ```sh

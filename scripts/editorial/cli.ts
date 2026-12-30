@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { discover } from './discover.ts';
+import { audit, edition, reviewCards, playtest } from './quality.ts';
+import { weekly } from './discover.ts';
 import { approve, preview, validateRelease } from './review.ts';
 
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
@@ -8,8 +9,12 @@ const [command, file, id, reviewer, digest, ...extra] = process.argv.slice(2);
 const current = validateRelease(read('apps/api/src/daily/releases.json'), now);
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
-if (command === 'discover' && !file) {
-  const { drafts, failures } = await discover(now, current);
+if (command === 'audit' && !id && (!file || file === '--all')) print(audit(!!file));
+else if (command === 'playtest' && file && !id) print(playtest(read(file)));
+else if (command === 'pairings' && file && !id) print(reviewCards(file));
+else if (command === 'edition' && !file) print(edition());
+else if (command === 'discover' && !file) {
+  const { drafts, failures } = await weekly(now, current);
   print(drafts);
   for (const url of failures) console.error('Unavailable or invalid feed', url);
   if (failures.length) process.exitCode = 1;
@@ -21,6 +26,6 @@ if (command === 'discover' && !file) {
   print(approve(read(file), id, current, now, reviewer, digest));
 } else {
   throw new Error(
-    'Expected discover | validate [base.json] | preview drafts.json id | approve drafts.json id reviewer digest',
+    'Expected audit [--all] | playtest totals.json | pairings pack | edition | discover | validate [base.json] | preview drafts.json id | approve drafts.json id reviewer digest',
   );
 }

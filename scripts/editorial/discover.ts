@@ -1,6 +1,7 @@
 import { dailyCalendar, type DailyPack } from '@fimb/contracts';
-import { dailyStart, dayMs } from '@fimb/engine';
+import { cardKey, dailyStart, dayMs } from '@fimb/engine';
 import { astronomyUrl, DuplicateContent } from '../../apps/api/src/daily/calendar.ts';
+import { topics, type Topic } from './topics.ts';
 import { preview, validateRelease } from './review.ts';
 
 type Feed = 'moon' | 'seasons';
@@ -35,17 +36,10 @@ async function read(url: string, request: typeof fetch) {
 }
 
 // No strings from the feeds become card text, IDs, URLs or review instructions.
-const subjects = {
-  'new-moon': ['The missing moon', 'a night-light for the moon'],
-  'full-moon': ['The full moon', 'a werewolf in reading glasses'],
-  equinox: ['The committee for equal daylight', 'a seesaw for day and night'],
-  solstice: ['The official keeper of daylight', 'a sundial with a snooze button'],
-  perihelion: ['The sun’s closest parking spot', 'a sunbeam in a seat belt'],
-  aphelion: ['The sun’s long-distance fan club', 'a postcard from the sun'],
-};
-type Topic = keyof typeof subjects;
-function topic(feed: Feed, row: Record<string, unknown>): Topic | undefined {
+function topic(feed: Feed, row: Record<string, unknown>, quarters: boolean): Topic | undefined {
   if (feed === 'moon') {
+    if (quarters && row.phase === 'First Quarter') return 'first-quarter';
+    if (quarters && row.phase === 'Last Quarter') return 'last-quarter';
     if (row.phase === 'New Moon') return 'new-moon';
     if (row.phase === 'Full Moon') return 'full-moon';
   } else {
@@ -55,28 +49,11 @@ function topic(feed: Feed, row: Record<string, unknown>): Topic | undefined {
     if (row.phenom === 'Aphelion') return 'aphelion';
   }
 }
-const setups = [
-  'just got a sponsorship deal with ____.',
-  'has been replaced by ____.',
-  'is taking a year off to study ____.',
-  'only appears if you bring ____.',
-  'just filed a complaint about ____.',
-  'came free with ____.',
-];
-const twists = [
-  'asking for directions',
-  'with a backstage pass',
-  'stuck in the revolving door',
-  'on the cover of a cereal box',
-  'making a dramatic entrance',
-  'in the express checkout lane',
-];
-
 function draft(key: Topic, date: number, sourceUrl: string): DailyPack {
   const eventDate = new Date(date).toISOString().slice(0, 10);
-  const [subject, answer] = subjects[key];
+  const { prompts, answers } = topics[key];
   // Stable across reruns and independent of response order.
-  const cycle = Math.floor(date / (29.53 * dayMs)) + Object.keys(subjects).indexOf(key);
+  const cycle = Math.floor(date / (29.53 * dayMs)) + Object.keys(topics).indexOf(key);
   return {
     id: `usno-${key}-${eventDate}`,
     kind: 'topical',
@@ -86,13 +63,20 @@ function draft(key: Topic, date: number, sourceUrl: string): DailyPack {
     startsAt: date - dayMs,
     endsAt: date + 2 * dayMs,
     expiresAt: date + 2 * dayMs,
-    prompts: [`${subject} ${setups[cycle % setups.length]}`],
-    answers: [`${answer} ${twists[cycle % twists.length]}`],
+    prompts: [prompts[cycle % prompts.length]],
+    answers: [answers[cycle % answers.length]],
     release: { status: 'draft' },
   };
 }
 
-function candidates(json: unknown, feed: Feed, year: number, from: number, until: number) {
+function candidates(
+  json: unknown,
+  feed: Feed,
+  year: number,
+  from: number,
+  until: number,
+  quarters: boolean,
+) {
   if (!json || typeof json !== 'object') throw new Error('Missing feed');
   const data = json as Record<string, unknown>;
   const rows = feed === 'moon' ? data.phasedata : data.data;
@@ -115,7 +99,7 @@ function candidates(json: unknown, feed: Feed, year: number, from: number, until
       !Number.isInteger(row.day)
     )
       continue;
-    const key = topic(feed, row);
+    const key = topic(feed, row, quarters);
     if (!key) continue;
     const date = Date.UTC(year, row.month - 1, row.day);
     const utc = new Date(date);
@@ -132,7 +116,7 @@ function candidates(json: unknown, feed: Feed, year: number, from: number, until
   return packs;
 }
 
-export async function discover(now: number, releases: unknown, request = fetch) {
+export async function discover(now: number, releases: unknown, request = fetch, quarters = false) {
   const current = validateRelease(releases, now);
   const from = dailyStart(now);
   const until = from + 21 * dayMs;
@@ -146,7 +130,7 @@ export async function discover(now: number, releases: unknown, request = fetch) 
     for (const feed of ['moon', 'seasons'] as const) {
       const url = astronomyUrl(feed, year);
       try {
-        pending.push(...candidates(await read(url, request), feed, year, from, until));
+        pending.push(...candidates(await read(url, request), feed, year, from, until, quarters));
       } catch {
         failures.push(url);
       }
@@ -164,6 +148,45 @@ export async function discover(now: number, releases: unknown, request = fetch) 
       drafts.push(pack);
     } catch (error) {
       if (!(error instanceof DuplicateContent)) throw error;
+    }
+  }
+  return { drafts: dailyCalendar.parse(drafts), failures };
+}
+
+// One card per alternative. A source/date can have only one release, so accepting
+// a proposal (or an edited combination) rules out its siblings. Keep the event
+// and line index stable even when the next weekly run sees different neighbors.
+export async function weekly(now: number, releases: unknown, request = fetch) {
+  const current = validateRelease(releases, now);
+  const { drafts: events, failures } = await discover(now, current, request, true);
+  const drafts: DailyPack[] = [];
+  const queues = events.map((event) => {
+    const key = (Object.keys(topics) as Topic[]).find((key) => event.id.startsWith(`usno-${key}-`));
+    if (!key) throw new Error('Unknown topic');
+    const { prompts, answers } = topics[key];
+    const options = [...prompts, ...answers].map((text, i) => ({
+      ...event,
+      id: `${event.id}-${i + 1}`,
+      prompts: text.includes('____') ? [text] : [],
+      answers: text.includes('____') ? [] : [text],
+    }));
+    const shift = Math.floor(event.startsAt / dayMs) % options.length;
+    return [...options.slice(shift), ...options.slice(0, shift)];
+  });
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.max(0, ...queues.map((q) => q.length)); i++) {
+    for (const queue of queues) {
+      const option = queue[i];
+      if (!option || drafts.length >= 36) continue;
+      const key = cardKey(option.prompts[0] ?? option.answers[0]);
+      if (seen.has(key)) continue;
+      try {
+        preview([option], option.id, current, now);
+        seen.add(key);
+        drafts.push(option);
+      } catch (error) {
+        if (!(error instanceof DuplicateContent)) throw error;
+      }
     }
   }
   return { drafts: dailyCalendar.parse(drafts), failures };
