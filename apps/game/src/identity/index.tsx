@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import type { IdentityOptions, Provider } from '@fimb/contracts';
 import { gold, paper } from '../card-motion';
 import { MissingRoute, request } from '../client';
-import { Button, s, Tool } from '../home/play';
+import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
 import { InlineAction } from '../social/InlineAction';
 import { Apple } from './Apple';
@@ -70,80 +70,55 @@ function useProviders(load: boolean) {
   };
 }
 
+type Entry = Props & { returnOnly?: boolean; invite?: string };
+
 function Methods({
   session,
   providers,
   link = false,
   returnOnly = false,
-}: Props & IdentityOptions & { link?: boolean; returnOnly?: boolean }) {
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const disabled = session.busy || (creating && !name.trim());
+  invite,
+}: Entry & IdentityOptions & { link?: boolean }) {
   const act = (provider: Provider) =>
-    session.identity(
-      provider,
-      link ? 'link' : creating ? 'create' : 'signIn',
-      creating ? name.trim() : undefined,
-    );
+    link
+      ? session.identity(provider, 'link')
+      : session.identity(
+          provider,
+          'signIn',
+          returnOnly ? undefined : { createIfMissing: true, invite },
+        );
   return (
     <>
-      <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-        {link ? 'Keep this profile' : creating ? 'New profile' : 'Welcome back'}
-      </Text>
-      <Text style={s.light}>
-        {link
-          ? 'Link your account to keep your games across devices. This replaces guest recovery codes and resets push alerts on this device.'
-          : creating
-            ? 'Pick a nickname for friends to see. Already playing as a guest? Go back, tap your avatar, and link your account to keep those games.'
-            : 'Sign in with the account you linked. This signs out your previous session.'}
-      </Text>
-      {creating && (
-        <TextInput
-          style={s.field}
-          placeholder="New profile nickname"
-          accessibilityLabel="New profile nickname"
-          maxLength={20}
-          value={name}
-          onChangeText={setName}
-          editable={!session.busy}
-          autoCorrect={false}
-          placeholderTextColor="#54636c"
-        />
+      {link && (
+        <>
+          <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+            Keep this profile
+          </Text>
+          <Text style={s.light}>
+            Connect your account to keep your games across devices. This replaces guest recovery
+            codes and resets push alerts on this device.
+          </Text>
+        </>
       )}
-      <View style={{ alignItems: 'center', gap: 12 }}>
-        {providers.includes('apple') && <Apple act={() => act('apple')} disabled={disabled} />}
-        {providers.includes('google') && <Google act={() => act('google')} disabled={disabled} />}
+      <View style={{ alignItems: 'center', gap: 8 }}>
+        {providers.includes('apple') && <Apple act={() => act('apple')} disabled={session.busy} />}
+        {providers.includes('google') && (
+          <Google act={() => act('google')} disabled={session.busy} />
+        )}
+        {!link && !returnOnly && (
+          <Text style={[s.light, { textAlign: 'center', color: '#c4dadb', fontSize: 14 }]}>
+            New here? We’ll create your profile.
+          </Text>
+        )}
       </View>
       <Pending session={session} />
-      {!link && !returnOnly && (
-        <Tool
-          label={creating ? 'Use an existing profile' : 'Create a new profile'}
-          disabled={session.busy}
-          act={() => setCreating(!creating)}
-        />
-      )}
     </>
   );
 }
 
-export function SignIn({ session, returnOnly }: Props & { returnOnly?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const { providers, retry } = useProviders(session.initialized);
-  if (!providers.length) return retry;
-  return (
-    <>
-      {open && <Methods session={session} providers={providers} returnOnly={returnOnly} />}
-      <Tool
-        label={
-          open ? 'Close sign-in' : `Sign in with ${providers.map((p) => labels[p]).join(' or ')}`
-        }
-        expanded={open}
-        symbol={open ? 'xmark' : 'person.crop.circle'}
-        disabled={session.busy}
-        act={() => setOpen(!open)}
-      />
-    </>
-  );
+export function SignIn(props: Entry) {
+  const { providers, retry } = useProviders(props.session.initialized);
+  return providers.length ? <Methods {...props} providers={providers} /> : retry;
 }
 
 export function Connections({ session }: Props) {

@@ -72,7 +72,25 @@ for (const blocked of [true, false])
         const button = (name: string | RegExp) =>
           page.getByRole('button', { name, exact: typeof name === 'string' });
         await page.goto(settings.IDENTITY_WEB_ORIGIN);
-        await page.getByRole('button', { name: /Play with friends/ }).click();
+        const signIn = button('Sign in with ' + provider);
+        for (const width of [320, 800]) {
+          await page.setViewportSize({ width, height: 700 });
+          for (const name of [
+            /Play with friends/,
+            /Practice with 4 bots/,
+            /Have a recovery code/,
+            /Sign in with Apple$/,
+            /Sign in with Google$/,
+          ]) {
+            const control = button(name);
+            await expect(control).toBeVisible();
+            const box = await control.boundingBox();
+            expect(box?.width).toBeLessThanOrEqual(216);
+            expect(box?.height).toBeGreaterThanOrEqual(48);
+          }
+        }
+        await page.setViewportSize({ width: 320, height: 700 });
+        await button(/Play with friends/).click();
         await page.getByPlaceholder('Your nickname').fill('River');
         await button(/Start a game/).click();
         await button(/Profile & invites/).click();
@@ -119,10 +137,10 @@ for (const blocked of [true, false])
         await expect(button('Create recovery code')).toHaveCount(0);
         await button('Sign out').click();
         await button('Confirm sign out').click();
-        await expect(button('Sign in with Apple or Google')).toBeVisible();
+        await expect(signIn).toBeVisible();
         expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
         await page.goto(`${settings.IDENTITY_WEB_ORIGIN}/?delete=1`);
-        await button('Sign in with Apple or Google').click();
+        await expect(signIn).toBeVisible();
         await expect(button('Create a new profile')).toHaveCount(0);
         await button(`Sign in with ${provider}`).click();
         await expect(page.getByText('Delete River’s account?')).toBeVisible();
@@ -144,6 +162,32 @@ for (const blocked of [true, false])
             ),
           ),
         ).toEqual([]);
+        // A deletion link must never recreate an erased profile.
+        await page.goto(settings.IDENTITY_WEB_ORIGIN + '/?delete=1');
+        await signIn.click();
+        await expect(page.getByRole('alert')).toContainText('No profile');
+        const exchanges = fixture.exchanges.length;
+        await page.goto(
+          settings.IDENTITY_WEB_ORIGIN + '/#join=aabbeeff-1234-4567-89ab-abcdefabcdef',
+        );
+        await expect(page.getByText('You’re invited!')).toBeVisible();
+        await signIn.click();
+        await expect(button(/Join as /)).toBeVisible();
+        await expect(page.getByText('No groups yet')).toBeVisible();
+        expect(fixture.exchanges).toHaveLength(exchanges + 1);
+        await button('Not now').click();
+        await button(/Profile & invites/).click();
+        await button('Account & privacy').click();
+        const nickname = page.getByLabel('Profile name', { exact: true });
+        await expect(nickname).toHaveValue(/^\w+ \w+ \d{4}$/);
+        await nickname.fill('Willow');
+        await button('Save profile name').click();
+        await expect(page.getByRole('heading', { name: 'Willow' })).toBeVisible();
+        await button('Sign out').click();
+        await button('Confirm sign out').click();
+        await signIn.click();
+        await expect(button('Willow Profile & invites')).toBeVisible();
+        expect(fixture.exchanges).toHaveLength(exchanges + 2);
         expect(errors).toEqual([]);
       },
     );

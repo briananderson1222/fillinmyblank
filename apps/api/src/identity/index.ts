@@ -122,7 +122,7 @@ export function identityRouter(
   app.post('/finish', async (c) => {
     const input = identityFinish.safeParse(await json(c));
     if (!input.success) throw invalid();
-    const { verifier, state, ticket, name, confirm } = input.data;
+    const { verifier, state, ticket, name, confirm, createIfMissing } = input.data;
     const bearer = c.req.header('Authorization') ? await sessionDigest(c) : null;
     // Consume before any network call. Neither a callback URL nor the initiating
     // verifier is sufficient, and a different guest cannot redeem the attempt.
@@ -134,7 +134,11 @@ export function identityRouter(
     );
     const flow = rows[0];
     if (!flow) throw expired();
-    if ((flow.intent === 'create') !== !!name || (flow.intent === 'erase') !== !!confirm)
+    if (
+      (flow.intent === 'create') !== !!name ||
+      (flow.intent === 'erase') !== !!confirm ||
+      (createIfMissing && flow.intent !== 'signIn')
+    )
       throw invalid();
     if (name) checkLabel(name);
     const code =
@@ -156,7 +160,7 @@ export function identityRouter(
       checkOwner(await account(pool, bearer), flow, verified.subject);
       await verified.revoke();
     }
-    const result = await finish(pool, flow, verified.subject, clock, name);
+    const result = await finish(pool, flow, verified.subject, clock, { name, createIfMissing });
     return result ? c.json(result, 201) : c.body(null, 204);
   });
   return app;

@@ -2,13 +2,13 @@ import type { Challenge, IdentityFinish, IdentityStart } from '@fimb/contracts';
 import { handoff } from './flow';
 import { protect, restoreSession } from './web-session';
 
-type Context = { intent: IdentityStart['intent']; name?: string };
+export type Context = { intent: IdentityStart['intent']; createIfMissing?: true; invite?: string };
 type Saved = Context & Pick<Challenge, 'state' | 'verifier'> & { expires: number };
 const pending = 'fimb.redirect.v1';
 const returned = 'fimb.return.v1';
 
 // A browser that blocks popups can still use the full-page provider flow.
-// The verifier, intent and any chosen nickname stay sealed in this tab.
+// The verifier, intent and any pending invitation stay sealed in this tab.
 export async function redirect(
   flow: Challenge,
   context: Context,
@@ -36,7 +36,9 @@ export async function redirect(
   });
 }
 
-export async function resumeRedirect(): Promise<IdentityFinish | undefined> {
+export async function resumeRedirect(
+  onInvite: (code: string) => void,
+): Promise<IdentityFinish | undefined> {
   const result = sessionStorage.getItem(returned);
   sessionStorage.removeItem(returned);
   sessionStorage.removeItem('fimb.redirect.state');
@@ -48,9 +50,10 @@ export async function resumeRedirect(): Promise<IdentityFinish | undefined> {
   try {
     const saved: Saved = JSON.parse((await restoreSession(pending)) ?? 'null');
     if (!saved || saved.expires <= Date.now()) throw new Error('Sign-in expired. Try again.');
+    if (saved.invite && saved.createIfMissing) onInvite(saved.invite);
     return {
       ...handoff(saved, result),
-      name: saved.name,
+      createIfMissing: saved.createIfMissing,
       confirm: saved.intent === 'erase' ? 'DELETE' : undefined,
     };
   } finally {

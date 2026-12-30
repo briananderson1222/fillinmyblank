@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Share, StyleSheet, Text } from 'react-native';
 import { InlineAction } from './InlineAction';
 import { s } from '../home/play';
@@ -61,7 +61,9 @@ export function useInvitation(disabled: boolean, top: () => void) {
       listener.remove();
     };
   }, [disabled, top]);
-  return { pending, dismiss: () => setPending(undefined) };
+  const resume = useCallback((code: string) => setPending(inviteCode(code, origin)), []);
+  const dismiss = useCallback(() => setPending(undefined), []);
+  return { pending, resume, dismiss };
 }
 
 export function ShareInvite({

@@ -1,5 +1,5 @@
-import type { IdentityStart, Provider } from '@fimb/contracts';
-import { randomUUID } from 'node:crypto';
+import type { IdentityFinish, IdentityStart, Provider } from '@fimb/contracts';
+import { randomInt } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { deleteProfile } from '../social/delete.ts';
 import { authenticated, human, SocialError } from '../social/model.ts';
@@ -51,12 +51,24 @@ export async function signOut(db: Pool, digest: string) {
   }
 }
 
+const noProfile = () =>
+  new SocialError(
+    403,
+    'No profile is linked to that account yet. Create a new profile, or tap your avatar on your guest profile to link it.',
+  );
+
+function nickname() {
+  const moods = ['Merry', 'Sunny', 'Cozy', 'Jolly', 'Swift', 'Bright', 'Happy', 'Daring'];
+  const animals = ['Otter', 'Fox', 'Panda', 'Finch', 'Gecko', 'Koala', 'Robin', 'Puffin'];
+  return `${moods[randomInt(moods.length)]} ${animals[randomInt(animals.length)]} ${randomInt(1000, 10000)}`;
+}
+
 export async function finish(
   pool: Pool,
   attempt: Attempt,
   subject: string,
   clock: () => number,
-  name?: string,
+  { name, createIfMissing }: Pick<IdentityFinish, 'name' | 'createIfMissing'>,
 ) {
   const { intent, provider, bearer, player } = attempt;
   const unlinked = intent === 'disconnect';
@@ -65,38 +77,42 @@ export async function finish(
   const tx = await pool.connect();
   try {
     await tx.query('BEGIN');
-    if (intent === 'create') {
-      const id = randomUUID();
-      await tx.query('INSERT INTO players(id,name) VALUES ($1,$2)', [id, name]);
-      await tx.query('INSERT INTO identities(player,provider,subject) VALUES ($1,$2,$3)', [
-        id,
-        provider,
-        subject,
-      ]);
-      await tx.query('INSERT INTO sessions(player,digest) VALUES ($1,$2)', [id, digest]);
-    } else if (intent === 'signIn') {
-      // Lock the player first. Recheck the link after any concurrent
-      // disconnect or erasure, before issuing the replacement bearer.
+    let created = false;
+    if (intent === 'signIn') {
+      // A missing link has no row to lock. Serialize concurrent first sign-ins
+      // on the verified provider-scoped digest before taking the lookup snapshot.
+      if (createIfMissing)
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [subject]);
       const { rows } = await tx.query<{ id: string }>(
         `SELECT p.id FROM identities i JOIN players p ON p.id=i.player
          WHERE i.provider=$1 AND i.subject=$2 FOR NO KEY UPDATE OF p`,
         [provider, subject],
       );
-      if (
-        !rows.length ||
-        !(
-          await tx.query(
-            `UPDATE sessions s SET digest=$2,recovery=NULL FROM identities i
-          WHERE s.player=$1 AND i.player=s.player AND i.provider=$3 AND i.subject=$4 RETURNING s.player`,
-            [rows[0].id, digest, provider, subject],
-          )
-        ).rowCount
-      )
-        throw new SocialError(
-          403,
-          'No profile is linked to that account yet. Create a new profile, or tap your avatar on your guest profile to link it.',
+      if (!rows.length) {
+        if (!createIfMissing) throw noProfile();
+        created = true;
+      } else {
+        // Recheck the link after any concurrent disconnect or erasure. A failed
+        // rotation must never fall through to account creation.
+        const rotated = await tx.query(
+          `UPDATE sessions s SET digest=$2,recovery=NULL FROM identities i
+           WHERE s.player=$1 AND i.player=s.player AND i.provider=$3 AND i.subject=$4`,
+          [rows[0].id, digest, provider, subject],
         );
-    } else {
+        if (!rotated.rowCount) throw noProfile();
+      }
+    }
+    if (intent === 'create' || created) {
+      await tx.query(
+        `WITH profile AS (
+           INSERT INTO players(id,name) VALUES (gen_random_uuid(),$1) RETURNING id
+         ), linked AS (
+           INSERT INTO identities(player,provider,subject) SELECT id,$2,$3 FROM profile RETURNING player
+         )
+         INSERT INTO sessions(player,digest) SELECT player,$4 FROM linked`,
+        [created ? nickname() : name, provider, subject, digest],
+      );
+    } else if (intent !== 'signIn') {
       if (!player || !bearer)
         throw new SocialError(403, 'Your sign-in timed out. Please try again.');
       authenticated(
@@ -126,7 +142,7 @@ export async function finish(
     if (Number(attempt.expires) <= clock())
       throw new SocialError(403, 'Sign-in expired. Start again.');
     await tx.query('COMMIT');
-    if (intent !== 'erase') return { token };
+    if (intent !== 'erase') return created ? { token, created: true as const } : { token };
   } catch (error) {
     await tx.query('ROLLBACK');
     if (error instanceof Error && 'code' in error && error.code === '23505')

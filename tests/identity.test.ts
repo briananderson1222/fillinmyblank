@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import type { Challenge, IdentityStart, HomeFeed, Session, Provider } from '@fimb/contracts';
+import { finish as finishVerified } from '../apps/api/src/identity/store.ts';
 import { enabled, verifyCode } from '../apps/api/src/identity/providers.ts';
 import { handoff } from '../apps/game/src/identity/flow.ts';
 import { hash } from '../apps/api/src/social/router.ts';
@@ -130,6 +131,96 @@ async function setup(t: TestContext) {
   const finish = (body: unknown, token?: string) => read<Session>('identity/finish', token, body);
   return { pool, fixture, call, read, guest, home, start, proof, callback, finish };
 }
+
+test(
+  'one sign-in creates only on request, then restores the edited profile and games',
+  db,
+  async (t) => {
+    const { call, proof, read, finish, home, fixture, pool } = await setup(t);
+    fixture.claims = { name: 'Provider Name' };
+    const ids = new Set();
+    for (const provider of ['apple', 'google'] as const) {
+      const platform = provider === 'apple' ? 'ios' : 'android';
+      const attempt = await proof('signIn', provider, platform);
+      assert.equal((await call('identity/finish', undefined, attempt)).status, 403);
+      assert.equal((await pool.query('SELECT FROM players')).rowCount, ids.size);
+      const input = { ...(await proof('signIn', provider, platform)), createIfMissing: true };
+      const result = await finish(input);
+      assert.deepEqual(result, { token: result.token, created: true });
+      assert.equal((await call('identity/finish', undefined, input)).status, 403);
+      const { profile, games } = await home(result.token);
+      assert.equal(profile.provider, provider);
+      assert.match(profile.name, /^[A-Z][a-z]+ [A-Z][a-z]+ [0-9]{4}$/);
+      assert.notEqual(profile.name, fixture.claims.name);
+      assert.deepEqual(games, []);
+      ids.add(profile.id);
+      assert.equal((await call('profile', result.token, { name: 'Maple' }, 'PATCH')).status, 200);
+      await read('groups', result.token, { title: 'Game night' });
+      const before = await home(result.token);
+      assert.equal(before.profile.name, 'Maple');
+      assert.equal(before.games.length, 1);
+      const returning = await finish({
+        ...(await proof('signIn', provider, 'web')),
+        createIfMissing: true,
+      });
+      assert.deepEqual(returning, { token: returning.token });
+      assert.equal((await call('home', result.token)).status, 401);
+      assert.deepEqual(await home(returning.token), before);
+      const strict = await finish(await proof('signIn', provider, platform));
+      assert.deepEqual(await home(strict.token), before);
+    }
+    assert.equal(ids.size, 2, 'the same subject at different providers must not merge');
+  },
+);
+
+test('only sign-in may opt into creation, before any exchange or revocation', db, async (t) => {
+  const { guest, call, proof, finish, fixture, home } = await setup(t);
+  const user = await guest();
+  const reject = async (intent: IdentityStart['intent'], token?: string) => {
+    const attempt = await proof(intent, 'apple', 'ios', token);
+    const body = { ...attempt, createIfMissing: intent !== 'signIn' };
+    assert.equal((await call('identity/finish', token, body)).status, 400);
+  };
+  await reject('signIn');
+  await reject('create');
+  await reject('link', user.token);
+  assert.equal(fixture.exchanges.length, 0);
+  const linked = await finish(await proof('link', 'apple', 'ios', user.token), user.token);
+  await reject('disconnect', linked.token);
+  await reject('erase', linked.token);
+  assert.equal(fixture.exchanges.length, 1);
+  assert.deepEqual(fixture.revoked, []);
+  assert.equal((await home(linked.token)).profile.provider, 'apple');
+});
+
+test(
+  'concurrent verified first sign-ins share a profile and rotate one live bearer',
+  db,
+  async (t) => {
+    const { pool, call } = await setup(t);
+    const attempt = {
+      intent: 'signIn',
+      provider: 'google',
+      platform: 'web',
+      player: null,
+      bearer: null,
+      sealed: null,
+      nonce: 'synthetic',
+      expires: String(Date.now() + 60000),
+    } as const;
+    const signIn = () =>
+      finishVerified(pool, attempt, 'verified subject', Date.now, { createIfMissing: true });
+    const results = await Promise.all([signIn(), signIn()]);
+    assert.equal(results.filter((r) => r?.created).length, 1);
+    const statuses = await Promise.all(
+      results.map(async (r) => (await call('home', r?.token)).status),
+    );
+    assert.deepEqual(statuses.sort(), [200, 401]);
+    assert.equal((await pool.query('SELECT FROM players')).rowCount, 1);
+    assert.equal((await pool.query('SELECT FROM identities')).rowCount, 1);
+    assert.equal((await pool.query('SELECT FROM sessions')).rowCount, 1);
+  },
+);
 
 test(
   'guest links, returns on another device and signs out, with no email merging or reusable proof',
@@ -371,7 +462,7 @@ test(
         body: JSON.stringify(body),
       });
     }
-    async function apple(intent: 'create' | 'erase', token?: string) {
+    async function apple(intent: 'signIn' | 'erase', token?: string) {
       const start = await post('start', { intent, provider: 'apple', platform: 'ios' }, token);
       assert.equal(start.status, 200);
       const { nonce, state, verifier } = (await start.json()) as Challenge;
@@ -382,14 +473,15 @@ test(
           state,
           verifier,
           code: 'synthetic code',
-          ...(token ? { confirm: 'DELETE' } : { name: 'Cloud' }),
+          ...(token ? { confirm: 'DELETE' } : { createIfMissing: true }),
         },
         token,
       );
     }
-    const login = await apple('create');
+    const login = await apple('signIn');
     assert.equal(login.status, 201);
-    const { token } = (await login.json()) as Session;
+    const { token, created } = (await login.json()) as Session & { created?: true };
+    assert.equal(created, true);
     assert.equal((await apple('erase', token)).status, 204);
     assert.deepEqual(fixture.revoked, ['https://appleid.apple.com/auth/revoke']);
   },

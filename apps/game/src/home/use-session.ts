@@ -32,7 +32,7 @@ type Guest = { token: string; solo: boolean; view?: Snapshot };
 
 // Membership changes, reads and practice switches are exclusive. Moves in different
 // groups can overlap. Each response belongs to the guest and circle that sent it.
-export function useSession() {
+export function useSession(onInvite: (code: string) => void) {
   const [cache] = useState(() => createInboxCache<Snapshot>());
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
@@ -171,7 +171,7 @@ export function useSession() {
     void run(async () => {
       if (Platform.OS === 'web') {
         try {
-          const proof = await resumeRedirect();
+          const proof = await resumeRedirect(onInvite);
           if (proof) {
             setOperation('identity-finish');
             return await finish(proof, (await readGuest()) ?? undefined);
@@ -188,7 +188,7 @@ export function useSession() {
       if (state === 'active') refresh();
     });
     return () => subscription.remove();
-  }, [refresh, run, restore, finish]);
+  }, [refresh, run, restore, finish, onInvite]);
   useEffect(() => () => cache.clear(), [cache]);
 
   const start = (name: string, invite?: string, joined?: () => void) =>
@@ -228,7 +228,7 @@ export function useSession() {
   const identity = (
     provider: IdentityStart['provider'],
     intent: IdentityStart['intent'],
-    name?: string,
+    signup?: { createIfMissing: true; invite?: string },
   ) =>
     run(async () => {
       if (guest?.solo || guest?.token !== current.current?.token) return;
@@ -241,7 +241,7 @@ export function useSession() {
       const proof = await authorize(
         () => request<Challenge>('identity/start', guest?.token, start),
         controller.signal,
-        { intent, name },
+        { intent, ...signup },
       ).finally(() => {
         clearTimeout(timer);
         authorization.current = undefined;
@@ -249,7 +249,11 @@ export function useSession() {
       if (controller.signal.aborted) return;
       setOperation('identity-finish');
       await finish(
-        { ...proof, name, confirm: intent === 'erase' ? 'DELETE' : undefined },
+        {
+          ...proof,
+          createIfMissing: signup?.createIfMissing,
+          confirm: intent === 'erase' ? 'DELETE' : undefined,
+        },
         guest?.token,
       );
     }, 'identity');

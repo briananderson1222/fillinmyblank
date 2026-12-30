@@ -149,6 +149,7 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
   await button(page, 'All games').click();
   await button(page, /Profile & invites/).click();
   await compact('Save avatar');
+  await compact('Account & privacy');
 });
 
 test('independent circles accept a verdict and a delayed play in reverse order', async (t) => {

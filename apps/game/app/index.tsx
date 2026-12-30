@@ -36,7 +36,9 @@ export default function Home() {
   const [step, setStep] = useState<'menu' | 'friends' | 'recover'>('menu');
   const [game, setGame] = useState(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const session = useSession();
+  const top = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
+  const { pending, dismiss, resume } = useInvitation(deleting, top);
+  const session = useSession(resume);
   const { guest, error, operation, busy, refresh, soloGame, exitPractice } = session;
   const view = guest?.view;
   const box = view && !('games' in view) ? view : undefined;
@@ -65,7 +67,6 @@ export default function Home() {
   }, [guest?.solo]);
   const [afterPractice, setAfterPractice] = useState(false);
   const nickname = useRef<ComponentRef<typeof TextInput>>(null);
-  const top = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
   useEffect(() => {
     if (!guest?.solo) setGame(0);
     if (guest?.solo === false) {
@@ -95,7 +96,9 @@ export default function Home() {
   useEffect(() => {
     if (error) top();
   }, [error, top]);
-  const { pending, dismiss } = useInvitation(deleting || session.deleted, top);
+  useEffect(() => {
+    if (session.deleted) dismiss();
+  }, [session.deleted, dismiss]);
   const joining = pending || pastedInvite(invite);
   const start = () =>
     session.start(name.trim(), joining || undefined, () => {
@@ -273,10 +276,13 @@ export default function Home() {
           )}
           <View style={{ gap: 12, flex: split ? 1 : undefined, justifyContent: 'center' }}>
             {intro && (
+              <Text style={[s.light, { textAlign: 'center' }]}>
+                Fill your friends’ blanks. Judge the funniest reply to yours.
+              </Text>
+            )}
+            <SignIn session={session} returnOnly={deleting} invite={joining || undefined} />
+            {intro && (
               <>
-                <Text style={[s.light, { textAlign: 'center' }]}>
-                  Play whenever. Fill your friends’ blanks and pick the funniest answer to yours.
-                </Text>
                 <View style={{ alignSelf: 'center', maxWidth: '100%' }}>
                   <Button
                     title="Play with friends →"
@@ -337,7 +343,6 @@ export default function Home() {
                 />
               </>
             )}
-            <SignIn session={session} returnOnly={deleting} />
             {deleting || step === 'recover' ? (
               <>
                 <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>

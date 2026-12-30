@@ -16,6 +16,7 @@ export const identityFinish = z.strictObject({
   ticket: proof.optional(),
   code: z.string().min(1).max(1024).optional(),
   name: nickname.optional(),
+  createIfMissing: z.literal(true).optional(),
   confirm: z.literal('DELETE').optional(),
 });
 export type IdentityFinish = z.infer<typeof identityFinish>;

@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import type { HomeFeed } from '@fimb/contracts';
 import { Connections, linked } from '../identity';
 import { useDismissOnBack } from '../feedback/back';
@@ -74,7 +75,7 @@ export function ProfileEditor({
         style={({ pressed }) => [styles.account, pressed && styles.pressed]}
       >
         <Lock />
-        <Text style={[styles.heading, { flex: 1 }]}>Account &amp; privacy</Text>
+        <Text style={[styles.heading, { flexShrink: 1 }]}>Account &amp; privacy</Text>
         <Disclosure expanded={account} light />
       </Pressable>
       {account && (
@@ -248,13 +249,12 @@ function Account({
 
 const styles = StyleSheet.create({
   account: {
+    ...actionTarget,
     flexDirection: 'row',
     gap: 12,
     alignItems: 'center',
     minHeight: 54,
     paddingHorizontal: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#476070',
   },
   pressed: { opacity: 0.75 },
   lock: { width: 32, alignItems: 'center', transform: [{ rotate: '-8deg' }] },
