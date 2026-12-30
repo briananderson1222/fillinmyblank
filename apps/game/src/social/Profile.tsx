@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import type { HomeFeed } from '@fimb/contracts';
 import { Connections, linked } from '../identity';
 import { useDismissOnBack } from '../feedback/back';
@@ -74,7 +75,7 @@ export function ProfileEditor({
         style={({ pressed }) => [styles.account, pressed && styles.pressed]}
       >
         <Lock />
-        <Text style={[styles.heading, { flex: 1 }]}>Account &amp; privacy</Text>
+        <Text style={[styles.heading, { flexShrink: 1 }]}>Account &amp; privacy</Text>
         <Disclosure expanded={account} light />
       </Pressable>
       {account && (
@@ -142,7 +143,6 @@ export function ProfileEditor({
             editable={!session.busy}
           />
           <Button
-            compact
             title="Create private group"
             color={gold}
             disabled={session.busy || !title.trim()}
@@ -184,7 +184,7 @@ export function ProfileEditor({
             </Pressable>
             {expanded && (
               <View style={styles.details}>
-                <Button compact title="Open group →" act={() => openGame(circleId)} />
+                <Button title="Open group →" act={() => openGame(circleId)} />
                 <GroupEditor
                   session={session}
                   id={circleId}
@@ -225,7 +225,6 @@ function Account({
         />
         {nickname.trim() !== name && (
           <Button
-            compact
             title="Save profile name"
             disabled={session.busy || !nickname.trim()}
             act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
@@ -250,13 +249,11 @@ function Account({
 
 const styles = StyleSheet.create({
   account: {
+    ...actionTarget,
     flexDirection: 'row',
-    gap: 12,
+    gap: 6,
     alignItems: 'center',
     minHeight: 54,
-    paddingHorizontal: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#476070',
   },
   pressed: { opacity: 0.75 },
   lock: { width: 32, alignItems: 'center', transform: [{ rotate: '-8deg' }] },
@@ -435,7 +432,6 @@ export function GroupEditor({
           <>
             <Text style={styles.meta}>Invite links last 7 days.</Text>
             <Button
-              compact
               title="Create invite"
               color={gold}
               disabled={session.busy}
@@ -451,7 +447,6 @@ export function GroupEditor({
           </Text>
           <View style={styles.actions}>
             <Button
-              compact
               title="Confirm leave"
               disabled={session.busy}
               color={gold}

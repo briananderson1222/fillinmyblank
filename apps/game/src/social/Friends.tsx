@@ -139,7 +139,7 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
     });
   }
   function button(title: string, act: () => void, disabled = false) {
-    return <Button compact title={title} act={act} color={gold} disabled={busy || disabled} />;
+    return <Button title={title} act={act} color={gold} disabled={busy || disabled} />;
   }
   function contact(person: Contact) {
     const { id: playerId, status, invitation } = person;

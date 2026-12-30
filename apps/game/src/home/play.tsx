@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import { useContext, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { FoldPreview, SymbolIcon } from './system';
@@ -13,14 +14,12 @@ export function Button({
   disabled = false,
   color = mint,
   sending = false,
-  compact = false,
 }: {
   title: string;
   act: () => void;
   disabled?: boolean;
   color?: string;
   sending?: boolean;
-  compact?: boolean;
 }) {
   return (
     <Pressable
@@ -31,10 +30,9 @@ export function Button({
       android_ripple={{ color: '#1427361a' }}
       style={({ pressed }) => [
         s.button,
-        compact && s.compact,
         {
           backgroundColor: color,
-          ...(pressed && !disabled ? { borderBottomWidth: 2, marginTop: 3 } : {}),
+          ...(pressed && !disabled ? { borderBottomWidth: 2, paddingTop: 13 } : {}),
           opacity: disabled && !sending ? 0.55 : pressed ? 0.8 : 1,
         },
       ]}
@@ -277,44 +275,48 @@ function Hand({
             <Text accessibilityLiveRegion="polite" style={s.body}>
               Passing is final. If fewer than two friends reply, this round wraps up with no star.
             </Text>
-            <Button
-              title={sending ? 'Passing…' : 'Confirm pass'}
-              sending={sending}
-              disabled={busy}
-              color={gold}
-              act={() => play({ kind: 'pass', seat: id })}
-            />
-            <Tool
-              label="Keep playing"
-              symbol="arrow.uturn.backward"
-              fallback="↩"
-              color={ink}
-              disabled={busy}
-              act={() => setPassing(false)}
-            />
+            <View style={s.actionRow}>
+              <Button
+                title={sending ? 'Passing…' : 'Confirm pass'}
+                sending={sending}
+                disabled={busy}
+                color={gold}
+                act={() => play({ kind: 'pass', seat: id })}
+              />
+              <Tool
+                label="Keep playing"
+                symbol="arrow.uturn.backward"
+                fallback="↩"
+                color={ink}
+                disabled={busy}
+                act={() => setPassing(false)}
+              />
+            </View>
           </View>
         ) : (
           <>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy || !selected}
-              aria-busy={sending}
-              onPress={send}
-              accessibilityHint={judge ? 'Crowns the winner. This pick is final.' : undefined}
-              style={({ pressed }) => [
-                table.action,
-                judge && table.crownAction,
-                locked && table.locked,
-                pressed && table.pressed,
-              ]}
-            >
-              <Text accessibilityLiveRegion="polite" style={[s.label, locked && table.muted]}>
-                {sending ? inProgress : action}
-              </Text>
-            </Pressable>
-            {turn.kind === 'answer' && (
-              <TableLink label="Pass this round" disabled={busy} act={() => setPassing(true)} />
-            )}
+            <View style={s.actionRow}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy || !selected}
+                aria-busy={sending}
+                onPress={send}
+                accessibilityHint={judge ? 'Crowns the winner. This pick is final.' : undefined}
+                style={({ pressed }) => [
+                  table.action,
+                  judge && table.crownAction,
+                  locked && table.locked,
+                  pressed && table.pressed,
+                ]}
+              >
+                <Text accessibilityLiveRegion="polite" style={[s.label, locked && table.muted]}>
+                  {sending ? inProgress : action}
+                </Text>
+              </Pressable>
+              {turn.kind === 'answer' && (
+                <TableLink label="Pass this round" disabled={busy} act={() => setPassing(true)} />
+              )}
+            </View>
             {judge && draft && (
               <Text style={table.note}>Judging closes 48 hours after it starts.</Text>
             )}
@@ -438,7 +440,6 @@ export function SeatPanel({
                 <>
                   <Text style={s.body}>Wait for the rest or close replies and pick a winner.</Text>
                   <Button
-                    compact
                     title={sending ? 'Closing…' : 'Judge now'}
                     color={gold}
                     disabled={!!pending}
@@ -512,26 +513,25 @@ const table = StyleSheet.create({
   },
   hint: { flex: 1, color: '#c4dadb', fontWeight: '700', fontSize: 14, lineHeight: 20 },
   action: {
+    ...actionTarget,
+    alignSelf: 'center',
     ...(Platform.OS === 'ios' && { borderCurve: 'continuous' }),
     backgroundColor: mint,
     borderRadius: 14,
     borderColor: '#149b7f',
     borderBottomWidth: 5,
-    padding: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 22,
     minHeight: 54,
-    justifyContent: 'center',
-    marginTop: 4,
   },
   crownAction: { backgroundColor: gold, borderColor: '#c8821c' },
   locked: { backgroundColor: '#354d5c', borderColor: '#0a1b28' },
   muted: { color: '#ccdadb' },
-  pressed: { borderBottomWidth: 2, marginTop: 7, minHeight: 51 },
+  pressed: { borderBottomWidth: 2, paddingTop: 15 },
   link: {
+    ...actionTarget,
     minWidth: 54,
-    minHeight: 44,
     alignSelf: 'center',
-    maxWidth: '100%',
-    justifyContent: 'center',
     alignItems: 'center',
   },
   linkText: { color: mint, fontSize: 16, fontWeight: '700', textAlign: 'center' },
@@ -568,13 +568,10 @@ export const s = StyleSheet.create({
   seat: { borderRadius: 20, padding: 18, gap: 14 },
   field: { backgroundColor: paper, borderRadius: 13, color: ink, padding: 16, fontSize: 16 },
   tool: {
-    minHeight: 48,
-    minWidth: 48,
-    maxWidth: '100%',
+    ...actionTarget,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 4,
   },
@@ -585,21 +582,16 @@ export const s = StyleSheet.create({
     justifyContent: 'center',
     flexWrap: 'wrap',
     columnGap: 16,
-  },
-  compact: {
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    minHeight: 48,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    rowGap: 6,
   },
   button: {
+    ...actionTarget,
+    maxWidth: '90%',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     borderWidth: 2,
     borderColor: ink,
-    padding: 14,
     borderRadius: 14,
     borderBottomWidth: 5,
-    minHeight: 52,
   },
 });

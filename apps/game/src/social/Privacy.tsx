@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import { useState } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { InlineAction } from './InlineAction';
@@ -21,16 +22,14 @@ export function PrivacyLink({ compact = false }: { compact?: boolean }) {
           accessibilityRole="link"
           onPress={open}
           style={{
-            minHeight: 48,
-            maxWidth: '100%',
-            justifyContent: 'center',
-            alignItems: 'center',
+            ...actionTarget,
+            alignSelf: 'center',
           }}
         >
           <Text style={[s.light, { color: '#c4dadb', fontSize: 14 }]}>Privacy policy</Text>
         </Pressable>
       ) : (
-        <Button compact title="Privacy policy" color={paper} act={open} />
+        <Button title="Privacy policy" color={paper} act={open} />
       )}
       {failed && (
         <Text selectable style={s.light}>

@@ -27,10 +27,12 @@ export function ReportOptions({
         Pick a reason to send a private report (our reviewer can see the reported name). Reporting
         doesn’t automatically block them.
       </Text>
-      {(Object.keys(reasons) as ContactReport['reason'][]).map((reason) => (
-        <Button key={reason} disabled={busy} title={reasons[reason]} act={() => send(reason)} />
-      ))}
-      <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+      <View style={s.actionRow}>
+        {(Object.keys(reasons) as ContactReport['reason'][]).map((reason) => (
+          <Button key={reason} disabled={busy} title={reasons[reason]} act={() => send(reason)} />
+        ))}
+        <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+      </View>
     </>
   );
 }
@@ -51,8 +53,10 @@ export function ConfirmBlock({
         (and lose your score there). In groups you host, they’ll be removed and the invite code will
         stop working. Unblocking later won’t add anyone back.
       </Text>
-      <Button disabled={busy} title="Confirm block" color={gold} act={confirm} />
-      <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+      <View style={s.actionRow}>
+        <Button disabled={busy} title="Confirm block" color={gold} act={confirm} />
+        <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+      </View>
     </>
   );
 }
@@ -100,12 +104,14 @@ export function GroupControls({
       {step === 'title' ? (
         <>
           <Text style={s.body}>Report this group name for private review?</Text>
-          <Button
-            disabled={busy}
-            title="Report group name"
-            act={() => submit({ action: 'reportTitle' })}
-          />
-          <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+          <View style={s.actionRow}>
+            <Button
+              disabled={busy}
+              title="Report group name"
+              act={() => submit({ action: 'reportTitle' })}
+            />
+            <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+          </View>
         </>
       ) : selected && !seat ? (
         <>
@@ -134,23 +140,25 @@ export function GroupControls({
                 code and keeps them from rejoining, even with a new code. Cards they already sent
                 stay anonymous.
               </Text>
-              <Button
-                disabled={busy}
-                title="Confirm removal"
-                color={gold}
-                act={() => submit({ action: 'remove', seat: seat.id })}
-              />
-              <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+              <View style={s.actionRow}>
+                <Button
+                  disabled={busy}
+                  title="Confirm removal"
+                  color={gold}
+                  act={() => submit({ action: 'remove', seat: seat.id })}
+                />
+                <Button disabled={busy} title="Cancel" color={paper} act={cancel} />
+              </View>
             </>
           ) : (
-            <>
+            <View style={s.actionRow}>
               {!sent && <Button title="Report player" act={() => setStep('report')} />}
               <Button title="Block player" act={() => setStep('block')} />
               {seats[0]?.mine && (
                 <Button title="Remove from group" color={gold} act={() => setStep('remove')} />
               )}
               <Button title="Show players" color={paper} act={cancel} />
-            </>
+            </View>
           )}
         </>
       ) : (
@@ -160,21 +168,23 @@ export function GroupControls({
               ? 'You’re the only player in this group.'
               : 'Pick a player to report or block. Only the group host can remove someone.'}
           </Text>
-          {seats
-            .filter((s) => !s.mine)
-            .map((s) => (
-              <Button
-                key={s.id}
-                title={s.owner}
-                act={() => {
-                  setSent(false);
-                  setSelected(s.id);
-                }}
-              />
-            ))}
-          {game.canReportTitle && !sent && (
-            <Button title="Report group name" color={paper} act={() => setStep('title')} />
-          )}
+          <View style={s.actionRow}>
+            {seats
+              .filter((s) => !s.mine)
+              .map((s) => (
+                <Button
+                  key={s.id}
+                  title={s.owner}
+                  act={() => {
+                    setSent(false);
+                    setSelected(s.id);
+                  }}
+                />
+              ))}
+            {game.canReportTitle && !sent && (
+              <Button title="Report group name" color={paper} act={() => setStep('title')} />
+            )}
+          </View>
         </>
       )}
     </View>

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import type { IdentityOptions, Provider } from '@fimb/contracts';
 import { gold, paper } from '../card-motion';
 import { MissingRoute, request } from '../client';
-import { Button, s, Tool } from '../home/play';
+import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
 import { InlineAction } from '../social/InlineAction';
 import { Apple } from './Apple';
+import { Google } from './ProviderButton';
 
 type Props = { session: ReturnType<typeof useSession> };
 const labels = { apple: 'Apple', google: 'Google' };
@@ -56,7 +57,12 @@ function useProviders(load: boolean) {
       <Pressable
         accessibilityRole="button"
         onPress={() => setFailed(false)}
-        style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+        style={{
+          alignSelf: 'center',
+          minHeight: 48,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
       >
         <Text style={s.light}>Retry sign-in options</Text>
       </Pressable>
@@ -64,106 +70,60 @@ function useProviders(load: boolean) {
   };
 }
 
+type Entry = Props & { returnOnly?: boolean; invite?: string };
+
 function Methods({
   session,
   providers,
   link = false,
   returnOnly = false,
-}: Props & IdentityOptions & { link?: boolean; returnOnly?: boolean }) {
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const disabled = session.busy || (creating && !name.trim());
+  invite,
+}: Entry & IdentityOptions & { link?: boolean }) {
   const act = (provider: Provider) =>
-    session.identity(
-      provider,
-      link ? 'link' : creating ? 'create' : 'signIn',
-      creating ? name.trim() : undefined,
-    );
+    link
+      ? session.identity(provider, 'link')
+      : session.identity(
+          provider,
+          'signIn',
+          returnOnly ? undefined : { createIfMissing: true, invite },
+        );
   return (
     <>
-      <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
-        {link ? 'Keep this profile' : creating ? 'New profile' : 'Welcome back'}
-      </Text>
-      <Text style={s.light}>
-        {link
-          ? 'Link your account to keep your games across devices. This replaces guest recovery codes and resets push alerts on this device.'
-          : creating
-            ? 'Pick a nickname for friends to see. Already playing as a guest? Go back, tap your avatar, and link your account to keep those games.'
-            : 'Sign in with the account you linked. This signs out your previous session.'}
-      </Text>
-      {creating && (
-        <TextInput
-          style={s.field}
-          placeholder="New profile nickname"
-          accessibilityLabel="New profile nickname"
-          maxLength={20}
-          value={name}
-          onChangeText={setName}
-          editable={!session.busy}
-          autoCorrect={false}
-          placeholderTextColor="#54636c"
-        />
-      )}
-      {providers.includes('apple') && <Apple act={() => act('apple')} disabled={disabled} />}
-      {providers.includes('google') && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Continue with Google"
-          onPress={() => act('google')}
-          disabled={disabled}
-          style={({ pressed }) => [
-            {
-              flexDirection: 'row',
-              backgroundColor: '#f2f2f2',
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 10,
-              minHeight: 52,
-              borderRadius: 12,
-              opacity: pressed || disabled ? 0.65 : 1,
-            },
-          ]}
-        >
-          <Image
-            aria-hidden
-            source={require('../../assets/google-signin.png')}
-            style={{ width: 44, height: 44 }}
-          />
-          <Text style={{ fontWeight: '500', fontSize: 16, color: '#1f1f1f', flexShrink: 1 }}>
-            Continue with Google
+      {link && (
+        <>
+          <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+            Keep this profile
           </Text>
-        </Pressable>
+          <Text style={s.light}>
+            Connect your account to keep your games across devices. This replaces guest recovery
+            codes and resets push alerts on this device.
+          </Text>
+        </>
       )}
+      <View style={{ alignItems: 'center', gap: 8 }}>
+        {!link && <Text style={[s.light, { fontWeight: '700' }]}>Sign in</Text>}
+        <View style={[s.actionRow, { columnGap: 12 }]}>
+          {providers.includes('apple') && (
+            <Apple act={() => act('apple')} disabled={session.busy} />
+          )}
+          {providers.includes('google') && (
+            <Google act={() => act('google')} disabled={session.busy} />
+          )}
+        </View>
+        {!link && !returnOnly && (
+          <Text style={[s.light, { textAlign: 'center', color: '#c4dadb', fontSize: 14 }]}>
+            New here? We’ll create your profile.
+          </Text>
+        )}
+      </View>
       <Pending session={session} />
-      {!link && !returnOnly && (
-        <Tool
-          label={creating ? 'Use an existing profile' : 'Create a new profile'}
-          disabled={session.busy}
-          act={() => setCreating(!creating)}
-        />
-      )}
     </>
   );
 }
 
-export function SignIn({ session, returnOnly }: Props & { returnOnly?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const { providers, retry } = useProviders(session.initialized);
-  if (!providers.length) return retry;
-  return (
-    <>
-      {open && <Methods session={session} providers={providers} returnOnly={returnOnly} />}
-      <Tool
-        label={
-          open ? 'Close sign-in' : `Sign in with ${providers.map((p) => labels[p]).join(' or ')}`
-        }
-        expanded={open}
-        symbol={open ? 'xmark' : 'person.crop.circle'}
-        disabled={session.busy}
-        act={() => setOpen(!open)}
-      />
-    </>
-  );
+export function SignIn(props: Entry) {
+  const { providers, retry } = useProviders(props.session.initialized);
+  return providers.length ? <Methods {...props} providers={providers} /> : retry;
 }
 
 export function Connections({ session }: Props) {
@@ -189,7 +149,6 @@ export function Connections({ session }: Props) {
             profile. Save a new recovery code before you leave.
           </Text>
           <Button
-            compact
             title="Verify and disconnect"
             disabled={session.busy}
             color={gold}
@@ -205,7 +164,6 @@ export function Connections({ session }: Props) {
               : 'Save a recovery code before signing out. You’ll need it to get back in.'}
           </Text>
           <Button
-            compact
             title="Confirm sign out"
             act={session.signOut}
             disabled={session.busy}

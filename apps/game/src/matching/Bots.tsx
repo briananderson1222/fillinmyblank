@@ -58,7 +58,7 @@ export function BotCard({
         Unranked. Level up every 10 rounds. Each win counts for 2 extra rounds.
       </Text>
       {solo.circleId ? (
-        <Button compact title="Resume bot table" color={gold} act={resume} disabled={busy} />
+        <Button title="Resume bot table" color={gold} act={resume} disabled={busy} />
       ) : (
         <BotStart play={start} busy={busy} />
       )}

@@ -96,7 +96,7 @@ const reply = (route: Route, json: unknown, status = 200) =>
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
 
-test('secondary actions fit a narrow phone and keep a full tap target', async (t) => {
+test('actions fit their labels and keep a full tap target on a narrow phone', async (t) => {
   const feed: HomeFeed = { profile, games: [game('one', 'Book club', true)] };
   const page = await browserFixture(t, async (route) => reply(route, feed));
   async function compact(name: string) {
@@ -112,9 +112,9 @@ test('secondary actions fit a narrow phone and keep a full tap target', async (t
         overflow: el.scrollWidth - el.clientWidth,
       };
     });
-    expect(bounds.height).toBeGreaterThanOrEqual(44);
-    expect(bounds.width).toBeGreaterThanOrEqual(44);
-    expect(bounds.width).toBeLessThan(260);
+    expect(bounds.height).toBeGreaterThanOrEqual(48);
+    expect(bounds.width).toBeGreaterThanOrEqual(48);
+    expect(bounds.width).toBeLessThan(220);
     expect(bounds.left).toBeGreaterThanOrEqual(0);
     expect(bounds.right).toBeLessThanOrEqual(320);
     expect(bounds.overflow).toBeLessThanOrEqual(1);
@@ -123,8 +123,33 @@ test('secondary actions fit a narrow phone and keep a full tap target', async (t
   await expect(button(page, /Pick a winner/)).toBeVisible();
   await compact('Practice with 4 bots');
   await compact('Create or join a group');
+  await button(page, 'Play next').click();
+  await compact('Crown a winner');
+  await compact('Next turn');
+  await button(page, 'Next turn').click();
+  await compact('Send my card');
+  await button(page, 'Pass this round').click();
+  await compact('Confirm pass');
+  await compact('Keep playing');
+
+  // Exercise wrapping independently of the host computer's text scale.
+  const confirm = button(page, 'Confirm pass');
+  const before = await confirm.boundingBox();
+  await confirm.getByText('Confirm pass').evaluate((label) => {
+    label.style.fontSize = '36px';
+  });
+  const resized = await confirm.evaluate((node) => ({
+    height: node.clientHeight,
+    clipped: node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight,
+    overflow: node.getBoundingClientRect().right > window.innerWidth,
+  }));
+  expect(resized.height).toBeGreaterThan(before?.height ?? 48);
+  expect(resized.clipped || resized.overflow).toBe(false);
+  await button(page, 'Keep playing').click();
+  await button(page, 'All games').click();
   await button(page, /Profile & invites/).click();
   await compact('Save avatar');
+  await compact('Account & privacy');
 });
 
 test('independent circles accept a verdict and a delayed play in reverse order', async (t) => {
@@ -590,7 +615,8 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   await page.getByPlaceholder('Invite code (optional)').fill('invalid');
   await expect(button(page, /Start a game/)).toBeDisabled();
   await page.getByPlaceholder('Invite code (optional)').fill('');
-  await expect(button(page, 'Retry sign-in options')).toBeVisible();
+  // Guest setup works independently of provider availability.
+  await expect(button(page, 'Retry sign-in options')).toHaveCount(0);
   expect(calls).toEqual(['GET /v1/identity']);
   await button(page, /Start a game/).click();
   await expect(page.getByText('No groups yet')).toBeVisible();
@@ -652,6 +678,8 @@ test('one-handed navigation preserves drafts and never submits, even across matc
         return left && right && left.x + left.width < right.x;
       })
       .toBe(width >= 660);
+    const crown = await button(page, 'Crown a winner').boundingBox();
+    expect(crown && crown.width >= 48 && crown.width < 240 && crown.height >= 48).toBe(true);
     expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
   }
   await button(page, /Next turn/).click();

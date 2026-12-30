@@ -272,7 +272,6 @@ function Panel({
                 />
               ))}
               <Button
-                compact
                 title={turn.kind === 'enter' ? 'Lock in my pick' : 'Vote for this one'}
                 disabled={!selected || busy}
                 act={() =>

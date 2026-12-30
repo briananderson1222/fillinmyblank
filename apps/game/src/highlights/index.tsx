@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -264,13 +265,19 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
             press={() => run(() => client.preview(round, card.redacted))}
           />
         )}
-        {(Platform.OS !== 'web' || typeof navigator.share === 'function') && (
-          <Button label="Share image" disabled={busy || !ready} press={() => exportImage()} />
-        )}
-        {Platform.OS === 'web' && (
-          <Button label="Download PNG" disabled={busy || !ready} press={() => exportImage(true)} />
-        )}
-        <Button label="Close preview" disabled={busy} press={() => setCard(undefined)} />
+        <View style={s.row}>
+          {(Platform.OS !== 'web' || typeof navigator.share === 'function') && (
+            <Button label="Share image" disabled={busy || !ready} press={() => exportImage()} />
+          )}
+          {Platform.OS === 'web' && (
+            <Button
+              label="Download PNG"
+              disabled={busy || !ready}
+              press={() => exportImage(true)}
+            />
+          )}
+          <Button label="Close preview" disabled={busy} press={() => setCard(undefined)} />
+        </View>
       </View>
     );
   const feedback = (reply: HighlightReply) => (
@@ -396,15 +403,13 @@ const s = StyleSheet.create({
   title: { fontFamily: 'Slab', color: ink, fontSize: 22, textAlign: 'center', flexShrink: 1 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   button: {
+    ...actionTarget,
+    alignSelf: 'center',
     borderWidth: 2,
     borderColor: ink,
     borderRadius: 12,
     backgroundColor: '#fff',
     padding: 8,
-    minWidth: 48,
-    minHeight: 48,
-    justifyContent: 'center',
-    flexShrink: 1,
   },
   label: { fontSize: 15, fontWeight: '800', color: ink, textAlign: 'center' },
   answer: { fontFamily: 'Slab', fontSize: 17, color: ink },

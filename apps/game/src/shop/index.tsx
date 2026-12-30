@@ -1,3 +1,4 @@
+import { actionTarget } from '../action-target';
 import type { ShopCommand, ShopView } from '@fimb/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -369,13 +370,7 @@ const s = StyleSheet.create({
   section: { color: mint, fontWeight: '900', fontSize: 13, letterSpacing: 1, marginTop: 6 },
   status: { color: gold, fontSize: 16, fontWeight: '700' },
   wearing: { padding: 12, borderRadius: 16, backgroundColor: mint },
-  remove: {
-    minHeight: 48,
-    justifyContent: 'center',
-    padding: 5,
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-  },
+  remove: { ...actionTarget, padding: 5 },
   gallery: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -404,10 +399,10 @@ const s = StyleSheet.create({
   kicker: { fontSize: 13, fontWeight: '800', color: '#314856' },
   detail: { padding: 6, paddingTop: 2 },
   action: {
-    minHeight: 48,
+    ...actionTarget,
+    alignSelf: 'center',
     borderRadius: 14,
     backgroundColor: mint,
-    justifyContent: 'center',
     padding: 5,
     borderWidth: 2,
     borderBottomWidth: 4,
