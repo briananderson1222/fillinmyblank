@@ -105,8 +105,8 @@ test(
     await match(token, start, 404);
     const owner = { MATCHING_PLAYERS: `owner:${a.id}`, MATCHING_QUEUE: 'owner' };
     enable(owner);
-    assert.equal((await home(token)).pilot?.matching, true);
-    assert.equal((await home(b.token)).pilot?.matching, false);
+    assert.deepEqual((await home(token)).pilot, { matching: true, bots: true });
+    assert.deepEqual((await home(b.token)).pilot, { matching: false });
     await match(b.token, start, 403);
     await match(token, join, 403);
     await match(token, party, 403);

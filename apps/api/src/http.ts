@@ -15,6 +15,7 @@ export function api(
   clock: () => number = Date.now,
   invited?: readonly string[],
   webOrigin?: string,
+  botsOnly = false,
 ) {
   const app = new Hono();
   app.use(
@@ -45,7 +46,7 @@ export function api(
   if (!store) return app;
   if (!invited) app.get('/v1/identity', (c) => c.json({ providers: [] }));
   diagnostics(app, clock);
-  app.route('/v1', social(store, clock, invited));
+  app.route('/v1', social(store, clock, invited, botsOnly));
   app.post('/v1/sessions', async (c) => {
     const data = enter.safeParse(await json(c));
     if (!data.success) return c.json({ error: 'Check your name and invite code' }, 400);

@@ -31,14 +31,16 @@ export function sessionDigest(c: Context) {
 export const json = (c: Context) => c.req.json().catch(() => null);
 const invalid = (c: Context) => c.json({ error: 'Check your input' }, 400);
 
-export function social(store: Store, clock: Clock, invited?: readonly string[]) {
+export function social(store: Store, clock: Clock, invited?: readonly string[], botsOnly = false) {
   const app = new Hono();
   app.get('/home', async (c) => {
     const input = page.safeParse(c.req.query());
     if (!input.success) return invalid(c);
     const home = await store.home(await sessionDigest(c), input.data, clock);
-    if (invited)
-      home.pilot = { matching: invited.includes('*') || invited.includes(home.profile.id) };
+    if (invited) {
+      const matching = invited.includes('*') || invited.includes(home.profile.id);
+      home.pilot = { matching, ...(matching && botsOnly && { bots: true as const }) };
+    }
     return c.json(home);
   });
   app.get('/profile', async (c) => c.json(await store.profile(await sessionDigest(c))));

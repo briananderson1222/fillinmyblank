@@ -92,6 +92,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     clock,
     gate ? [gate.owner ?? '*'] : invited,
     httpsOrigin(settings.IDENTITY_WEB_ORIGIN),
+    gate?.access === 'bots',
   );
   app.route('/v1/identity', identityRouter(pool, settings, clock));
   // The client signals a genuine foreground visit. Recompute availability

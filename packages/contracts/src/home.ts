@@ -11,7 +11,7 @@ export interface HomeGame {
   inbox: Inbox;
 }
 export interface HomeFeed {
-  pilot?: { matching: boolean };
+  pilot?: { matching: boolean; bots?: true };
   profile: Pick<Profile, 'id' | 'name' | 'avatar'> & {
     provider?: import('./identity.ts').Provider;
   };
