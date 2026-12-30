@@ -80,6 +80,15 @@ async function round(dispatch: Dispatch) {
   assert.equal(next?.turn.kind, 'choose');
   assert.notEqual(next?.id, seat);
   assert.equal(next?.last?.card, judge.answers[0].card);
+  for (const guest of [b, c]) {
+    const result: Inbox['seats'][number]['last'] = (await read(guest)).seats.find(
+      (s) => s.id === next.id,
+    )?.last;
+    assert.deepEqual(result, next.last);
+    assert.deepEqual(Object.keys(result ?? {}).sort(), ['card', 'prompt', 'winner']);
+  }
+  const outsider = (await read(late)).seats.find((s) => s.id === next.id);
+  assert.ok(outsider && !('last' in outsider));
   assert.equal((await read(b)).stars + (await read(c)).stars, 1);
 }
 test('guest round, privacy, parallel games and retries in memory', async () => {

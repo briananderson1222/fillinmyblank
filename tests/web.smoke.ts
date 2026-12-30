@@ -152,6 +152,8 @@ test('picks are reversible, sends wait for confirmation and only participants se
   await refresh(second);
   await expect(second.getByText('Bea won!')).toBeVisible();
   await expect(button(second, /Replay reveal/)).toHaveCount(0);
+  await second.reload();
+  await expect(second.getByText('Bea won!')).toBeVisible();
   await refresh(late);
   await expect(button(late, 'Refresh games')).toBeEnabled();
   await expect(late.getByText(/won!/)).toHaveCount(0);

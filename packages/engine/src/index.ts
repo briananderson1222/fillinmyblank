@@ -10,6 +10,8 @@ type Seat = {
   prompt?: string;
   entries: Entry[];
   last?: Result;
+  // Membership may change before the verdict. Never serialize this list to clients.
+  lastAudience?: string[];
 };
 export type Circle = {
   version: 1;
@@ -79,7 +81,8 @@ export function advance(state: Circle, actor: string, move: Move, random: Random
     throw new RuleError('Verdict unavailable');
   player.stars++;
   const last = { winner: player.name, prompt: seat.prompt, card: winning.answer.card };
-  Object.assign(seat, fresh(actor, random, seat.prompt), { prompt: undefined, last });
+  const lastAudience = [seat.owner, ...seat.entries.map((entry) => entry.player)];
+  Object.assign(seat, fresh(actor, random, seat.prompt), { prompt: undefined, last, lastAudience });
 }
 function turn(seat: Seat, actor: string): Turn {
   if (seat.owner === actor) {
@@ -106,7 +109,7 @@ export function inbox(state: Circle, actor: string, invite: string): Inbox {
       owner: state.players.find((p) => p.id === s.owner)?.name ?? '',
       mine: s.owner === actor,
       prompt: s.prompt,
-      last: s.last,
+      last: s.lastAudience?.includes(actor) ? s.last : undefined,
       turn: turn(s, actor),
     })),
   };

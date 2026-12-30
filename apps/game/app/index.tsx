@@ -61,29 +61,6 @@ function Button({
 
 type Seat = Inbox['seats'][number];
 
-// The API has no audience field for the previous round. Only display results
-// we can place this guest in, without storing a history of cards or players.
-function visibleInbox(next: Inbox, previous?: Inbox): Inbox {
-  const sameGuest = previous?.invite === next.invite && previous.name === next.name;
-  return {
-    ...next,
-    seats: next.seats.map((seat) => {
-      if (!seat.last || seat.mine || seat.last.winner === next.name) return seat;
-      const prior = sameGuest
-        ? previous.seats.find((other) => other.owner === seat.owner)
-        : undefined;
-      if (prior?.id === seat.id && prior.last) return seat;
-      if (
-        prior &&
-        prior.id !== seat.id &&
-        (prior.turn.kind === 'sent' || prior.turn.kind === 'answer')
-      )
-        return seat;
-      return { ...seat, last: undefined };
-    }),
-  };
-}
-
 function Hand({
   seat,
   play,
@@ -250,7 +227,7 @@ export default function Home() {
         if (guest) {
           setToken(guest);
           const next = await cache.read(guest, () => load(guest), force);
-          setBox((previous) => visibleInbox(next, previous));
+          setBox(next);
         }
       }),
     [run, cache],
@@ -267,7 +244,7 @@ export default function Home() {
       const session = await enter(name.trim(), invite.trim() || undefined);
       setToken(session.token);
       await saveGuest(session.token);
-      setBox(visibleInbox(await cache.read(session.token, () => load(session.token))));
+      setBox(await cache.read(session.token, () => load(session.token)));
     });
   return (
     <SafeAreaView style={s.screen}>
@@ -356,7 +333,7 @@ export default function Home() {
                       try {
                         const result = await submit(token, m);
                         await cache.accept(token, result);
-                        setBox((previous) => visibleInbox(result, previous));
+                        setBox(result);
                       } catch (e) {
                         cache.clear();
                         throw e;
