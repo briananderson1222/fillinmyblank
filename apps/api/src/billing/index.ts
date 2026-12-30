@@ -1,6 +1,5 @@
 // Node entry only. Do not import provider SDKs from pilot.ts or worker.ts.
-import { billingAction, identifier, type BillingOptions } from '@fimb/contracts';
-import type { Provider } from '@fimb/contracts';
+import { billingAction, identifier, type BillingOptions, type Provider } from '@fimb/contracts';
 import { enabled } from '../identity/providers.ts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';

@@ -518,6 +518,11 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
     async (route, url) => {
       const req = route.request();
       calls.push(`${req.method()} ${url.pathname}`);
+      if (url.pathname === '/v1/identity') {
+        expect(req.headers().authorization).toBeUndefined();
+        expect(req.postData()).toBeNull();
+        return route.abort('internetdisconnected');
+      }
       if (url.pathname === '/v1/sessions') {
         expect(req.postDataJSON()).toEqual({ name: 'Ari' });
         return reply(route, { token: 'local' }, 201);
@@ -545,14 +550,15 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   await page.getByPlaceholder('Invite code (optional)').fill('invalid');
   await expect(button(page, /Start a game/)).toBeDisabled();
   await page.getByPlaceholder('Invite code (optional)').fill('');
-  expect(calls).toEqual([]);
+  await expect(button(page, 'Retry sign-in options')).toBeVisible();
+  expect(calls).toEqual(['GET /v1/identity']);
   await button(page, /Start a game/).click();
   await expect(page.getByText('No groups yet')).toBeVisible();
   await page.reload();
   await button(page, /Profile & invites/).click();
   await expect(page.getByText('Your avatar · Miso')).toBeVisible();
   await button(page, 'Sunny avatar').click();
-  expect(calls).toEqual(['POST /v1/sessions', 'GET /v1/home', 'GET /v1/home']);
+  expect(calls).toEqual(['GET /v1/identity', 'POST /v1/sessions', 'GET /v1/home', 'GET /v1/home']);
   await button(page, 'Save character').click();
   await expect(page.getByRole('alert')).toHaveText('Character not supported.');
   await expect(page.getByText('Your avatar · Sunny')).toBeVisible();
