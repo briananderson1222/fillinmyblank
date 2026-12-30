@@ -56,6 +56,18 @@ jobs:
         run: npm run ci
       - name: Check promo demo, accessibility, privacy and page budgets
         run: node site/check.mjs
+      - name: Verify public and same-origin web exports
+        working-directory: apps/game
+        run: |
+          grep -rFq 'https://api.fillinmyblank.com' dist/_expo
+          EXPO_PUBLIC_API_URL='' npx expo export --platform web --output-dir dist-local
+          test -d dist-local/_expo
+          if grep -rFl 'api.fillinmyblank.com' dist-local/_expo; then
+            echo 'Same-origin export contains the production API hostname' >&2
+            exit 1
+          else
+            test "$?" = 1
+          fi
       - name: Assemble tested release
         if: github.event_name == 'push'
         run: |

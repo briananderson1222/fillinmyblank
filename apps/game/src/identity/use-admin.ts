@@ -7,6 +7,8 @@ import { origin } from '../origin';
 export type AdminChallenge = AdminHandoff & { expires: number };
 const game = 'https://game.fillinmyblank.com';
 const eligible = () =>
+  // Expo folds this check at build time so same-origin exports omit the public API.
+  process.env.EXPO_PUBLIC_API_URL !== '' &&
   Platform.OS === 'web' &&
   window.top === window &&
   location.href === `${game}/` &&
