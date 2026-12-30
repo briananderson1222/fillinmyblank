@@ -3,7 +3,19 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { decodePreferences } from '../apps/game/src/feedback/preferences.ts';
 
-test('only explicit switches enable feedback, even with corrupted device storage', () => {
+test('only a missing native preference record defaults to taps', () => {
+  assert.deepEqual(decodePreferences(null, true), {
+    sound: false,
+    haptics: true,
+    reduce: false,
+    diagnostics: false,
+  });
+  for (const stored of ['{"haptics":false}', '{"sound":true}', 'null', '{'])
+    assert.equal(decodePreferences(stored, true).haptics, false);
+  assert.equal(decodePreferences('{"haptics":true}', true).haptics, true);
+});
+
+test('web feedback stays opt-in, even with corrupted device storage', () => {
   const quiet = { sound: false, haptics: false, reduce: false, diagnostics: false };
   for (const value of [null, '{', 'null', '{"sound":"true","haptics":1}'])
     assert.deepEqual(decodePreferences(value), quiet);

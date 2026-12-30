@@ -7,12 +7,12 @@ export type Preferences = {
   diagnostics: boolean;
 };
 
-export function decodePreferences(raw: string | null): Preferences {
+export function decodePreferences(raw: string | null, native = false): Preferences {
   try {
     const value = JSON.parse(raw ?? 'null');
     return {
       sound: value?.sound === true,
-      haptics: value?.haptics === true,
+      haptics: raw === null ? native : value?.haptics === true,
       reduce: value?.reduce === true,
       diagnostics: value?.diagnostics === true,
     };

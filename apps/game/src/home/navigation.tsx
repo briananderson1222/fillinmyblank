@@ -10,7 +10,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { mint, paper } from '../card-motion';
 import { SymbolIcon } from './system';
-import { Avatar, type AvatarId } from './avatar';
+import type { HomeFeed } from '@fimb/contracts';
+import { Portrait, type AvatarId } from './avatar';
 import { s } from './play';
 
 const ios = Platform.OS === 'ios';
@@ -33,7 +34,7 @@ export function useLayout(divided: boolean) {
 }
 
 type Props = {
-  profile?: { name: string; avatar: AvatarId };
+  profile?: HomeFeed['profile'] & { avatar: AvatarId };
   action: () => void;
   title?: string;
   backLabel?: string;
@@ -64,7 +65,7 @@ export function Navigation({
         style={({ pressed }) => [n.target, profile && n.avatar, pressed && n.pressed]}
       >
         {profile ? (
-          <Avatar id={profile.avatar} size={41} />
+          <Portrait profile={profile} id={profile.avatar} size={41} />
         ) : (
           <SymbolIcon name="chevron.backward">
             <View aria-hidden style={n.arrow}>

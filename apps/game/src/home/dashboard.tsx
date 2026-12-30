@@ -1,6 +1,7 @@
 import { actionTarget } from '../action-target';
+import { SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   Animated,
   AppState,
@@ -22,7 +23,7 @@ import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { SymbolIcon } from './system';
 import { Navigation } from './navigation';
-import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
+import { Avatar, AvatarPicker, Bounce, Portrait, portraitDetails, type useAvatar } from './avatar';
 import { Cast } from './welcome';
 import { CardFace, Crown } from '../crown';
 import { Extras } from './shortcuts';
@@ -30,7 +31,7 @@ import { BotStart } from '../matching/BotStart';
 import { Guide } from '../guide';
 import { Button, SeatPanel, Tool, s } from './play';
 import { features, type Feature } from './features';
-import { type Seat, type Target, turns, nextTurn, waitingOn } from './feed';
+import { type Seat, type Target, canJudge, turns, nextTurn, waitingOn } from './feed';
 import type { useSession } from './use-session';
 
 const shortcuts = ['social', 'daily', 'rewards'] as const;
@@ -145,14 +146,22 @@ function summary(seat: Seat, game: HomeGame) {
 function Spotlight({ target, act, reduce }: { target: Target; act: () => void; reduce: boolean }) {
   const { game, seat } = target;
   const answering = seat.turn.kind === 'answer';
+  const ballot = canJudge(seat);
   return (
     <Pressable
       accessibilityRole="button"
       onPress={act}
-      style={({ pressed }) => [styles.row, styles.spotlight, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.row,
+        styles.spotlight,
+        ballot && styles.ballot,
+        pressed && styles.pressed,
+      ]}
     >
       <View style={styles.copy}>
-        <Text style={styles.badge}>{answering ? 'YOUR TURN' : 'YOU’RE THE JUDGE'}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.badge}>
+          {ballot ? 'READY TO JUDGE' : answering ? 'YOUR TURN' : 'YOUR BLANK'}
+        </Text>
         <Text style={s.h2}>{answering ? 'Play a card' : summary(seat, game)} →</Text>
         <Text style={s.body}>
           {answering ? `${seat.owner} · ${game.title}` : game.title}
@@ -160,7 +169,7 @@ function Spotlight({ target, act, reduce }: { target: Target; act: () => void; r
         </Text>
       </View>
       <Bounce reduce={reduce}>
-        {answering ? <CardFace laughing={false} width={80} /> : <Crown width={92} />}
+        {ballot ? <Crown width={82} /> : <CardFace laughing={!answering} width={72} />}
       </Bounce>
     </Pressable>
   );
@@ -218,7 +227,15 @@ function Arrival({
 
 // The table owns horizontal drags on cards. Only the navigation bar
 // may recognize a swipe to the next seat.
-function TurnBar({ advance }: { advance: () => void }) {
+function TurnBar({
+  advance,
+  ballots,
+  judge,
+}: {
+  advance: () => void;
+  ballots: number;
+  judge: () => void;
+}) {
   const swipe =
     Platform.OS === 'web'
       ? undefined
@@ -232,7 +249,20 @@ function TurnBar({ advance }: { advance: () => void }) {
         });
   return (
     <View style={styles.bar} {...swipe?.panHandlers}>
-      <View style={styles.dock}>
+      <View style={[styles.dock, { flexWrap: 'wrap' }]}>
+        {ballots > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${ballots} ${ballots === 1 ? 'blank' : 'blanks'} ready to judge`}
+            onPress={judge}
+            style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
+          >
+            <Crown width={30} />
+            <Text accessibilityLiveRegion="polite" style={[styles.link, { color: gold }]}>
+              {ballots} to judge
+            </Text>
+          </Pressable>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Next turn"
@@ -321,6 +351,7 @@ export function Dashboard({
     for (const key of drafts.keys()) if (!visible.has(key)) drafts.delete(key);
   }, [drafts, feed]);
   const { pending, operation, busy, play, refresh } = session;
+  const sync = useCallback(() => refresh(true), [refresh]);
   function navigate(next: Place) {
     if (Platform.OS !== 'web') Keyboard.dismiss();
     if (next !== 'highlights') setHistoryGroup(undefined);
@@ -348,7 +379,9 @@ export function Dashboard({
   const { judging, hands, results } = turns(feed.games);
   const waiting = waitingOn(feed.games);
   const ready = [...judging, ...hands];
-  const [first, ...remaining] = ready.filter(({ game }) => !pending.has(game.circleId));
+  const available = ready.filter(({ game }) => !pending.has(game.circleId));
+  const [first, ...remaining] = available;
+  const ballots = available.filter(({ seat }) => canJudge(seat));
   const short = feed.games.find(
     (g) => g.mode === 'friends' && g.inbox.seats.length < 3 && g.inbox.seats[0]?.mine,
   );
@@ -367,15 +400,20 @@ export function Dashboard({
   const safety = typeof place === 'object' && place.safety;
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
-  // Check only the table the player is watching. Never re-arm on each new count.
+  // One bounded refresh schedule per visit. A new reply must not restart the timers.
+  const collecting = waiting.some(
+    ({ game, seat }) => game.mode === 'friends' && seat.mine && seat.turn.kind === 'collect',
+  );
   const watching =
-    game?.mode === 'friends' &&
-    !invites &&
-    !safety &&
-    !session.error &&
-    (seat?.turn.kind === 'collect' || seat?.turn.kind === 'sent')
-      ? key
-      : undefined;
+    place === 'home' && collecting && !session.error
+      ? 'home'
+      : game?.mode === 'friends' &&
+          !invites &&
+          !safety &&
+          !session.error &&
+          (seat?.turn.kind === 'collect' || seat?.turn.kind === 'sent')
+        ? key
+        : undefined;
   useEffect(() => {
     if (!watching) return;
     const timers = [5000, 15000, 35000].map((delay) =>
@@ -390,6 +428,7 @@ export function Dashboard({
     if (round) top();
   }, [round, top]);
   const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
+  const otherBallots = ballots.filter((target) => target.seat !== seat);
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
   const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
   const extras = feed.pilot && <Extras open={navigate} {...feed.pilot} />;
@@ -456,7 +495,14 @@ export function Dashboard({
         </View>
       </View>
     ) : game && seat && !safety && !invites && advance ? (
-      <TurnBar advance={advance} />
+      <TurnBar
+        advance={advance}
+        ballots={otherBallots.length}
+        judge={() => {
+          const target = otherBallots[0];
+          if (target) openSeat(target.game, target.seat);
+        }}
+      />
     ) : undefined;
   return frame(
     <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
@@ -466,7 +512,7 @@ export function Dashboard({
           feed={feed}
           token={token}
           reduce={reduce}
-          refresh={() => refresh(true)}
+          refresh={sync}
           back={back}
           openGame={openGame}
         />
@@ -507,6 +553,11 @@ export function Dashboard({
               pending={operation ?? pending.get(game.circleId)}
               play={(move) => play(move, game.circleId)}
             />
+            {game.mode === 'friends' &&
+              seat.turn.kind === 'sent' &&
+              session.offerSave &&
+              feed.pilot &&
+              !feed.profile.provider && <SaveSeat session={session} />}
             <Stack
               items={game.inbox.seats
                 .filter((s) => s.id !== seat.id)
@@ -571,7 +622,7 @@ export function Dashboard({
       {place === 'profile' && (
         <>
           <View style={styles.identity}>
-            <Avatar id={avatar.value} size={58} />
+            <Portrait profile={feed.profile} id={avatar.value} size={64} />
             <Text
               accessibilityRole="header"
               style={[s.h2, { color: paper, flexGrow: 1, flexBasis: 78, flexShrink: 1 }]}
@@ -606,6 +657,19 @@ export function Dashboard({
             reduce={reduce}
             disabled={busy}
           />
+          {feed.pilot && (
+            <View style={s.actionRow}>
+              <Tool
+                label="Style your avatar"
+                symbol="paintpalette"
+                fallback="✦"
+                act={() => navigate('shop')}
+              />
+              <Text style={styles.meta}>
+                {portraitDetails(feed.profile) || 'Add a sidekick or frame with Laugh Coins.'}
+              </Text>
+            </View>
+          )}
           {avatar.failed && (
             <Text style={styles.meta} accessibilityLiveRegion="polite">
               Couldn’t save your avatar. You’ll still see it this visit.
@@ -646,7 +710,11 @@ export function Dashboard({
                   <Row
                     key={draftKey(game, seat)}
                     art={
-                      seat.mine ? <Crown width={36} /> : <CardFace laughing={false} width={36} />
+                      canJudge(seat) ? (
+                        <Crown width={36} />
+                      ) : (
+                        <CardFace laughing={seat.mine} width={36} />
+                      )
                     }
                     title={seat.mine ? summary(seat, game) : `${seat.owner} · ${game.title}`}
                     detail={seat.mine ? game.title : summary(seat, game)}
@@ -747,6 +815,11 @@ export function Dashboard({
                 {(game) => (
                   <Row
                     quiet
+                    art={
+                      ballots.some((target) => target.game === game) ? (
+                        <Crown width={32} />
+                      ) : undefined
+                    }
                     key={game.circleId}
                     title={game.title}
                     detail={
@@ -793,7 +866,7 @@ export function Dashboard({
                 busy={busy}
                 dealing={operation === 'practice'}
               />
-              <Guide />
+              <Guide reduce={reduce} />
             </View>
           </View>
         </>
@@ -802,7 +875,7 @@ export function Dashboard({
     dock,
     expand,
     <Navigation
-      profile={place === 'home' ? { name: feed.profile.name, avatar: avatar.value } : undefined}
+      profile={place === 'home' ? { ...feed.profile, avatar: avatar.value } : undefined}
       action={place === 'home' ? () => navigate('profile') : back}
       title={
         place === 'profile'
@@ -892,6 +965,7 @@ const styles = StyleSheet.create({
     columnGap: 8,
   },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 10 },
+  ballot: { backgroundColor: gold, borderBottomColor: '#be7e18' },
   spotlight: {
     backgroundColor: mint,
     borderRadius: 20,

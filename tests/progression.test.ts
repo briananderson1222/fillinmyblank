@@ -106,3 +106,31 @@ test('a recap spans level jumps and only celebrates newly earned titles', () => 
   assert.deepEqual(profile.stats, { answers: 25, wins: 10, verdicts: 0, reactions: 3, dailies: 0 });
   assert.ok(profile.upcoming.every((a) => a.progress < a.target));
 });
+
+test('ribbons keep improving after the last unlock with one recap per track', () => {
+  const last = {
+    xp: 1240,
+    counts: { judged: 19, won: 10, answered: 25, reaction_received: 3, daily_completed: 7 },
+  };
+  const next = { xp: 1255, counts: { ...last.counts, judged: 20 } };
+  const earned = profileRewards(monday, next, {}, undefined, 'judge', last);
+  assert.equal(earned.levelTitle, 'Encore 1');
+  assert.equal(earned.featured, 'judge');
+  assert.equal(earned.achievements.length, 9);
+  assert.deepEqual(earned.recap?.titles, ['Chief Justice ×2']);
+  assert.deepEqual(earned.achievements.find((r) => r.id === 'judge')?.edition, {
+    number: 2,
+    progress: 0,
+    target: 10,
+  });
+  const later = { xp: 2250, counts: { ...next.counts, judged: 53 } };
+  const repeat = profileRewards(monday, later, {}, undefined, 'judge', next);
+  assert.deepEqual(repeat.recap?.titles, ['Chief Justice ×5']);
+  assert.deepEqual(repeat.achievements.find((r) => r.id === 'judge')?.edition, {
+    number: 5,
+    progress: 3,
+    target: 10,
+  });
+  assert.equal(profileRewards(monday, later, {}, undefined, 'judge', later).recap, undefined);
+  assert.deepEqual(repeat.challenges, earned.challenges);
+});

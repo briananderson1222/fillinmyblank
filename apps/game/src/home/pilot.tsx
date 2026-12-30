@@ -31,10 +31,14 @@ export function Daily({ feed, token, returnToRewards }: Props & { returnToReward
   );
   return <DailyScreen sessionId={feed.profile.id} client={client} onBack={returnToRewards} />;
 }
-export function Shop({ feed, token }: Props) {
+export function Shop({ feed, token, refresh }: Props) {
   const send = useCallback(
-    (command?: ShopCommand) => request<ShopView>('shop', token, command),
-    [token],
+    async (command?: ShopCommand) => {
+      const result = await request<ShopView>('shop', token, command);
+      if (command?.kind === 'equip') void refresh();
+      return result;
+    },
+    [token, refresh],
   );
   return <ShopScreen token={token} playerId={feed.profile.id} request={send} />;
 }

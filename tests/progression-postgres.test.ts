@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { Hono } from 'hono';
 import { Pool } from 'pg';
+import budget from '../scripts/budgets.json' with { type: 'json' };
 import type { GameEvent } from '../apps/api/src/events.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { progression, rewardsApi } from '../apps/api/src/progression/index.ts';
@@ -355,3 +356,49 @@ test(
     assert.equal((await view()).featured, null);
   },
 );
+
+test('a decade of rewards stays within one profile read and a fixed payload', db, async (t) => {
+  const { pool } = await fixture(t);
+  const read = progression(pool);
+  const query = t.mock.method(pool, 'query');
+  const sample = async () => {
+    query.mock.resetCalls();
+    const view = await read.profile(a, start);
+    assert.equal(query.mock.callCount(), budget.rewardProfileQueries);
+    const bytes = Buffer.byteLength(JSON.stringify(view));
+    assert.ok(bytes <= budget.rewardProfileBytes, `Rewards profile is ${bytes} bytes`);
+    t.diagnostic(
+      `Reward profile at level ${view.level}: ${bytes} bytes, ${query.mock.callCount()} statement`,
+    );
+    return view;
+  };
+  assert.equal((await sample()).level, 1);
+  const totals = {
+    xp: 2123450,
+    counts: {
+      judged: 30510,
+      won: 15100,
+      answered: 62349,
+      reaction_received: 16365,
+      daily_completed: 3512,
+    },
+  };
+  await pool.query(
+    'INSERT INTO progression_profiles(player_id,totals,featured) VALUES ($1,$2,$3)',
+    [a, totals, 'judge'],
+  );
+  await pool.query(
+    "INSERT INTO progression_weeks SELECT $1, $2::int-7*n, '{}'::jsonb FROM generate_series(0,521) n",
+    [a, Math.floor(start / day)],
+  );
+  await pool.query(
+    'INSERT INTO progression_runs SELECT $1, $2::int-7*n, $2::int-7*n, 1 FROM generate_series(0,521) n',
+    [a, Math.floor(start / day)],
+  );
+  const veteran = await sample();
+  assert.equal(veteran.achievements.length, 9);
+  assert.equal(veteran.achievements.filter((r) => r.edition).length, 5);
+  assert.equal(veteran.featured, 'judge');
+  assert.equal(veteran.streak.days, 1);
+  assert.equal(pool.waitingCount, 0);
+});

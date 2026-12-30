@@ -37,6 +37,7 @@ export function useSession(onInvite: (code: string) => void) {
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
   const [initialized, setInitialized] = useState(false);
+  const [saveSeat, setSaveSeat] = useState<'offer' | 'dismissed'>();
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState('');
   const [operation, setOperation] = useState<string>();
@@ -61,6 +62,7 @@ export function useSession(onInvite: (code: string) => void) {
       moves.current = new Map();
       setPending(new Map());
       await saveGuest(null, solo);
+      if (!solo) setSaveSeat(undefined);
       if (!solo) await forgetPush().catch(() => {});
     },
     [cache, publish],
@@ -279,6 +281,14 @@ export function useSession(onInvite: (code: string) => void) {
       if (moves.current !== inflight || !latest || !('games' in latest)) return;
       const view = updateGame(latest, circleId, inbox);
       publish({ ...guest, view });
+      if (
+        move.kind === 'play' &&
+        view.pilot &&
+        !view.profile.provider &&
+        view.games.some((g) => g.circleId === circleId && g.mode === 'friends')
+      ) {
+        setSaveSeat((previous) => previous ?? 'offer');
+      }
       await cache.accept(token, view, true);
     } catch (error) {
       if (moves.current === inflight) await fail(error);
@@ -290,6 +300,8 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    offerSave: saveSeat === 'offer',
+    dismissSave: () => setSaveSeat('dismissed'),
     error,
     operation,
     pending,

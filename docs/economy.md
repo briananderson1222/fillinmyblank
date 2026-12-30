@@ -6,7 +6,9 @@
 
 The [reward rules](../packages/engine/src/progression/index.ts) pay 2 Laugh Coins and 100 XP for entering Daily Blank once per UTC day. No vote or win is required. Answering three blanks in a day earns another 5 coins. Crowning three winners in a Monday–Sunday UTC week earns 20. Practice and games with computer players earn no coins.
 
-The [shop catalog](../apps/api/src/shop/catalog.ts) has 14 permanent pins, avatars and card backs priced at 5–20 coins, **165 coins in total**. Three days of Daily Blank alone cover a first 5-coin pin. Completing every goal earns 7 × (2 + 5) + 20 = 69 coins per week. That covers the collection in about 2.4 weeks at the maximum earning rate.
+Level 5 earns Hall of Fame. Each 250 XP after that adds an Encore. Five ribbons repeat every 3 rounds with reactions, 7 Daily entries, 10 verdicts, 25 answers or 10 wins respectively. Each keeps its original ID and shows the highest edition plus progress to the next one. This uses existing XP-eligible totals, gives returning players credit and does not increase the weekly coin supply.
+
+The [shop catalog](../apps/api/src/shop/catalog.ts) has 14 permanent pins, sidekicks and card backs priced at 5–20 coins, **165 coins in total**. Three days of Daily Blank alone cover a first 5-coin pin. Completing every goal earns 7 × (2 + 5) + 20 = 69 coins per week. That covers the collection in about 2.4 weeks at the maximum earning rate.
 
 [Billing](billing.md) supports a permanent pack, a fixed season and a monthly Club. Live sales need separate approval and testing. The current catalog has no cash cosmetics, coin sales, ad removal or rewarded ads.
 

@@ -12,6 +12,11 @@ export function updateGame(feed: HomeFeed, circleId: string, inbox: Inbox): Home
 
 export type Target = { game: HomeGame; seat: Seat };
 
+// A new prompt and an expired round are turns, but neither has replies to judge.
+export function canJudge({ turn }: Seat) {
+  return turn.kind === 'judge' || (turn.kind === 'collect' && turn.canJudge === true);
+}
+
 export function turns(games: HomeGame[]) {
   const judging: Target[] = [];
   const hands: Target[] = [];
@@ -23,8 +28,7 @@ export function turns(games: HomeGame[]) {
       const kind = seat.turn.kind;
       if (kind === 'answer') hands.push(target);
       if (
-        kind === 'judge' ||
-        (kind === 'collect' && seat.turn.canJudge) ||
+        canJudge(seat) ||
         kind === 'expired' ||
         (kind === 'choose' && game.inbox.seats.length >= 3)
       )

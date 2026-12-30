@@ -53,6 +53,7 @@ async function browserFixture(
   handle: (route: Route, url: URL) => Promise<void>,
   guestToken = 'local',
   gameOrigin = 'https://fillinmyblank.com',
+  freezeTime = false,
 ) {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
@@ -60,6 +61,7 @@ async function browserFixture(
     viewport: { width: 320, height: 740 },
     reducedMotion: 'reduce',
   });
+  if (freezeTime) await page.clock.install();
   page.setDefaultTimeout(5000);
   const root = resolve('apps/game/dist');
   const errors: string[] = [];
@@ -447,6 +449,7 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   for (const label of ['Card sounds', 'Haptic taps', 'Always reduce motion'])
     await expect(setting(label)).toBeChecked();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  await button(page, 'Done').click();
   await button(page, /Pick a winner/).click();
   await button(page, 'a marching band').click();
   await expect(
@@ -471,12 +474,14 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await button(page, /All games/).click();
   await button(page, /Settings/).click();
   await setting('Always reduce motion').click();
+  await button(page, 'Done').click();
   await button(page, /Cal won/).click();
   await button(page, /Replay reveal/).click();
   await button(page, /All games/).click();
   await button(page, /Settings/).click();
   await setting('Card sounds').click();
   await setting('Haptic taps').click();
+  await button(page, 'Done').click();
   await button(page, /Cal won/).click();
   await button(page, 'A ____').click();
   expect(effects).toHaveLength(6);
@@ -849,4 +854,103 @@ test('a judge can wait for the fourth hand or close with three anonymous replies
   await button(page, 'Judge now').click();
   await expect(page.getByText('3 anonymous replies')).toBeVisible();
   expect(moves).toEqual([{ kind: 'openBallot', seat: 'mine' }]);
+});
+
+test('a crown shortcut counts only actionable ballots, skips the current table and has no side effects', async (t) => {
+  const table = game('one', 'Weekend', true);
+  const early = game('two', 'Book club', false);
+  const draft = game('three', 'Writing', false);
+  draft.inbox.seats[0].turn = { kind: 'choose', prompts: ['A ____', 'B ____', 'C ____'] };
+  const feed: HomeFeed = { profile, games: [table, early, draft] };
+  const page = await browserFixture(t, async (route, url) => {
+    expect(url.pathname).toBe('/v1/home');
+    return reply(route, feed);
+  });
+  await expect(page.getByText('READY TO JUDGE')).toBeVisible();
+  await button(page, /Pick a winner/).click();
+  await expect(button(page, /ready to judge/i)).toHaveCount(0);
+  await button(page, 'All games').click();
+  early.inbox.seats[0].turn = { kind: 'collect', count: 3, total: 4, canJudge: true };
+  await button(page, 'Refresh games').click();
+  await button(page, /Show all .* turns/).click();
+  await button(page, /Bea · Weekend/).click();
+  await button(page, '2 blanks ready to judge').click();
+  await expect(button(page, 'a marching band')).toBeVisible();
+  await button(page, '1 blank ready to judge').click();
+  await expect(button(page, 'Judge now')).toBeVisible();
+  await expect(page.getByText('READY TO JUDGE')).toBeVisible();
+  await expect(button(page, 'a marching band')).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+});
+
+test('join by code requires an invite and cannot accidentally host', async (t) => {
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/identity');
+      return reply(route, { providers: [] });
+    },
+    '',
+  );
+  await button(page, 'Join with code').click();
+  await page.getByPlaceholder('Your nickname').fill('Ari');
+  await expect(button(page, /Join friends/)).toBeDisabled();
+  await page.getByPlaceholder('Invite code or link').fill('00000000-0000-4000-8000-000000000000');
+  await expect(button(page, /Join friends/)).toBeEnabled();
+  await button(page, 'Back').click();
+  await button(page, /Host a game/).click();
+  await expect(page.getByPlaceholder('Invite code (optional)')).toHaveValue('');
+});
+
+test('a guest can save a seat after a confirmed play or continue without connecting', async (t) => {
+  const table = game('one', 'Weekend', false);
+  const feed: HomeFeed = { profile, games: [table], pilot: { matching: false } };
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/identity') return reply(route, { providers: ['email'] });
+    if (url.pathname === '/v1/activity/visit') return reply(route, {});
+    if (url.pathname === '/v1/home') return reply(route, feed);
+    expect(url.pathname).toBe('/v1/games/one/moves');
+    table.inbox.seats[1].turn = { kind: 'sent', card };
+    return reply(route, table.inbox);
+  });
+  await button(page, /Play a card/).click();
+  await button(page, card).click();
+  await expect(button(page, 'Save your seat')).toHaveCount(0);
+  await button(page, 'Send my card').click();
+  await button(page, 'Save your seat').click();
+  await expect(button(page, 'Connect with email')).toBeVisible();
+  await button(page, 'Not now').click();
+  await expect(button(page, 'Save your seat')).toHaveCount(0);
+  await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
+});
+
+test('waiting on multiple blanks shares one bounded refresh schedule', async (t) => {
+  const games = [game('one', 'Evening', false), game('two', 'Weekend', false)];
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      reads++;
+      if (reads === 2)
+        games[0].inbox.seats[0].turn = { kind: 'collect', count: 3, total: 4, canJudge: true };
+      await reply(route, { profile, games });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(page.getByText('1 of 2 replies in')).toHaveCount(2);
+  expect(reads).toBe(1);
+  await page.clock.fastForward(5100);
+  await expect(page.getByText('READY TO JUDGE')).toBeVisible();
+  await page.clock.fastForward(10000);
+  await expect.poll(() => reads).toBe(3);
+  await expect(button(page, 'Refresh games')).toBeEnabled();
+  await page.clock.fastForward(20000);
+  await expect.poll(() => reads).toBe(4);
+  await expect(button(page, 'Refresh games')).toBeEnabled();
+  await page.clock.fastForward(300000);
+  await button(page, 'Refresh games').click();
+  await expect.poll(() => reads).toBe(5);
 });
