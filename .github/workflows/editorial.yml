@@ -7,6 +7,8 @@ on:
     paths:
       - apps/api/src/daily/**
       - packages/engine/src/evergreen.ts
+      - packages/engine/src/packs/**
+      - packages/engine/src/daily/**
       - scripts/editorial/**
       - .github/workflows/editorial.yml
 permissions:
@@ -27,6 +29,8 @@ jobs:
       - run: >-
           npm ci --workspace=@fimb/contracts --workspace=@fimb/engine
           --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Audit evergreen copy and Daily pairings
+        run: node scripts/editorial/cli.ts audit
       - name: Check calendar changes against the PR base
         if: github.event_name == 'pull_request'
         env:

@@ -1,17 +1,10 @@
 import type { DailyPack as Pack } from '@fimb/contracts';
-import { answers, prompts } from '../evergreen.ts';
+import { answers, prompts, packs } from '../evergreen.ts';
+import { draw } from '../draw.ts';
+import { dailyChallenge } from './rotation.ts';
 import type { Random } from '../index.ts';
 
 type Card = { text: string; pack?: string };
-
-function shuffle<T>(items: readonly T[], random: Random) {
-  const copy = items.slice();
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = random.index(i + 1);
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
 
 export function cardKey(text: string) {
   return text
@@ -20,13 +13,17 @@ export function cardKey(text: string) {
     .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
-function freshCards(packs: Pack[], field: 'prompts' | 'answers', evergreen: readonly string[]) {
-  const seen = new Set(evergreen.map(cardKey));
+let evergreen: Set<string> | undefined;
+
+function freshCards(scheduled: Pack[], field: 'prompts' | 'answers') {
+  if (!scheduled.length) return [];
+  evergreen ??= new Set(packs.flatMap((p) => [...p.prompts, ...p.answers]).map(cardKey));
+  const seen = new Set<string>();
   const cards: Card[] = [];
-  for (const pack of packs) {
+  for (const pack of scheduled) {
     for (const text of pack[field]) {
       const key = cardKey(text);
-      if (!key || seen.has(key)) continue;
+      if (!key || evergreen.has(key) || seen.has(key)) continue;
       seen.add(key);
       cards.push({ text, pack: pack.id });
     }
@@ -50,20 +47,24 @@ export function editorialDeck(calendar: readonly Pack[] = [], locale = 'en-US') 
   }
   function promptChoices(now: number, random: Random, count: number, previous?: string) {
     const exclude = cardKey(previous ?? '');
-    const special = freshCards(active(now), 'prompts', prompts).filter(
-      (c) => cardKey(c.text) !== exclude,
-    );
-    const evergreen = shuffle(
-      prompts.filter((text) => cardKey(text) !== exclude),
-      random,
-    );
-    const choices: Card[] = evergreen.slice(0, count).map((text) => ({ text }));
+    const special = freshCards(active(now), 'prompts').filter((c) => cardKey(c.text) !== exclude);
+    const choices: Card[] = draw(prompts, count + 1, random)
+      .filter((text) => cardKey(text) !== exclude)
+      .slice(0, count)
+      .map((text) => ({ text }));
     if (special.length) choices[random.index(count)] = special[random.index(special.length)];
     return choices;
   }
-  function deal(now: number, random: Random, players: number, size: number, prompt?: Card) {
-    const fresh = shuffle(freshCards(active(now), 'answers', answers), random);
-    const base = shuffle(answers, random);
+  function deal(
+    now: number,
+    random: Random,
+    players: number,
+    size: number,
+    prompt?: Card,
+    daily?: string[],
+  ) {
+    const fresh = draw(freshCards(active(now), 'answers'), players, random);
+    const base = daily ?? draw(answers, players * size, random);
     const packs = new Set<string>();
     if (prompt?.pack) packs.add(prompt.pack);
     const hands = Array.from({ length: players }, () => {
@@ -85,8 +86,12 @@ export function editorialDeck(calendar: readonly Pack[] = [], locale = 'en-US') 
       return deal(now, random, respondents, 4, posted);
     },
     forDaily(now: number, random: Random) {
-      const [prompt] = promptChoices(now, random, 1);
-      return { prompt: prompt.text, ...deal(now, random, 1, 7, prompt) };
+      const challenge = dailyChallenge(now);
+      const special = freshCards(active(now), 'prompts');
+      const prompt = special.length
+        ? special[random.index(special.length)]
+        : { text: challenge.prompt };
+      return { prompt: prompt.text, ...deal(now, random, 1, 7, prompt, challenge.answers) };
     },
     withdrawn(packIds: readonly string[], now: number) {
       return calendar.some(
