@@ -92,11 +92,12 @@ export async function signedProviders() {
   return { fixture, settings, transport };
 }
 
-export async function identityFixture(t: TestContext) {
+export async function identityFixture(t: TestContext, webOrigin?: string) {
   const pool = await pilotDatabase(t);
   const { fixture, settings, transport } = await signedProviders();
   const clock = () => fixture.now;
-  const app = api(postgres(pool), false, clock, []);
+  if (webOrigin) settings.IDENTITY_WEB_ORIGIN = webOrigin;
+  const app = api(postgres(pool), false, clock, [], webOrigin);
   app.route('/v1/identity', identityRouter(pool, settings, clock, transport));
   return { pool, app, fixture, settings };
 }
