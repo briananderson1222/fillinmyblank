@@ -33,8 +33,52 @@ h1 {
 h2 {
   font-size: 1.2rem;
 }
-h2:not(:first-child) {
-  margin-top: 24px;
+h3 {
+  margin: 20px 0 8px;
+  font-size: 1.05rem;
+}
+.step {
+  display: inline-grid;
+  place-items: center;
+  width: 1.8em;
+  height: 1.8em;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #55358a;
+  color: white;
+  font-size: 1rem;
+}
+.stage {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #ded6c9;
+}
+#previewVersion,
+#next,
+#versions strong {
+  color: #55358a;
+}
+.evidence {
+  margin: 16px 0;
+  padding: 10px 14px;
+  border-left: 4px solid #e7ac38;
+  background: #fff6df;
+}
+#source {
+  margin: 4px 0 8px;
+}
+#window {
+  margin: 0;
+}
+mark {
+  color: inherit;
+  background: #ffe29c;
+  font-weight: 650;
+  border-radius: 3px;
+}
+:focus-visible {
+  outline: 3px solid #48277b;
+  outline-offset: 2px;
 }
 main:not([hidden]) {
   display: grid;
@@ -102,6 +146,7 @@ code {
   display: block;
   user-select: all;
 }
+#handoff,
 #request,
 #example {
   margin: 16px 0;
@@ -119,11 +164,30 @@ code {
   white-space: pre-line;
   font-size: 0.9rem;
 }
+#pairings label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+#pairings input {
+  margin: 2px 0 0;
+  width: 19px;
+  height: 19px;
+  flex: none;
+  accent-color: #55358a;
+}
+details ol {
+  padding-left: 2rem;
+  max-height: 13rem;
+  overflow: auto;
+}
+li::marker {
+  color: #645779;
+  font-size: 0.9rem;
+}
 #versions {
   position: relative;
-}
-#versions,
-details ol {
   max-height: 24rem;
   overflow: auto;
 }
@@ -135,7 +199,10 @@ details ol {
   background: #f0e5ff;
   border: 2px solid #653497;
 }
-#shortlist,
+#versions button:focus-visible {
+  outline-offset: -4px;
+}
+#shortlist:enabled,
 #save:enabled {
   background: #55358a;
   color: white;
@@ -146,6 +213,9 @@ details ol {
 #error,
 #status {
   color: #953723;
+}
+#status:empty {
+  margin: 0;
 }
 small,
 #window {
@@ -159,7 +229,7 @@ details {
   main:not([hidden]) {
     grid-template-columns: minmax(0, 1fr);
   }
-  #versions {
-    max-height: 13rem;
+  details ol {
+    max-height: 14rem;
   }
 }
