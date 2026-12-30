@@ -17,6 +17,8 @@ test('the default app has no ad configuration and QA ignores all live identifier
   assert.equal(configure(expo, {}), expo);
   assert.equal(plugin(expo), undefined);
   const qa = configure(expo, { ...live, FIMB_ADS_MODE: 'test' });
+  assert.ok(qa.plugins.includes('./src/ads/with-work-database.js'));
+  assert.ok(!expo.plugins.includes('./src/ads/with-work-database.js'));
   assert.deepEqual(qa.extra.rewarded, { mode: 'test' });
   assert.deepEqual(plugin(qa), {
     androidSdk: 'classic',

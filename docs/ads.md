@@ -10,6 +10,7 @@ Omit `ADS_MODE` to leave all three routes unmounted. Memory and Worker runtimes 
 | --- | --- |
 | `ADS_MODE` | `test` or `live` |
 | `ADS_PLAYERS` | One to 32 comma-separated player UUIDs. Live mode also accepts `all` for a deliberate broad rollout. |
+| `ADS_VIDEO_REVIEW` | Optional list of up to 32 unique `player-uuid:adult` or `player-uuid:teen` entries within the bonus cohort, separated by commas. Default is no videos, even when `ADS_PLAYERS=all`. Use synthetic approvals in test mode. |
 | `ADS_KEY` | A dedicated random 32-byte key encoded as standard padded base64. Keep it server-side and identical across replicas. Rotation invalidates pending claims. |
 | `ADS_IOS_UNIT` | Full rewarded unit ID for iOS. The test value is `ca-app-pub-3940256099942544/1712485313`. |
 | `ADS_ANDROID_UNIT` | Full rewarded unit ID for Android. The test value is `ca-app-pub-3940256099942544/5224354917`. |
@@ -18,12 +19,18 @@ Set at least one platform unit. Use distinct unit numbers. Test mode accepts onl
 
 Use the existing pilot schema and runtime permissions, including reads of sessions, players, identities and receipts, SELECT and INSERT on shop_ledger and shop_receipt, and SELECT, INSERT and UPDATE on shop_wallet. No migration or additional database pool is required.
 
+## Age and regional review
+
+The pilot uses manual approval. Verify the linked player’s age group and regional eligibility separately before adding a video entry. Leave out children, anyone below the applicable consent age, and anyone whose age, region or eligibility is uncertain. Teen access requires a separate review of regional restrictions, device consent, withdrawal and teen treatment on each supported platform. No birthday, region or identity document belongs in this setting. Do not log settings or status bodies. Remove the approval if circumstances change. Recheck it before any rollback.
+
+The server only returns the treatment category for a reviewed player on a supported platform. The client sends `review=1` to indicate that it understands these controls. It cannot select a category. Older builds cannot start videos. The SDK applies teen treatment to approved teen requests and clears it for reviewed adults. All requests still require the consent flow and use general-audience, non-personalized inventory. Supporter bonuses are independent of this review. No additional queries, scheduled work or external age service are used.
+
 ## Client flow
 
-1. Send a bearer-authenticated `GET /v1/ads/status?platform=ios` with the current platform (`ios`, `android` or `web`). The response contains `eligible`, `claimed`, `coins` (2), `mode` and `resetsAt` (next UTC midnight in epoch milliseconds). This read never grants coins. Hide the offer if the service is off or unavailable.
-2. For a current `supporter` owner, skip the ad SDK entirely. The server reports `eligible: false`. If unclaimed, automatically send `POST /v1/ads/claim?platform=ios` with the same platform, bearer and JSON `{}`. An active, unrefunded supporter receipt grants the daily bonus and returns 204, including on web. Repeated supporter requests return 204 without adding coins again. Refresh the wallet.
+1. Send a bearer-authenticated `GET /v1/ads/status?platform=ios&review=1` with the current platform (`ios`, `android` or `web`). The response contains `eligible`, `claimed`, `coins` (2), `mode` and `resetsAt` (next UTC midnight in epoch milliseconds). This read never grants coins. Hide the offer if the service is off or unavailable.
+2. For a current `supporter` owner, skip the ad SDK entirely. The server reports `eligible: false`. If unclaimed, automatically send `POST /v1/ads/claim?platform=ios&review=1` with the same platform, bearer and JSON `{}`. An active, unrefunded supporter receipt grants the daily bonus and returns 204, including on web. Repeated supporter requests return 204 without adding coins again. Refresh the wallet.
 3. For everyone else, require an eligible native platform, explicit choice to watch for two coins and the required age and consent checks before requesting an ad. Apply the SDK's consent requirements on the device. The authenticated POST represents that choice to the server. The API cannot independently verify device consent. Never condition the reward on tracking permission.
-4. POST the same empty object. A 200 response has `claim`, `adUnit` and `expiresAt` in epoch milliseconds. Use only the matching platform and mode, set the exact opaque claim as SSV `customData`, and leave the ad user ID unset. Discard expired claims. Keep just one video in progress. Cancellation leaves the bonus available. Concurrent claims can exist but only one can pay. A 409 indicates a previously credited bonus.
+4. POST the same empty object. A 200 response has the same reviewed `treatment` as the status response, `claim`, `adUnit` and `expiresAt` in epoch milliseconds. Use only the matching platform and mode, set the exact opaque claim as SSV `customData`, and leave the ad user ID unset. Discard expired claims. Keep just one video in progress. Cancellation leaves the bonus available. Concurrent claims can exist but only one can pay. A 409 indicates a previously credited bonus.
 5. A client completion event can prompt a bounded refresh of status and wallet. It cannot mint coins. An authenticated claim is valid for 15 minutes including callback delivery. A callback across midnight credits the **issuance day**. Refresh the wallet even if the new day shows an available bonus. Session replacement, unlinking, deletion or removal from the rollout invalidates pending grants.
 
 ## AdMob setup and privacy

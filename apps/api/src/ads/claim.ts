@@ -32,7 +32,26 @@ export function configure(env: NodeJS.ProcessEnv) {
     )
       throw new Error('Invalid rewarded ad unit');
   }
-  return { mode, players, key, units };
+  // Supporter enrollment never opts a player into video. Only operators
+  // can attest age and regional review, without sending a birthday or location.
+  const reviewed = new Map<string, 'adult' | 'teen'>();
+  if (env.ADS_VIDEO_REVIEW !== undefined) {
+    for (const item of env.ADS_VIDEO_REVIEW.split(',')) {
+      const [id, group, ...extra] = item.split(':');
+      if (
+        !identifier.safeParse(id).success ||
+        id !== id.toLowerCase() ||
+        (group !== 'adult' && group !== 'teen') ||
+        extra.length ||
+        reviewed.has(id) ||
+        reviewed.size >= 32 ||
+        (players && !players.includes(id))
+      )
+        throw new Error('Invalid video review');
+      reviewed.set(id, group);
+    }
+  }
+  return { mode, players, key, units, reviewed };
 }
 export type Config = NonNullable<ReturnType<typeof configure>>;
 

@@ -56,6 +56,7 @@ module.exports = function configureAds(config, env) {
     extra: { ...config.extra, rewarded: mode === 'test' ? { mode } : { mode, platform, unit } },
     plugins: [
       ...config.plugins,
+      './src/ads/with-work-database.js',
       [
         'react-native-google-mobile-ads',
         {

@@ -59,7 +59,9 @@ function Offer({ token, disabled, refresh }: OfferProps) {
           !signal.aborted &&
           build &&
           status.mode === build.mode &&
-          (available(status, build) || status.claimed === true)
+          (available(status, build) ||
+            (status.claimed === true &&
+              (status.treatment === 'adult' || status.treatment === 'teen')))
         )
           setSession({ token, signal, status });
       })
@@ -106,7 +108,12 @@ function Offer({ token, disabled, refresh }: OfferProps) {
         await refresh();
       } else setMessage(pending);
     } catch {
-      if (!signal.aborted) setMessage('Couldn’t confirm that. Try again later.');
+      if (!signal.aborted)
+        setMessage(
+          action === 'privacy'
+            ? 'Privacy choices aren’t ready. Try again in a moment.'
+            : 'Couldn’t confirm that. Try again later.',
+        );
     } finally {
       if (!signal.aborted) {
         running.current = false;

@@ -23,7 +23,7 @@ export function supported(build: Build | undefined, platform: string, developmen
 type Request = <T>(path: string, token: string, payload?: object) => Promise<T>;
 
 export function rewards(request: Request, token: string, platform: string) {
-  const query = `?platform=${platform}`;
+  const query = `?platform=${platform}&review=1`;
   return {
     status: () => request<RewardedStatus>(`ads/status${query}`, token),
     claim: () => request<RewardedClaim | undefined>(`ads/claim${query}`, token, {}),
@@ -45,6 +45,7 @@ export async function automaticCredit(
 export function available(status: RewardedStatus, build: Build) {
   return (
     status.mode === build.mode &&
+    (status.treatment === 'adult' || status.treatment === 'teen') &&
     status.eligible === true &&
     status.claimed === false &&
     Number.isSafeInteger(status.coins) &&
@@ -82,6 +83,7 @@ export async function watch(
   if (
     signal.aborted ||
     !available(status, build) ||
+    status.treatment !== offer.treatment ||
     status.coins !== offer.coins ||
     status.resetsAt !== offer.resetsAt
   )
@@ -92,6 +94,7 @@ export async function watch(
   const claim = await api.claim();
   if (
     !claim ||
+    claim.treatment !== status.treatment ||
     signal.aborted ||
     typeof claim.claim !== 'string' ||
     !claim.claim.trim() ||

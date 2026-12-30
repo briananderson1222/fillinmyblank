@@ -3,6 +3,7 @@ export {
   AdsConsent,
   AdsConsentPrivacyOptionsRequirementStatus,
   MaxAdContentRating,
+  AgeRestrictedTreatment,
   TestIds,
   AdEventType,
   RewardedAdEventType,
