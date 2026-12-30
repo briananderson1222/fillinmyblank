@@ -1,4 +1,4 @@
-import type { Inbox, Move, Session } from '@fimb/contracts';
+import type { HomeFeed, Inbox, Move, Session } from '@fimb/contracts';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
@@ -6,31 +6,82 @@ const origin =
   process.env.EXPO_PUBLIC_API_URL ??
   (__DEV__ ? 'http://127.0.0.1:8787' : 'https://api.fillinmyblank.com');
 const key = 'fimb.guest.v1';
-export const readGuest = () =>
-  Platform.OS === 'web' ? window.sessionStorage.getItem(key) : SecureStore.getItemAsync(key);
-export async function saveGuest(token: string | null) {
+const practiceKey = 'fimb.practice.v1';
+export const readGuest = (practice = false) => {
+  const slot = practice ? practiceKey : key;
+  return Platform.OS === 'web'
+    ? window.sessionStorage.getItem(slot)
+    : SecureStore.getItemAsync(slot);
+};
+export async function saveGuest(token: string | null, practice = false) {
+  const slot = practice ? practiceKey : key;
   if (Platform.OS === 'web') {
-    if (token) window.sessionStorage.setItem(key, token);
-    else window.sessionStorage.removeItem(key);
-  } else if (token) await SecureStore.setItemAsync(key, token);
-  else await SecureStore.deleteItemAsync(key);
+    if (token) window.sessionStorage.setItem(slot, token);
+    else window.sessionStorage.removeItem(slot);
+  } else if (token) await SecureStore.setItemAsync(slot, token);
+  else await SecureStore.deleteItemAsync(slot);
 }
 export class Expired extends Error {}
-async function request<T>(path: string, token?: string, payload?: unknown): Promise<T> {
+class MissingRoute extends Error {}
+// Feature panels handle their own request feedback. Still invalidate the
+// owning guest when another device recovers it, even if a panel is open.
+const expiredListeners = new Set<(token: string) => void>();
+export function onExpired(listener: (token: string) => void) {
+  expiredListeners.add(listener);
+  return () => {
+    expiredListeners.delete(listener);
+  };
+}
+export async function request<T>(
+  path: string,
+  token?: string,
+  payload?: unknown,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = payload === undefined ? 'GET' : 'POST',
+): Promise<T> {
   const response = await fetch(`${origin}/v1/${path}`, {
-    method: payload ? 'POST' : 'GET',
+    method,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(payload ? { 'Content-Type': 'application/json' } : {}),
     },
     body: payload ? JSON.stringify(payload) : undefined,
   });
-  if (response.status === 401) throw new Expired('This guest session ended.');
-  if (!response.ok)
-    throw new Error((await response.json()).error ?? 'Unable to play. Try refreshing.');
-  return response.json();
+  if (response.status === 401) {
+    if (!token) throw new Error('Invalid or already used recovery code.');
+    for (const listener of expiredListeners) listener(token);
+    throw new Expired('This guest session ended.');
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const message = body?.error ?? 'Unable to play. Try refreshing.';
+    if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
+    throw new Error(message);
+  }
+  return response.status === 204 ? (undefined as T) : response.json();
 }
 export const enter = (name: string, invite?: string) =>
   request<Session>('sessions', undefined, { name, invite });
+export const joinGroup = (token: string, invite: string) =>
+  request<unknown>('groups/join', token, { invite });
+export const practice = () =>
+  request<Session>('sessions', undefined, { name: 'Player', practice: true });
 export const load = (token: string) => request<Inbox>('inbox', token);
-export const submit = (token: string, move: Move) => request<Inbox>('moves', token, move);
+export const homePage = (token: string, cursor?: string) =>
+  request<HomeFeed>(cursor ? `home?cursor=${encodeURIComponent(cursor)}` : 'home', token);
+
+export async function loadHome(token: string) {
+  try {
+    return await homePage(token);
+  } catch (error) {
+    // Older servers return plain text for an unknown endpoint. Never retry a move.
+    if (error instanceof MissingRoute) return load(token);
+    throw error;
+  }
+}
+
+export const submit = (token: string, move: Move, circleId?: string) =>
+  request<Inbox>(
+    circleId === undefined ? 'moves' : `games/${encodeURIComponent(circleId)}/moves`,
+    token,
+    move,
+  );

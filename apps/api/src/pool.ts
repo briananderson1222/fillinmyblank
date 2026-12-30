@@ -8,6 +8,11 @@ export function connect(url: string, max = 4) {
     connectionTimeoutMillis: 5000,
     query_timeout: 8000,
   });
-  pool.on('error', (err) => console.error('Idle Postgres connection failed', err.name));
+  pool.on('error', (err) => {
+    // pg-cloudflare can finish a pending read after pool.end() closed its socket.
+    if (pool.ended && err instanceof TypeError && err.message === 'This socket has been closed.')
+      return;
+    console.error('Idle Postgres connection failed', err.name);
+  });
   return pool;
 }

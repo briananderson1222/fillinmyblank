@@ -1,40 +1,27 @@
-import { empty, type Circle } from '@fimb/engine';
+import type {
+  Contacts,
+  FriendEdit,
+  GroupInfo,
+  HomeFeed,
+  Page,
+  Profile,
+  ProfileEdit,
+} from '@fimb/contracts';
+import type { turn } from './social/turn.ts';
+import type { Clock, Entry, GroupAction, Membership } from './social/model.ts';
 
-export interface SessionKey {
-  player: string;
-  invite: string;
-  digest: string;
-}
+// Synchronous game work sees only the locked snapshot. Adapters persist its facts
+// with the mutation, never send notifications or call remote services here.
+export type Edit = (row: Membership) => ReturnType<typeof turn>;
 export interface Store {
-  // Work must see the latest committed state. An exception rolls back both records.
-  enter(key: SessionKey, create: boolean, work: (circle: Circle) => void): Promise<boolean>;
-  get(
-    digest: string,
-    edit?: (circle: Circle, player: string) => void,
-  ): Promise<{ circle: Circle; player: string; invite: string } | undefined>;
+  enter(entry: Entry, clock: Clock): Promise<GroupInfo>;
+  get(digest: string, edit?: Edit, circleId?: string): Promise<Membership>;
+  home(digest: string, page: Page, clock: Clock): Promise<HomeFeed>;
+  group(digest: string, id: string, action: GroupAction, clock: Clock): Promise<GroupInfo>;
+  profile(digest: string, patch?: ProfileEdit): Promise<Profile>;
+  friends(digest: string, page: Page): Promise<Contacts>;
+  friend(digest: string, edit: FriendEdit): Promise<void>;
+  recovery(digest: string, codeHash: string): Promise<void>;
+  recover(codeHash: string, digest: string): Promise<void>;
 }
-
-export class Memory implements Store {
-  private circles = new Map<string, Circle>();
-  private sessions = new Map<string, SessionKey>();
-  async enter(key: SessionKey, create: boolean, work: (circle: Circle) => void) {
-    const next = create ? empty() : structuredClone(this.circles.get(key.invite));
-    if (!next) return false;
-    work(next);
-    this.circles.set(key.invite, next);
-    this.sessions.set(key.digest, key);
-    return true;
-  }
-  async get(digest: string, edit?: (circle: Circle, player: string) => void) {
-    const session = this.sessions.get(digest);
-    if (!session) return;
-    const { invite, player } = session;
-    const circle = structuredClone(this.circles.get(invite));
-    if (!circle) return;
-    if (edit) {
-      edit(circle, player);
-      this.circles.set(invite, circle);
-    }
-    return { circle, invite, player };
-  }
-}
+export { Memory } from './social/memory.ts';

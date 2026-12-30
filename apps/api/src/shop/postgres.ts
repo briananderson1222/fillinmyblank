@@ -1,0 +1,81 @@
+import type { Pool } from 'pg';
+import { products } from './catalog.ts';
+import type { ShopStore, Wallet } from './store.ts';
+
+export function postgresShop(pool: Pool): ShopStore {
+  return {
+    async award(playerId, amount, sourceId) {
+      await pool.query(
+        `WITH credit AS (
+           INSERT INTO shop_ledger (player_id, kind, source_id, amount)
+           VALUES ($1, 'award', $2, $3)
+           ON CONFLICT DO NOTHING RETURNING player_id, amount
+         )
+         INSERT INTO shop_wallet (player_id, balance) SELECT player_id, amount FROM credit
+         ON CONFLICT (player_id) DO UPDATE SET balance = shop_wallet.balance + excluded.balance`,
+        [playerId, sourceId, amount],
+      );
+    },
+    async buy(playerId, itemId, price) {
+      // Recheck affordability under the wallet lock. A duplicate never returns a debit.
+      await pool.query(
+        `WITH funded AS (
+           SELECT player_id FROM shop_wallet WHERE player_id=$1 AND balance >= $3 FOR UPDATE
+         ), debit AS (
+           INSERT INTO shop_ledger (player_id, kind, source_id, amount)
+           SELECT player_id, 'purchase', $2, -$3::integer FROM funded
+           ON CONFLICT DO NOTHING RETURNING player_id, amount
+         )
+         UPDATE shop_wallet w SET balance=w.balance+d.amount FROM debit d
+           WHERE w.player_id=d.player_id`,
+        [playerId, itemId, price],
+      );
+    },
+    async equip(playerId, itemId) {
+      const result = await pool.query(
+        `UPDATE shop_wallet SET equipped=$2 WHERE player_id=$1 AND
+          ($2::text IS NULL OR EXISTS (
+            SELECT FROM shop_ledger WHERE player_id=$1 AND kind='purchase' AND source_id=$2
+          ))`,
+        [playerId, itemId],
+      );
+      return itemId === null || result.rowCount === 1;
+    },
+    async wallet(playerId) {
+      const result = await pool.query<Wallet>(
+        `SELECT balance, equipped, ARRAY(
+           SELECT source_id FROM shop_ledger WHERE player_id=$1 AND kind='purchase' ORDER BY source_id
+         ) AS owned FROM shop_wallet WHERE player_id=$1`,
+        [playerId],
+      );
+      return result.rows[0] ?? { balance: 0, equipped: null, owned: [] };
+    },
+    async record(provider, r) {
+      // Refunded is terminal for this transaction, including out-of-order restores.
+      const result = await pool.query(
+        `INSERT INTO shop_receipt (provider, transaction_id, player_id, product, expires_at, refunded)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (provider, transaction_id) DO UPDATE
+           SET refunded=shop_receipt.refunded OR excluded.refunded
+         WHERE excluded.player_id=shop_receipt.player_id AND excluded.product=shop_receipt.product
+           AND (excluded.refunded OR excluded.expires_at IS NOT DISTINCT FROM shop_receipt.expires_at)`,
+        [provider, r.transactionId, r.playerId, r.product, r.expiresAt, r.refunded],
+      );
+      return result.rowCount === 1;
+    },
+    async activeProducts(players, now) {
+      // One index probe per member and product, independent of past renewal count.
+      const result = await pool.query<{ product: string }>(
+        `SELECT DISTINCT product FROM unnest($1::uuid[]) AS m(player_id)
+         CROSS JOIN unnest($2::text[]) AS p(product)
+         CROSS JOIN LATERAL (
+           SELECT expires_at FROM shop_receipt r WHERE NOT r.refunded
+             AND r.player_id=m.player_id AND r.product=p.product
+           ORDER BY expires_at DESC NULLS FIRST LIMIT 1
+         ) latest WHERE expires_at IS NULL OR expires_at > $3`,
+        [players, products.map((p) => p.id), now],
+      );
+      return result.rows.map((r) => r.product);
+    },
+  };
+}

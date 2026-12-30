@@ -1,20 +1,44 @@
-import { test } from 'node:test';
+import './pilot.smoke.ts';
+import './home.smoke.ts';
+import { test, type TestContext } from 'node:test';
 import { resolve, sep } from 'node:path';
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect, type Page } from '@playwright/test';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
 
-test('web guest joins a private circle and resumes on reload', async (t) => {
+async function circle(t: TestContext) {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 375, height: 780 } });
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 740 },
+    reducedMotion: 'no-preference',
+  });
   const app = api(new Memory());
+  let pending: Promise<void> | undefined;
+  function pauseMove() {
+    let resume!: () => void;
+    pending = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    return resume;
+  }
   const dir = resolve('apps/game/dist');
   // The production origins are intercepted. No DNS, dev server or external services.
-  await page.route('**/*', async (route) => {
+  await context.route('**/*', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin === 'https://api.fillinmyblank.com') {
+      // This suite exercises the original single-circle server, including its plain-text 404.
+      if (url.pathname === '/v1/home' && req.method() === 'GET')
+        return route.fulfill({
+          status: 404,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: '404 Not Found',
+        });
+      if (url.pathname === '/v1/moves' && pending) {
+        await pending;
+        pending = undefined;
+      }
       const result = await app.request(req.url(), {
         method: req.method(),
         headers: req.headers(),
@@ -31,10 +55,241 @@ test('web guest joins a private circle and resumes on reload', async (t) => {
     if (!path.startsWith(dir + sep)) return route.abort();
     return route.fulfill({ path });
   });
-  await page.goto('https://fillinmyblank.com/');
-  await page.getByPlaceholder('Your nickname').fill('Ari');
-  await page.getByRole('button', { name: /Start a game/ }).click();
+  async function join(name: string, invite?: string) {
+    const page = await context.newPage();
+    await page.goto('https://fillinmyblank.com/');
+    await page.getByPlaceholder('Your nickname').fill(name);
+    if (invite) await page.getByPlaceholder('Invite code (optional)').fill(invite);
+    await page.getByRole('button', { name: invite ? /Join friends/ : /Start a game/ }).click();
+    await expect(page.getByText(/^Invite code/)).toBeVisible();
+    return page;
+  }
+  return { join, pauseMove, context };
+}
+
+test('web guest joins a private circle and resumes on reload', async (t) => {
+  const { join } = await circle(t);
+  const page = await join('Ari');
   await expect(page.getByText('Invite two friends')).toBeVisible();
   await page.reload();
   await expect(page.getByText(/Ari.*★/)).toBeVisible();
+});
+
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
+const choices = (page: Page) => page.locator('[aria-pressed]');
+const refresh = (page: Page) => button(page, 'Refresh games').click();
+
+test('picks are reversible, sends wait for confirmation and only participants see the reveal', async (t) => {
+  const { join, pauseMove } = await circle(t);
+  const judge = await join('Ari');
+  const invite = (await judge.getByText(/^Invite code/).innerText()).split('\n').at(-1);
+  const first = await join('Bea', invite);
+  const second = await join('Cal', invite);
+  await refresh(judge);
+  await expect(choices(judge)).toHaveCount(3);
+  const prompt = await choices(judge).first().getAttribute('aria-label');
+  if (!prompt) throw new Error('Expected a blank');
+  await choices(judge).first().click();
+  await button(judge, 'Post my blank').click();
+  await expect(judge.getByText(/0 of 2 replies/)).toBeVisible();
+  const late = await join('Dee', invite);
+  await expect(button(late, 'Send my card')).toHaveCount(0);
+
+  await refresh(first);
+  await expect(choices(first)).toHaveCount(7);
+  const send = button(first, 'Send my card');
+  const pick = choices(first).nth(3);
+  const card = await pick.getAttribute('aria-label');
+  if (!card) throw new Error('Expected a card');
+  const sentence = prompt.replace('____', card);
+  await expect(send).toBeDisabled();
+  await pick.click();
+  await expect(pick).toHaveAttribute('aria-pressed', 'true');
+  const preview = first.getByText(sentence, { exact: true });
+  await expect(preview).toBeVisible();
+  await expect(preview.locator('..')).toHaveCSS('transform', /^matrix/);
+  await choices(first).nth(4).click();
+  await expect(pick).toHaveAttribute('aria-pressed', 'false');
+  await choices(first).nth(4).click();
+  await expect(first.locator('[aria-live]').getByText(prompt, { exact: true })).toBeVisible();
+  await expect(send).toBeDisabled();
+
+  await pick.click();
+  const finishSend = pauseMove();
+  await send.click();
+  await expect(button(first, 'Sending…')).toBeDisabled();
+  await expect(button(first, 'Refresh games')).toBeDisabled();
+  await expect(pick).toBeDisabled();
+  await expect(first.getByText(/Waiting for the verdict/)).toHaveCount(0);
+  finishSend();
+  await expect(first.getByText(/Waiting for the verdict/)).toBeVisible();
+  await refresh(second);
+  await choices(second).nth(3).click();
+  await button(second, 'Send my card').click();
+  await expect(second.getByText(/Waiting for the verdict/)).toBeVisible();
+
+  await refresh(judge);
+  await button(judge, card).click();
+  await expect(judge.getByText(sentence, { exact: true })).toBeVisible();
+  await expect(judge.getByText(/won!/)).toHaveCount(0);
+  const finishVerdict = pauseMove();
+  await button(judge, 'Crown a winner').click();
+  await expect(button(judge, 'Crowning…')).toBeDisabled();
+  await expect(judge.getByText(/won!/)).toHaveCount(0);
+  finishVerdict();
+  const reveal = judge.locator('[aria-live="polite"]').filter({ hasText: 'Bea won!' });
+  await expect(reveal).toContainText(sentence);
+  await expect(choices(judge)).toHaveCount(3);
+  await expect(button(judge, 'Post my blank')).toBeDisabled();
+  let requests = 0;
+  judge.on('request', (request) => {
+    if (request.url().includes('/v1/')) requests++;
+  });
+  await choices(judge).first().click();
+  await button(judge, /Replay reveal/).click();
+  await expect(choices(judge).first()).toHaveAttribute('aria-pressed', 'true');
+  const crown = reveal.locator('[aria-hidden="true"]').first();
+  await expect(crown).toHaveCSS('transform', /^matrix/);
+  await judge.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(button(judge, /Replay reveal/)).toHaveCount(0);
+  await expect(reveal).toContainText(sentence);
+  await expect(crown).toHaveCSS('transform', 'none');
+  expect(requests).toBe(0);
+  await refresh(first);
+  await expect(first.getByText(/Bea ★ 1/)).toBeVisible();
+  await second.emulateMedia({ reducedMotion: 'reduce' });
+  await refresh(second);
+  await expect(second.getByText('Bea won!')).toBeVisible();
+  await expect(button(second, /Replay reveal/)).toHaveCount(0);
+  await second.reload();
+  await expect(second.getByText('Bea won!')).toBeVisible();
+  await refresh(late);
+  await expect(button(late, 'Refresh games')).toBeEnabled();
+  await expect(late.getByText(/won!/)).toHaveCount(0);
+  await expect(late.getByText(sentence, { exact: true })).toHaveCount(0);
+});
+
+test('long reduced-motion previews survive resume and clear on a replacement hand', async (t) => {
+  const { join } = await circle(t);
+  const page = await join('Ari');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const prompt = 'The group chat went silent after someone suggested ____.';
+  const card = 'an unread terms of service agreement';
+  let id = 'original';
+  await page.route('**/v1/inbox', (route) =>
+    route.fulfill({
+      json: {
+        name: 'Ari',
+        invite: 'local',
+        stars: 0,
+        seats: [
+          {
+            id: 'mine',
+            owner: 'Ari',
+            mine: true,
+            turn: { kind: 'collect', count: 0, total: 2 },
+            prompt,
+          },
+          {
+            id,
+            owner: 'Bea',
+            mine: false,
+            prompt,
+            turn: {
+              kind: 'answer',
+              cards: [card, 'a tiny parade', 'free refills', 'a second breakfast'],
+            },
+          },
+          { id: 'waiting', owner: 'Cal', mine: false, turn: { kind: 'idle' } },
+        ],
+      },
+    }),
+  );
+  await refresh(page);
+  await button(page, card).click();
+  const preview = page.getByText(prompt.replace('____', card), { exact: true });
+  await expect(preview).toBeVisible();
+  await expect(preview.locator('..')).toHaveCSS('transform', 'none');
+  expect(await preview.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.evaluate(() => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+  const send = button(page, 'Send my card');
+  await expect(send).toBeEnabled();
+  await page.route('**/v1/moves', (route) =>
+    route.fulfill({ status: 409, json: { error: 'Round ended. Refresh your inbox.' } }),
+  );
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('Round ended');
+  await expect(page.getByText(/Waiting for the verdict/)).toHaveCount(0);
+  id = 'replacement';
+  await refresh(page);
+  await expect(preview).toHaveCount(0);
+  await expect(send).toBeDisabled();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('players can reconsider a pass and the judge can renew an unscored blank', async (t) => {
+  const { join } = await circle(t);
+  const judge = await join('Ari');
+  const invite = (await judge.getByText(/^Invite code/).innerText()).split('\n').at(-1);
+  const first = await join('Bea', invite);
+  await join('Cal', invite);
+  await refresh(judge);
+  await choices(judge).first().click();
+  await button(judge, 'Post my blank').click();
+  await expect(judge.getByText(/0 of 2 replies/)).toBeVisible();
+  await refresh(first);
+  await button(first, 'Pass this round').click();
+  await button(first, 'Keep playing').click();
+  await button(first, 'Pass this round').click();
+  await button(first, 'Confirm pass').click();
+  await expect(button(first, 'Pass this round')).toHaveCount(0);
+  await refresh(judge);
+  await button(judge, 'Deal fresh blanks').click();
+  await expect(choices(judge)).toHaveCount(3);
+  await expect(judge.getByText(/won!/)).toHaveCount(0);
+});
+
+test('solo tutorial plays both roles, survives reload, and returns to a real guest safely', async (t) => {
+  const { join, context } = await circle(t);
+  const practice = async (p: Page) => {
+    await button(p, /Practice with 2 bots/).click();
+    await expect(p.getByText(/SOLO PRACTICE/)).toBeVisible();
+    await expect(p.getByText(/^Invite code/)).toHaveCount(0);
+  };
+  const solo = await context.newPage();
+  await solo.goto('https://fillinmyblank.com/');
+  await button(solo, /How to play/).click();
+  await expect(solo.getByText('One judge per blank')).toBeVisible();
+  await practice(solo);
+  await expect(choices(solo)).toHaveCount(3);
+  await choices(solo).first().click();
+  await button(solo, 'Post my blank').click();
+  await expect(choices(solo)).toHaveCount(2);
+  await solo.reload();
+  await expect(choices(solo)).toHaveCount(2);
+  await choices(solo).first().click();
+  await button(solo, 'Crown a winner').click();
+  await expect(solo.getByText(/BOT won!/)).toBeVisible();
+  await button(solo, /Answer Pip/).click();
+  await expect(choices(solo)).toHaveCount(4);
+  await choices(solo).last().click();
+  await button(solo, 'Send my card').click();
+  await expect(solo.getByText(/won!/)).toBeVisible();
+  await button(solo, /Play Dot/).click();
+  await expect(choices(solo)).toHaveCount(4);
+  await button(solo, 'Exit practice').click();
+  await expect(solo.getByPlaceholder('Your nickname')).toBeVisible();
+  const friend = await join('Friend');
+  const before = await friend.getByText(/^Invite code/).innerText();
+  await practice(friend);
+  await friend.reload();
+  await button(friend, 'Exit practice').click();
+  await expect(friend.getByText(/^Invite code/)).toHaveText(before);
+  await expect(friend.getByText(/Friend ★ 0/)).toBeVisible();
 });

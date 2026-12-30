@@ -1,19 +1,19 @@
-import { enter, move } from '@fimb/contracts';
-import { advance, inbox, join, RuleError, type Random } from '@fimb/engine';
-import { Hono } from 'hono';
+import { enter, identifier, move } from '@fimb/contracts';
+import { RuleError } from '@fimb/engine';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import type { Store } from './store.ts';
+import { hash, json, secret, sessionDigest, social } from './social/router.ts';
+import { SocialError, view } from './social/model.ts';
+import { turn } from './social/turn.ts';
 
-const random: Random = {
-  id: () => crypto.randomUUID(),
-  index: (max) => Math.floor(Math.random() * max),
-};
-async function hash(token: string) {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-  return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('');
-}
-export function api(store?: Store, local = false) {
+export function api(
+  store?: Store,
+  local = false,
+  clock: () => number = Date.now,
+  invited?: readonly string[],
+) {
   const app = new Hono();
   app.use(
     '*',
@@ -24,46 +24,47 @@ export function api(store?: Store, local = false) {
     }),
   );
   app.get('/health', (c) => c.json({ ok: true }));
-  app.use('/v1/*', bodyLimit({ maxSize: 2048 }));
   app.use('/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (!store) return c.json({ error: 'Game storage unavailable' }, 503);
     await next();
   });
+  app.use('/v1/*', bodyLimit({ maxSize: 2048 }));
   app.onError((error, c) => {
+    if (error instanceof SocialError) return c.json({ error: error.message }, error.status);
     if (error instanceof RuleError) return c.json({ error: error.message }, 409);
     console.error('Request failed', error.name);
     return c.json({ error: 'Try again later' }, 500);
   });
+  if (!store) return app;
+  app.route('/v1', social(store, clock, invited));
   app.post('/v1/sessions', async (c) => {
-    const data = enter.safeParse(await c.req.json().catch(() => null));
+    const data = enter.safeParse(await json(c));
     if (!data.success) return c.json({ error: 'Check your name and invite code' }, 400);
-    const { name, invite } = data.data;
-    const token = random.id() + random.id();
-    const key = { invite: invite ?? random.id(), player: random.id(), digest: await hash(token) };
-    const ok = await store?.enter(key, !invite, (state) => join(state, key.player, name, random));
-    if (!ok) return c.json({ error: 'Unknown invite' }, 404);
+    const { name, invite, practice, title } = data.data;
+    const token = secret();
+    await store.enter(
+      { session: await hash(token), guest: { name, practice }, invite, title },
+      clock,
+    );
     return c.json({ token }, 201);
   });
   app.get('/v1/inbox', async (c) => {
-    const auth = c.req.header('Authorization');
-    const row = auth?.startsWith('Bearer ')
-      ? await store?.get(await hash(auth.slice(7)))
-      : undefined;
-    if (!row) return c.json({ error: 'Session not found' }, 401);
-    return c.json(inbox(row.circle, row.player, row.invite));
+    const row = await store.get(await sessionDigest(c));
+    return c.json(view(row, clock()));
   });
-  app.post('/v1/moves', async (c) => {
-    const data = move.safeParse(await c.req.json().catch(() => null));
-    if (!data.success) return c.json({ error: 'Invalid move' }, 400);
-    const auth = c.req.header('Authorization');
-    const row = auth?.startsWith('Bearer ')
-      ? await store?.get(await hash(auth.slice(7)), (state, actor) =>
-          advance(state, actor, data.data, random),
-        )
-      : undefined;
-    if (!row) return c.json({ error: 'Session not found' }, 401);
-    return c.json(inbox(row.circle, row.player, row.invite));
-  });
+  const play = async (c: Context) => {
+    const data = move.safeParse(await json(c));
+    const id = identifier.optional().safeParse(c.req.param('circleId'));
+    if (!data.success || !id.success) return c.json({ error: 'Invalid move' }, 400);
+    const row = await store.get(
+      await sessionDigest(c),
+      (row) => turn(row, data.data, clock()),
+      id.data,
+    );
+    return c.json(view(row, clock()));
+  };
+  app.post('/v1/moves', play);
+  app.post('/v1/games/:circleId/moves', play);
   return app;
 }

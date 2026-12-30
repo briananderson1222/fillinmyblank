@@ -1,0 +1,31 @@
+# Invite-only matching pilot
+
+Public admission is disabled. The feature ships unmounted. Guest circles and practice continue on their existing routes.
+
+## Integration
+
+1. Apply `apps/api/migrations/020_matching.sql` with the normal migration runner. The runtime role needs SELECT and UPDATE on `matching_pilot`. Protect the snapshot like the private circles table. It includes undrawn prompts, hands, party codes, stable IDs and safety records.
+2. Mount `matchingRouter({store: postgresMatching(pool), access, record})` from `apps/api/src/matching/index.ts` at `/v1/matching` inside the authenticated API. Reuse the existing Node pool or the Worker request's one-connection pool. Use `memoryMatching()` for local work.
+3. Implement `access(token, client)` as a read-only lookup of a valid human social session. Return undefined for missing, expired, revoked or practice sessions. Return the stable `actor`, the full `invited` array of up to 32 eligible tester IDs, a synchronous `blocked(a,b)` predicate over preloaded social blocks, and the server-side `queue` setting. Use the same complete roster on every request. Omitted players lose their seats on cleanup. Load policy and session together using the supplied SQL client. The check can run twice on a refresh that encounters expired state. Do no external I/O here.
+4. Leave `queue` unset for closed quick play. Set it to `available` only for the test window. Set it to `paused` to stop admission, new posts and refills while allowing in-flight moves and exits. Both private parties and quick play require explicit cohort membership in every mode. A party code alone grants no access. Keep invitation management outside the app.
+5. Supply `record(events, client)` to insert human answered, judged and won facts into the transactional outbox. Use event IDs for deduplication, and deliver after commit. A failed insert rolls back the move. No facts are emitted for a deal containing any bot. Omitting the hook leaves rewards and activity disconnected.
+
+Use bearer-authenticated GET for a fresh MatchingView and POST with a MatchingCommand for the updated page. Pass `?cursor=` with the previous page's nextCursor to continue. A stale cursor falls back to the start. Keep the code in the POST body. Mount MatchingLobby from `apps/game/src/matching/index.tsx` in the scrolling home surface, keyed by identity. Supply the view, pending flag, feedback, refresh(cursor), send(command) and open(game). Invalidate old requests on session switches, consume the mutation response and offer manual refresh after a 409. Use MatchSafety beside the game, separate from anonymous answers. Show the bot roster throughout play. Each MatchGame is a HomeGame with an empty legacy invite. Allow a quick judge to post even before two responders are available.
+
+For shared navigation, `matchingService(options)(token, command?)` returns the authorized games before pagination. Route matching moves using `{kind:'move',circleId,move}` and select the updated game's inbox. A pass or cancellation can remove the game entirely, so refresh the lobby if the selected ID disappeared. Preserve the matching metadata when presenting quick play. Match only by circle ID, never by invitation.
+
+## Behavior and limits
+
+One opt-in creates one quick judge seat for seven days. Repeating it keeps the original expiry and bot choice. Leave and opt in again to change consent. A selected blank waits up to 24 hours for two compatible respondents. Waiting blanks get first access in posting order, with lighter workloads preferred and opt-in order breaking ties. Only consenting players share a deal with computer replies. Pip and Dot play from the real deck and appear separately from the human count.
+
+A player may also join one private party of up to eight for 24 hours. Only the host sees the 12-character code. Host exit closes the party. Guests arriving after a post wait for the next deal. The ten-game answering limit includes quick and party rounds through verdict, pass or expiry. Existing friend circles and practice are independent. Membership and block changes cancel affected hands. No timers run in the background. The next request processes expiry and backfills open slots.
+
+Block and report require current shared membership and an opaque room-specific member reference. Blocks apply both ways inside matching. Reports store the most recent category, timestamp and room ID per reporter and target. They do not automatically block. They remain private for manual review. Social blocks are also checked on each operation. Matching-local blocks and reports need reconciliation with the shared safety system before expansion.
+
+## Cost and launch boundary
+
+The pilot serializes changes on one PostgreSQL row. A normal refresh reads one matching statement. A write takes four including BEGIN and COMMIT. A refresh that needs cleanup can take five. Add the actual session, graph and outbox queries to these numbers at integration. With 32 testers doing 20 moves and 20 reads each per day, the baseline is 1,280 requests and about 3,200 matching statements before adapters, extra pages and retries. No new service, idle connection, scheduled wake-up or paid plan is required. Keep the combined pilot below $5 per month.
+
+In local PostgreSQL 17, a synthetic 32-person fixture with 32 posted quick blanks and four full parties with every blank posted occupied about 43 KB compressed and 99 KB as JSON text before safety records. The locking lookup used the singleton primary key and returned one row. This design transfers and rewrites the whole snapshot. Keep a fixed cohort and retire its private data under an approved retention policy.
+
+Before wider matching, review abuse and privacy controls, rate-limit admissions and code guesses, provide staffed report review, integrate shared blocking and account deletion, and test revocation and recovery. Replace the singleton with partitioned admission and indexed membership storage before lifting the cohort cap. Repeat concurrent and restore tests, measure combined bundle and response sizes, hosted CPU, pool suspension, query traffic and spend, and verify accessibility on devices. Require explicit approval before opening public access. No runtime flag in this module enables it.

@@ -1,0 +1,225 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import type { Move } from '@fimb/contracts';
+import {
+  enter,
+  Expired,
+  homePage,
+  joinGroup,
+  load,
+  loadHome,
+  onExpired,
+  practice,
+  readGuest,
+  request,
+  saveGuest,
+  submit,
+} from '../client';
+import { createInboxCache } from '../inbox-cache';
+import { type Snapshot, updateGame } from './feed';
+
+type Guest = { token: string; solo: boolean; view?: Snapshot };
+
+// Membership changes, reads and practice switches are exclusive. Moves in different
+// groups can overlap. Each response belongs to the guest and circle that sent it.
+export function useSession() {
+  const [cache] = useState(() => createInboxCache<Snapshot>());
+  const current = useRef<Guest | undefined>(undefined);
+  const [guest, setGuest] = useState<Guest>();
+  const [error, setError] = useState('');
+  const [operation, setOperation] = useState<string>();
+  const exclusive = useRef(false);
+  const moves = useRef(new Map<string, string>());
+  const [pending, setPending] = useState(new Map<string, string>());
+  const pages = useRef<string[]>([]);
+
+  const publish = useCallback((next?: Guest) => {
+    current.current = next;
+    setGuest(next);
+  }, []);
+
+  const fail = useCallback(
+    async (error: unknown) => {
+      if (error instanceof Expired) {
+        const solo = current.current?.solo;
+        cache.clear();
+        publish();
+        pages.current = [];
+        moves.current = new Map();
+        setPending(new Map());
+        await saveGuest(null, solo);
+      }
+      setError(error instanceof Error ? error.message : 'Please try again.');
+    },
+    [cache, publish],
+  );
+
+  useEffect(
+    () =>
+      onExpired((token) => {
+        if (current.current?.token === token && !exclusive.current && !moves.current.size)
+          void fail(new Expired('This guest session ended.'));
+      }),
+    [fail],
+  );
+  const run = useCallback(
+    async (job: () => Promise<void>, kind = 'refresh') => {
+      if (exclusive.current || moves.current.size) return;
+      exclusive.current = true;
+      setOperation(kind);
+      setError('');
+      try {
+        await job();
+      } catch (error) {
+        await fail(error);
+      } finally {
+        exclusive.current = false;
+        setOperation(undefined);
+      }
+    },
+    [fail],
+  );
+
+  const lastVisit = useRef(0);
+  const restore = useCallback(
+    async (force: boolean, cursors: string[]) => {
+      const solo = await readGuest(true);
+      const token = solo ?? (await readGuest());
+      if (!token) {
+        publish();
+        cache.clear();
+        pages.current = [];
+        return;
+      }
+      const previous = current.current;
+      if (previous?.token !== token) {
+        cursors = [];
+        publish({ token, solo: !!solo });
+      }
+      const cursor = cursors.at(-1);
+      const legacy = previous?.token === token && previous.view && !('games' in previous.view);
+      const home = previous?.token === token && previous.view && 'games' in previous.view;
+      const view = await cache.read(
+        token,
+        () => (solo || legacy ? load(token) : home ? homePage(token, cursor) : loadHome(token)),
+        force,
+      );
+      publish({ token, solo: !!solo, view });
+      if (
+        'games' in view &&
+        view.pilot &&
+        (previous?.token !== token || (!force && Date.now() - lastVisit.current >= 900000))
+      ) {
+        lastVisit.current = Date.now();
+        void request('activity/visit', token, {}).catch(() => {
+          /* Visits never block play. */
+        });
+      }
+      pages.current = cursors;
+    },
+    [cache, publish],
+  );
+
+  const refresh = useCallback(
+    (force = false) => run(() => restore(force, pages.current)),
+    [run, restore],
+  );
+  useEffect(() => {
+    refresh();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => subscription.remove();
+  }, [refresh]);
+  useEffect(() => () => cache.clear(), [cache]);
+
+  const start = (name: string, invite?: string) =>
+    run(async () => {
+      const session = await enter(name, invite);
+      await saveGuest(session.token);
+      await restore(true, []);
+    });
+  const join = (invite: string, joined: () => void) =>
+    run(async () => {
+      if (!guest || guest.solo || guest.token !== current.current?.token) return;
+      await joinGroup(guest.token, invite);
+      joined();
+      await restore(true, []);
+    }, 'join');
+  const soloGame = () =>
+    run(async () => {
+      const session = await practice();
+      await saveGuest(session.token, true);
+      await restore(true, []);
+    }, 'practice');
+  const exitPractice = () =>
+    run(async () => {
+      await saveGuest(null, true);
+      await restore(true, []);
+    });
+
+  async function play(move: Move, circleId?: string) {
+    if (!guest || guest.token !== current.current?.token) return;
+    const { token } = guest;
+    if (circleId === undefined) {
+      return run(async () => {
+        const view = await submit(token, move);
+        await cache.accept(token, view);
+        publish({ ...guest, view });
+      }, move.seat);
+    }
+    const inflight = moves.current;
+    if (exclusive.current || inflight.has(circleId)) return;
+    inflight.set(circleId, move.seat);
+    setPending(new Map(inflight));
+    setError('');
+    try {
+      const inbox = await submit(token, move, circleId);
+      const latest = current.current?.view;
+      if (moves.current !== inflight || !latest || !('games' in latest)) return;
+      const view = updateGame(latest, circleId, inbox);
+      publish({ ...guest, view });
+      await cache.accept(token, view, true);
+    } catch (error) {
+      if (moves.current === inflight) await fail(error);
+    } finally {
+      inflight.delete(circleId);
+      if (moves.current === inflight) setPending(new Map(inflight));
+    }
+  }
+
+  return {
+    guest,
+    error,
+    operation,
+    pending,
+    busy: !!operation || pending.size > 0,
+    recover: (code: string) =>
+      run(async () => {
+        const { token } = await request<{ token: string }>('sessions/recover', undefined, { code });
+        await saveGuest(token);
+        await restore(true, []);
+      }, 'recover'),
+    edit: (
+      path: string,
+      body?: unknown,
+      method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
+      done?: () => void,
+    ) =>
+      run(async () => {
+        if (!guest || guest.solo || guest.token !== current.current?.token) return;
+        await request(path, guest.token, body, method);
+        done?.();
+        await restore(true, []);
+      }, 'edit'),
+    start,
+    join,
+    soloGame,
+    exitPractice,
+    refresh,
+    play,
+    previous: pages.current.length > 0,
+    page: (cursor?: string) =>
+      run(() => restore(true, cursor ? [...pages.current, cursor] : pages.current.slice(0, -1))),
+  };
+}

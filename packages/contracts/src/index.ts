@@ -1,15 +1,20 @@
 import { z } from 'zod';
 
-const name = z
-  .string()
-  .trim()
-  .min(1)
-  .max(20)
-  .regex(/^[\p{L}\p{M}\p{N} .'-]+$/u);
-export const enter = z.strictObject({ name, invite: z.uuid().optional() });
+import { nickname as name, identifier, groupCreate } from './social.ts';
+export * from './social.ts';
+export const enter = z
+  .strictObject({
+    name,
+    invite: identifier.optional(),
+    practice: z.literal(true).optional(),
+    title: groupCreate.shape.title.optional(),
+  })
+  .refine((input) => [input.practice, input.invite, input.title].filter(Boolean).length <= 1);
 export const move = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('post'), seat: z.uuid(), index: z.int().min(0).max(2) }),
   z.strictObject({ kind: z.literal('play'), seat: z.uuid(), index: z.int().min(0).max(3) }),
+  z.strictObject({ kind: z.literal('pass'), seat: z.uuid() }),
+  z.strictObject({ kind: z.literal('renew'), seat: z.uuid() }),
   z.strictObject({ kind: z.literal('crown'), seat: z.uuid(), answer: z.uuid() }),
 ]);
 export type Move = z.infer<typeof move>;
@@ -20,9 +25,12 @@ export type Turn =
   | { kind: 'judge'; answers: { id: string; card: string }[] }
   | { kind: 'answer'; cards: string[] }
   | { kind: 'sent'; card: string }
+  | { kind: 'passed' }
+  | { kind: 'expired' }
   | { kind: 'idle' };
 
 export interface Inbox {
+  practice?: { scores: { name: string; stars: number; bot: boolean }[] };
   invite: string;
   name: string;
   stars: number;
@@ -31,3 +39,37 @@ export interface Inbox {
 export interface Session {
   token: string;
 }
+export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+
+export type { ProfileRewards, RewardChallenge, SeasonRankings } from './progression/index.ts';
+export {
+  shopCommand,
+  shopCircle,
+  type ShopCommand,
+  type ShopBadge,
+  type ShopView,
+  type GroupPacks,
+} from './shop.ts';
+export * from './highlights/index.ts';
+export {
+  dailyCalendar,
+  type DailyPack,
+  dailyMove,
+  type DailyMove,
+  type DailyFeed,
+  type DailyRound,
+  type DailyTurn,
+  type DailyCard,
+} from './daily/index.ts';
+export {
+  matchingCommand,
+  type MatchingCommand,
+  type MatchingView,
+  type MatchGame,
+} from './matching/index.ts';
+export {
+  notificationPreferences,
+  type NotificationPreferences,
+  type ActivityItem,
+  type ActivityFeed,
+} from './activity.ts';

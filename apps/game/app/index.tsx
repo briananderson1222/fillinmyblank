@@ -1,227 +1,42 @@
-import { createInboxCache } from '../src/inbox-cache';
-import { useCallback, useEffect, useState, useRef } from 'react';
-import {
-  AccessibilityInfo,
-  Animated,
-  AppState,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { type ComponentRef, useCallback, useEffect, useState, useRef } from 'react';
+import { ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { Inbox, Move } from '@fimb/contracts';
-import { enter, load, submit, readGuest, saveGuest, Expired } from '../src/client';
+import { Guide, PracticeGuide } from '../src/guide';
 import { Crown } from '../src/crown';
-
-const ink = '#142736',
-  mint = '#63ebc1',
-  gold = '#ffce46',
-  paper = '#fff9eb';
-function Button({
-  title,
-  act,
-  disabled = false,
-  color = mint,
-}: {
-  title: string;
-  act: () => void;
-  disabled?: boolean;
-  color?: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={act}
-      style={({ pressed }) => [
-        s.button,
-        {
-          backgroundColor: color,
-          opacity: disabled ? 0.55 : 1,
-          transform: [{ translateY: pressed ? 3 : 0 }],
-        },
-      ]}
-    >
-      <Text style={s.label}>{title}</Text>
-    </Pressable>
-  );
-}
-
-function Seat({
-  seat,
-  ready,
-  play,
-  busy,
-}: {
-  seat: Inbox['seats'][number];
-  ready: boolean;
-  play: (m: Move) => void;
-  busy: boolean;
-}) {
-  const { turn, id, mine, last } = seat;
-  const choices =
-    turn.kind === 'choose'
-      ? turn.prompts
-      : turn.kind === 'answer'
-        ? turn.cards
-        : turn.kind === 'judge'
-          ? turn.answers.map((a) => a.card)
-          : [];
-  const [pick, setPick] = useState<number>();
-  const pressed = pick !== undefined;
-  const motion = useRef(new Animated.Value(1)).current;
-  useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (!reduce && active) {
-        motion.setValue(0);
-        Animated.spring(motion, {
-          toValue: 1,
-          useNativeDriver: Platform.OS !== 'web',
-          friction: 6,
-        }).start();
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [motion]);
-  const send = () => {
-    if (pick === undefined) return;
-    if (turn.kind === 'judge') play({ kind: 'crown', seat: id, answer: turn.answers[pick].id });
-    else play({ kind: turn.kind === 'choose' ? 'post' : 'play', seat: id, index: pick });
-  };
-  return (
-    <Animated.View
-      style={[
-        s.seat,
-        {
-          backgroundColor: mine ? mint : paper,
-          transform: [
-            { translateY: motion.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
-          ],
-        },
-      ]}
-    >
-      <Text style={s.kicker}>{mine ? '★   YOUR BLANK' : `${seat.owner}’s blank`}</Text>
-      {last && (
-        <View style={s.result}>
-          <Text style={s.kicker}>{last.winner} WON</Text>
-          <Text style={s.label}>{last.prompt.replace('____', last.card)}</Text>
-        </View>
-      )}
-      {mine && turn.kind === 'choose' && (
-        <Text style={s.h2}>{ready ? 'Pick a blank' : 'Invite two friends'}</Text>
-      )}
-      {seat.prompt && (
-        <Text style={s.h2}>{seat.prompt.replace('____', pressed ? choices[pick] : '____')}</Text>
-      )}
-      {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
-      {turn.kind === 'collect' && (
-        <Text style={s.body}>
-          {turn.count} of {turn.total} replies in. Come back later to judge.
-        </Text>
-      )}
-      {turn.kind === 'sent' && (
-        <Text style={s.body}>You played “{turn.card}”. Waiting for the verdict.</Text>
-      )}
-      {ready &&
-        choices.map((title, index) => (
-          <Button
-            key={turn.kind === 'judge' ? turn.answers[index].id : title}
-            title={title}
-            color={pick === index ? gold : '#ffffff'}
-            act={() => setPick(index)}
-            disabled={busy}
-          />
-        ))}
-      {ready && choices.length > 0 && (
-        <Button
-          title={
-            turn.kind === 'choose'
-              ? 'Post my blank'
-              : turn.kind === 'judge'
-                ? 'Crown a winner'
-                : 'Send my card'
-          }
-          color={gold}
-          disabled={busy || !pressed}
-          act={send}
-        />
-      )}
-    </Animated.View>
-  );
-}
+import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
+import { Button, SeatPanel, s } from '../src/home/play';
+import { Dashboard } from '../src/home/dashboard';
+import { useSession } from '../src/home/use-session';
 
 export default function Home() {
-  const [token, setToken] = useState<string | null>(null);
-  const [box, setBox] = useState<Inbox>();
+  const [code, setCode] = useState('');
+  const [game, setGame] = useState(0);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const session = useSession();
+  const { guest, error, operation, busy, refresh, soloGame, exitPractice } = session;
+  const view = guest?.view;
+  const box = view && !('games' in view) ? view : undefined;
   const [name, setName] = useState(''),
     [invite, setInvite] = useState('');
-  const [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
-  const [cache] = useState(createInboxCache);
-  useEffect(() => () => cache.clear(), [cache]);
-  const pending = useRef(false);
-  const run = useCallback(
-    async (job: () => Promise<void>) => {
-      if (pending.current) return;
-      pending.current = true;
-      setBusy(true);
-      setError('');
-      try {
-        await job();
-      } catch (e) {
-        if (e instanceof Expired) {
-          cache.clear();
-          setToken(null);
-          setBox(undefined);
-          await saveGuest(null);
-        }
-        setError(e instanceof Error ? e.message : 'Please try again.');
-      } finally {
-        pending.current = false;
-        setBusy(false);
-      }
-    },
-    [cache],
-  );
-  const refresh = useCallback(
-    (force = false) =>
-      run(async () => {
-        const guest = await readGuest();
-        if (guest) {
-          setToken(guest);
-          setBox(await cache.read(guest, () => load(guest), force));
-        }
-      }),
-    [run, cache],
-  );
+  const reduce = useReducedMotion();
+  const top = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
   useEffect(() => {
-    refresh();
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh();
-    });
-    return () => subscription.remove();
-  }, [refresh]);
-  const start = () =>
-    run(async () => {
-      const session = await enter(name.trim(), invite.trim() || undefined);
-      setToken(session.token);
-      await saveGuest(session.token);
-      setBox(await cache.read(session.token, () => load(session.token)));
-    });
+    if (!guest?.solo) setGame(0);
+    if (guest?.solo === false) {
+      setCode('');
+      setName('');
+      setInvite('');
+    }
+    top();
+  }, [guest?.solo, top]);
+  const start = () => session.start(name.trim(), invite.trim() || undefined);
   return (
     <SafeAreaView style={s.screen}>
-      <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scroll} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
         <Text style={s.logo}>
           FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
         </Text>
-        {!token && (
+        {!guest && (
           <>
             <View
               style={[
@@ -234,9 +49,16 @@ export default function Home() {
               </Text>
               <Crown />
             </View>
-            <Text style={s.light}>
-              Start a private game or paste an invite. You’ll need at least three players.
+            <Button
+              title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+              act={soloGame}
+              disabled={busy}
+            />
+            <Text style={[s.light, { textAlign: 'center' }]}>
+              No signup. Take a turn as judge and play both bots’ blanks.
             </Text>
+            <Guide />
+            <Text style={[s.kicker, { color: gold }]}>PLAY WITH FRIENDS / 3–8 PLAYERS</Text>
             <TextInput
               style={s.field}
               placeholder="Your nickname"
@@ -262,8 +84,24 @@ export default function Home() {
               color={gold}
             />
             <Text style={s.light}>
-              Guest preview · Keep this tab open. A lost guest session can’t be recovered.
+              Save a private recovery code from Profile &amp; invites to return on another device.
             </Text>
+            <TextInput
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={code}
+              onChangeText={setCode}
+              placeholder="One-time recovery code"
+              accessibilityLabel="One-time recovery code"
+              style={s.field}
+            />
+            <Button
+              color={paper}
+              disabled={busy || !code.trim()}
+              title="Recover profile"
+              act={() => session.recover(code.trim())}
+            />
           </>
         )}
         {error ? (
@@ -271,76 +109,73 @@ export default function Home() {
             {error}
           </Text>
         ) : null}
-        {token && (
+        {guest && view && 'games' in view && (
+          <Dashboard
+            key={view.profile.id}
+            session={session}
+            feed={view}
+            token={guest.token}
+            reduce={reduce}
+            top={top}
+          />
+        )}
+        {guest && (!view || (box && !box.practice)) && (
           <Button
-            title={busy ? 'Refreshing…' : 'Refresh games'}
+            title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
             act={() => refresh(true)}
             disabled={busy}
           />
         )}
+        {guest?.solo && !view && (
+          <Button title="Exit practice" act={exitPractice} disabled={busy} color={paper} />
+        )}
         {box && (
           <>
-            <Text style={s.light}>
-              {box.name} ★ {box.stars} · {box.seats.length} players
-            </Text>
-            <Text selectable style={s.light}>
-              Invite code{'\n'}
-              {box.invite}
-            </Text>
-            {[...box.seats]
+            {box.practice ? (
+              <PracticeGuide box={box} index={game} select={setGame} />
+            ) : (
+              <>
+                <Text style={s.light}>
+                  {box.name} ★ {box.stars} · {box.seats.length} players
+                </Text>
+                <Text selectable style={s.light}>
+                  Invite code{'\n'}
+                  {box.invite}
+                </Text>
+                <Button
+                  title="Practice with 2 bots →"
+                  act={soloGame}
+                  disabled={busy}
+                  color={gold}
+                />
+              </>
+            )}
+            {(box.practice ? [box.seats[game]] : [...box.seats])
               .sort((a, b) => Number(b.mine) - Number(a.mine))
               .map((seat) => (
-                <Seat
-                  key={seat.id + seat.turn.kind}
-                  seat={seat}
-                  ready={box.seats.length >= 3}
-                  busy={busy}
-                  play={(m) =>
-                    run(async () => {
-                      if (!token) return;
-                      try {
-                        const result = await submit(token, m);
-                        await cache.accept(token, result);
-                        setBox(result);
-                      } catch (e) {
-                        cache.clear();
-                        throw e;
-                      }
-                    })
+                <SeatPanel
+                  key={seat.owner}
+                  seat={
+                    box.practice && seat.last?.winner === box.name
+                      ? { ...seat, last: { ...seat.last, winner: 'You' } }
+                      : seat
                   }
+                  ready={box.seats.length >= 3}
+                  pending={operation}
+                  reduce={reduce}
+                  play={async (move) => {
+                    await session.play(move);
+                    if (box.practice) scroll.current?.scrollTo({ y: 0, animated: !reduce });
+                  }}
                 />
               ))}
+            <Guide />
+            {box.practice && (
+              <Button title="Exit practice" act={exitPractice} disabled={busy} color={paper} />
+            )}
           </>
         )}
       </ScrollView>
     </SafeAreaView>
   );
 }
-const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: ink },
-  page: {
-    width: '100%',
-    maxWidth: 490,
-    alignSelf: 'center',
-    padding: 21,
-    gap: 16,
-    paddingBottom: 64,
-  },
-  logo: { fontFamily: 'Slab', fontSize: 26, color: paper, marginVertical: 18, textAlign: 'center' },
-  h2: { fontFamily: 'Slab', fontSize: 22, color: ink, lineHeight: 32 },
-  kicker: { fontSize: 13, fontWeight: '900', color: ink, letterSpacing: 1 },
-  body: { color: ink, fontSize: 16, lineHeight: 23 },
-  light: { color: paper, fontSize: 15, lineHeight: 22 },
-  label: { fontSize: 16, fontWeight: '800', color: ink },
-  seat: { borderRadius: 20, padding: 18, gap: 14 },
-  result: { backgroundColor: gold, borderRadius: 12, padding: 14, gap: 8 },
-  field: { backgroundColor: paper, borderRadius: 13, color: ink, padding: 16, fontSize: 16 },
-  button: {
-    borderWidth: 2,
-    borderColor: ink,
-    padding: 14,
-    borderRadius: 14,
-    borderBottomWidth: 5,
-    minHeight: 52,
-  },
-});

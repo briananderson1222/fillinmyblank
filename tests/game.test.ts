@@ -1,16 +1,13 @@
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
-import { Miniflare } from 'miniflare';
+import { bundledWorker, type Dispatch } from './pilot-fixture.ts';
 import type { Inbox, Session } from '@fimb/contracts';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import worker from '../apps/api/src/worker.ts';
-
-type Dispatch = (req: Request) => Promise<Response>;
 
 async function round(dispatch: Dispatch) {
   const request = async (path: string, token?: string, payload?: unknown) => {
@@ -37,11 +34,47 @@ async function round(dispatch: Dispatch) {
   }
   assert.equal((await request('inbox')).status, 401);
   assert.equal((await request('sessions', undefined, { name: ' ' })).status, 400);
+  const practice = await request('sessions', undefined, { name: 'Player', practice: true });
+  assert.equal(practice.status, 201);
+  const solo = ((await practice.json()) as Session).token;
+  const opening = await read(solo);
+  assert.equal(opening.invite, '');
+  assert.deepEqual(
+    opening.practice?.scores.map((s) => s.bot),
+    [false, true, true],
+  );
+  const own = opening.seats[0];
+  const postSolo = { kind: 'post', seat: own.id, index: 0 };
+  assert.equal((await request('moves', solo, postSolo)).status, 200);
+  const ballot = (await read(solo)).seats[0].turn;
+  assert.ok(ballot.kind === 'judge');
+  assert.equal(ballot.answers.length, 2);
+  for (const answer of ballot.answers) assert.deepEqual(Object.keys(answer).sort(), ['card', 'id']);
+  const botSeat = opening.seats[1].id;
+  const answerBot = { kind: 'play', seat: botSeat, index: 2 };
+  const races = await Promise.all([
+    request('moves', solo, answerBot),
+    request('moves', solo, answerBot),
+  ]);
+  assert.deepEqual(races.map((r) => r.status).sort(), [200, 409]);
+  const played = await read(solo);
+  assert.equal(
+    played.practice?.scores.reduce((n, s) => n + s.stars, 0),
+    1,
+  );
+  assert.equal(played.seats[1].turn.kind, 'answer');
+  assert.notEqual(played.seats[1].id, botSeat);
+  assert.deepEqual(played.seats[0].turn, ballot);
   const owner = await create('Ari');
   const {
     invite,
     seats: [{ id: seat }],
   } = await read(owner);
+  assert.equal(
+    (await request('sessions', undefined, { name: 'Fake', practice: true, invite })).status,
+    400,
+  );
+  assert.equal((await read(owner)).practice, undefined);
   const post = { kind: 'post', seat, index: 0 };
   assert.equal((await request('moves', owner, post)).status, 409);
   const [b, c] = await Promise.all([create('Bea', invite), create('Cal', invite)]);
@@ -80,7 +113,25 @@ async function round(dispatch: Dispatch) {
   assert.equal(next?.turn.kind, 'choose');
   assert.notEqual(next?.id, seat);
   assert.equal(next?.last?.card, judge.answers[0].card);
+  for (const guest of [b, c]) {
+    const result: Inbox['seats'][number]['last'] = (await read(guest)).seats.find(
+      (s) => s.id === next.id,
+    )?.last;
+    assert.deepEqual(result, next.last);
+    assert.deepEqual(Object.keys(result ?? {}).sort(), ['card', 'prompt', 'winner']);
+  }
+  const outsider = (await read(late)).seats.find((s) => s.id === next.id);
+  assert.ok(outsider && !('last' in outsider));
   assert.equal((await read(b)).stars + (await read(c)).stars, 1);
+  const pass = { kind: 'pass', seat: other.id };
+  assert.equal((await request('moves', owner, pass)).status, 200);
+  assert.equal((await request('moves', owner, pass)).status, 409);
+  assert.equal((await read(b)).seats.find((s) => s.mine)?.turn.kind, 'expired');
+  const renew = { kind: 'renew', seat: other.id };
+  assert.equal((await request('moves', owner, renew)).status, 409);
+  assert.equal((await request('moves', b, renew)).status, 200);
+  assert.equal((await request('moves', b, renew)).status, 409);
+  assert.equal((await read(b)).seats.find((s) => s.mine)?.turn.kind, 'choose');
 }
 test('guest round, privacy, parallel games and retries in memory', async () => {
   const app = api(new Memory());
@@ -102,40 +153,6 @@ test(
     await migrate(pool);
     const app = api(postgres(pool));
     await round(async (req) => app.fetch(req));
-    const mf = new Miniflare({
-      workers: [
-        {
-          config: {
-            name: 'fimb-test',
-            compatibilityDate: '2026-06-01',
-            compatibilityFlags: ['nodejs_compat'],
-            manifest: {
-              mainModule: 'worker.js',
-              modules: {
-                'worker.js': {
-                  type: 'esm',
-                  contents: readFileSync('apps/api/dist/worker.js', 'utf8'),
-                },
-              },
-            },
-            env: {
-              HYPERDRIVE: { type: 'hyperdrive', id: 'HYPERDRIVE', dev: { connectionString } },
-            },
-          },
-        },
-      ],
-    });
-    t.after(() => mf.dispose());
-    await round(async (req) => {
-      const response = await mf.dispatchFetch(req.url, {
-        method: req.method,
-        headers: Object.fromEntries(req.headers),
-        body: req.body ? await req.text() : undefined,
-      });
-      return new Response(await response.text(), {
-        headers: Object.fromEntries(response.headers),
-        status: response.status,
-      });
-    });
+    await round(bundledWorker(t, connectionString));
   },
 );

@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server';
 import { connect } from './pool.ts';
 import { api } from './http.ts';
-import { postgres } from './postgres.ts';
+import { pilot } from './pilot.ts';
 import { Memory } from './store.ts';
 
 const connectionString = process.env.DATABASE_URL;
@@ -10,7 +10,16 @@ if (!local && !connectionString) throw new Error('Production requires DATABASE_U
 const pool = connectionString
   ? connect(connectionString, Number(process.env.DB_POOL_MAX ?? 4))
   : undefined;
-const app = api(pool ? postgres(pool) : new Memory(), local);
+const app = pool
+  ? pilot(
+      pool,
+      {
+        MATCHING_PLAYERS: process.env.MATCHING_PLAYERS,
+        MATCHING_QUEUE: process.env.MATCHING_QUEUE,
+      },
+      local,
+    )
+  : api(new Memory(), local);
 const server = serve(
   {
     fetch: app.fetch,
