@@ -14,3 +14,8 @@ apps/game/ios/
 apps/game/android/
 dist-native/
 release/
+google-services.json
+GoogleService-Info.plist
+*.p8
+*.p12
+*.mobileprovision

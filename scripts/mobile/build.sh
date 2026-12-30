@@ -7,7 +7,7 @@ case "${1:-}" in
   ios|android) platform=$1 ;;
   *) echo "Usage: scripts/mobile/build.sh android|ios" >&2; exit 2 ;;
 esac
-export EXPO_NO_TELEMETRY=1 EXPO_NO_DOTENV=1 COCOAPODS_DISABLE_STATS=true CI=1
+export FIMB_BUILD_PLATFORM="$platform" EXPO_NO_TELEMETRY=1 EXPO_NO_DOTENV=1 COCOAPODS_DISABLE_STATS=true CI=1
 cd "$root/apps/game"
 node "$scripts/prepare.mjs"
 if [[ -e $platform || -L $platform ]]; then
@@ -39,6 +39,7 @@ if [[ $platform == android ]]; then
   cp "$aab" "$dest/game.aab"
 else
   cd ios
+  [[ $(plutil -extract aps-environment raw FillinmyBlank/FillinmyBlank.entitlements) == production ]]
   cp "$scripts/Podfile.lock" .
   pod install --deployment
   xcodebuild -workspace FillinmyBlank.xcworkspace -scheme FillinmyBlank -configuration Release \
