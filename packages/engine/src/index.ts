@@ -6,6 +6,7 @@ type Entry = {
   player: string;
   cards: string[];
   passed?: boolean;
+  departed?: string;
   answer?: { id: string; card: string };
 };
 type Seat = {
@@ -91,7 +92,7 @@ export function advance(state: Circle, actor: string, move: Move, random: Random
   if (stage === 'expired' || move.kind === 'renew')
     throw new RuleError('Round unavailable. Refresh your games.');
   if (move.kind === 'play' || move.kind === 'pass') {
-    const entry = seat.entries.find((e) => e.player === actor);
+    const entry = seat.entries.find((e) => e.player === actor && !e.departed);
     if (stage !== 'collect' || !entry || entry.answer || entry.passed)
       throw new RuleError('Round changed. Refresh your games.');
     if (move.kind === 'pass') entry.passed = true;
@@ -118,11 +119,15 @@ export function advance(state: Circle, actor: string, move: Move, random: Random
   }
   const winning = seat.entries.find((e) => e.answer?.id === move.answer);
   const player = state.players.find((p) => p.id === winning?.player);
-  if (stage !== 'judge' || !seat.prompt || !winning?.answer || !player)
+  const winner = winning?.departed ?? player?.name;
+  if (stage !== 'judge' || !seat.prompt || !winning?.answer || !winner)
     throw new RuleError('Verdict unavailable');
-  player.stars++;
-  const last = { winner: player.name, prompt: seat.prompt, card: winning.answer.card };
-  const lastAudience = [seat.owner, ...seat.entries.map((entry) => entry.player)];
+  if (player && !winning.departed) player.stars++;
+  const last = { winner, prompt: seat.prompt, card: winning.answer.card };
+  const lastAudience = [
+    seat.owner,
+    ...seat.entries.filter((entry) => !entry.departed).map((entry) => entry.player),
+  ];
   state.seats[state.seats.indexOf(seat)] = {
     ...fresh(actor, random, seat.prompt),
     last,
@@ -142,7 +147,7 @@ function turn(seat: Seat, actor: string, now: number): Turn {
       total: seat.entries.filter((entry) => !entry.passed).length,
     };
   }
-  const entry = seat.entries.find((e) => e.player === actor);
+  const entry = seat.entries.find((e) => e.player === actor && !e.departed);
   if (!entry || (stage === 'judge' && !entry.answer)) return { kind: 'idle' };
   if (entry.passed) return { kind: 'passed' };
   return entry.answer
@@ -256,3 +261,5 @@ export function playTurn(state: Circle, actor: string, move: Move, random: Rando
   advance(state, actor, move, random, state.bots ? 0 : now);
   if (state.bots) playBots(state, random);
 }
+
+export { leave } from './leave.ts';

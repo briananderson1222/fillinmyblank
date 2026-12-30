@@ -1,58 +1,280 @@
-import { type Circle, empty } from '@fimb/engine';
-import { eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { pgTable, uuid, text, jsonb } from 'drizzle-orm/pg-core';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import type { GameEvent } from './events.ts';
 import type { Store } from './store.ts';
+import {
+  type Actor,
+  type Group,
+  type Membership,
+  type Relation,
+  admit,
+  authenticated,
+  changeGroup,
+  contacts,
+  feed,
+  human,
+  info,
+  missing,
+  newGroup,
+  random,
+  transition,
+} from './social/model.ts';
 
-const circles = pgTable('circles', {
-  invite: uuid().primaryKey(),
-  state: jsonb().$type<Circle>().notNull(),
-});
-const sessions = pgTable('sessions', {
-  digest: text().primaryKey(),
-  player: uuid().notNull(),
-  invite: uuid().notNull(),
-});
+export type RecordEvents = (tx: PoolClient, facts: GameEvent[]) => Promise<void>;
+const fields = 'c.id,c.title,c.mode,c.state AS circle,c.invite,c.expires::float8 AS expires';
+const actorSql =
+  'SELECT p.id,p.name,p.requests,p.practice FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1';
 
-export function postgres(pool: Pool, countQuery?: () => void): Store {
-  const db = drizzle(pool, { logger: countQuery ? { logQuery: countQuery } : false });
+// All reads use bound values. Keep BEGIN, COMMIT and rollback visible to the query budget.
+export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEvents): Store {
+  function query<T extends QueryResultRow>(
+    db: Pool | PoolClient,
+    sql: string,
+    values: unknown[] = [],
+  ) {
+    countQuery?.();
+    return db.query<T>(sql, values).then((r) => r.rows);
+  }
+  async function transaction<T>(work: (tx: PoolClient) => Promise<T>) {
+    const tx = await pool.connect();
+    try {
+      await query(tx, 'BEGIN');
+      const result = await work(tx);
+      await query(tx, 'COMMIT');
+      return result;
+    } catch (error) {
+      await query(tx, 'ROLLBACK');
+      throw error;
+    } finally {
+      tx.release();
+    }
+  }
+  async function actor(db: Pool | PoolClient, digest: string, lock = false) {
+    return human(
+      (await query<Actor>(db, actorSql + (lock ? ' FOR UPDATE OF p' : ''), [digest]))[0],
+    );
+  }
+  async function lookup(db: Pool | PoolClient, digest: string, id?: string, lock = false) {
+    const [row] = await query<Membership>(
+      db,
+      `
+      SELECT ${fields},s.player FROM sessions s
+      JOIN memberships m ON m.player=s.player AND m.circle=${id ? '$2' : 's.home'}
+      JOIN circles c ON c.id=m.circle
+      WHERE s.digest=$1 ${id ? "AND NOT c.state ? 'bots'" : ''}
+      ${lock ? 'FOR UPDATE OF c' : ''}`,
+      id ? [digest, id] : [digest],
+    );
+    // A waiting SELECT can see the old membership alongside the newly locked state.
+    if (!row?.circle.players.some((p) => p.id === row.player)) {
+      await actor(db, digest);
+      return missing();
+    }
+    return row;
+  }
   return {
-    enter(key, create, work) {
-      return db.transaction(async (tx) => {
-        const { invite } = key;
-        const state = create
-          ? empty()
-          : (
-              await tx
-                .select({ state: circles.state })
-                .from(circles)
-                .where(eq(circles.invite, invite))
-                .for('update')
-            )[0]?.state;
-        if (!state) return false;
-        work(state);
-        if (create) await tx.insert(circles).values({ invite, state });
-        else await tx.update(circles).set({ state }).where(eq(circles.invite, invite));
-        await tx.insert(sessions).values(key);
-        return true;
+    async enter(entry, clock) {
+      return transaction(async (tx) => {
+        const { guest, session, invite } = entry;
+        const player = guest
+          ? { id: random.id(), name: guest.name, requests: true, practice: !!guest.practice }
+          : await actor(tx, session, true);
+        const existing = invite
+          ? (
+              await query<Group>(
+                tx,
+                `SELECT ${fields} FROM circles c WHERE c.invite=$1 FOR UPDATE`,
+                [invite],
+              )
+            )[0]
+          : undefined;
+        if (!guest && existing) {
+          const ids = existing.circle.players.map((p) => p.id);
+          const [conflict] = await query(
+            tx,
+            `SELECT 1 FROM friendships
+            WHERE ((low_id=$1 AND high_id=ANY($2::uuid[])) OR (high_id=$1 AND low_id=ANY($2::uuid[])))
+              AND status IN ('blocked','mutual') LIMIT 1`,
+            [player.id, ids],
+          );
+          if (conflict) return missing();
+        }
+        const now = clock();
+        const row = admit(invite ? existing : newGroup(entry, now), entry, player, now);
+        if (invite)
+          await query(tx, 'UPDATE circles SET state=$2 WHERE id=$1', [row.id, row.circle]);
+        else
+          await query(
+            tx,
+            'INSERT INTO circles(id,title,state,invite,expires) VALUES ($1,$2,$3,$4,$5)',
+            [row.id, row.title, row.circle, row.invite, row.expires],
+          );
+        if (guest) {
+          await query(tx, 'INSERT INTO players(id,name,practice) VALUES ($1,$2,$3)', [
+            player.id,
+            player.name,
+            player.practice,
+          ]);
+          await query(tx, 'INSERT INTO sessions(digest,player,home) VALUES ($1,$2,$3)', [
+            session,
+            player.id,
+            row.id,
+          ]);
+        } else
+          await query(tx, 'UPDATE sessions SET home=$2 WHERE player=$1 AND home IS NULL', [
+            player.id,
+            row.id,
+          ]);
+        await query(tx, 'INSERT INTO memberships(player,circle) VALUES ($1,$2)', [
+          player.id,
+          row.id,
+        ]);
+        return info(row, player.id, now);
       });
     },
-    async get(digest, edit) {
-      const lookup = (client: Pick<typeof db, 'select'>) =>
-        client
-          .select({ circle: circles.state, player: sessions.player, invite: circles.invite })
-          .from(sessions)
-          .innerJoin(circles, eq(sessions.invite, circles.invite))
-          .where(eq(sessions.digest, digest));
-      if (!edit) return (await lookup(db))[0];
-      return db.transaction(async (tx) => {
-        const row = (await lookup(tx).for('update', { of: circles }))[0];
-        if (!row) return;
-        edit(row.circle, row.player);
-        await tx.update(circles).set({ state: row.circle }).where(eq(circles.invite, row.invite));
+    async get(digest, edit, id) {
+      if (!edit) return lookup(pool, digest, id);
+      return transaction(async (tx) => {
+        const row = await lookup(tx, digest, id, true);
+        const facts = edit(row);
+        await query(tx, 'UPDATE circles SET state=$2 WHERE id=$1', [row.id, row.circle]);
+        if (facts.length) await record?.(tx, facts);
         return row;
       });
     },
+    async home(digest, page, clock) {
+      const rows = await query<Group & { player: string; name: string; practice: boolean }>(
+        pool,
+        `
+        SELECT p.id AS player,p.name,p.practice,${fields}
+        FROM sessions s JOIN players p ON p.id=s.player
+        LEFT JOIN LATERAL (
+          SELECT circle FROM memberships WHERE player=s.player AND circle > $2
+          ORDER BY circle LIMIT $3
+        ) m ON true LEFT JOIN circles c ON c.id=m.circle
+        WHERE s.digest=$1 ORDER BY m.circle`,
+        [digest, page.cursor ?? zero, page.limit + 1],
+      );
+      const player = human(rows[0]);
+      return feed(
+        { id: player.player, name: player.name },
+        rows.filter((r) => r.id),
+        page.limit,
+        clock(),
+      );
+    },
+    async group(digest, id, action, clock) {
+      if (action === 'read') {
+        const row = await lookup(pool, digest, id);
+        return info(row, row.player, clock());
+      }
+      return transaction(async (tx) => {
+        if (action === 'leave') await actor(tx, digest, true);
+        const row = await lookup(tx, digest, id, true);
+        const now = clock();
+        changeGroup(row, action, now);
+        if (action === 'leave') {
+          await query(tx, 'DELETE FROM memberships WHERE player=$1 AND circle=$2', [
+            row.player,
+            id,
+          ]);
+          await query(
+            tx,
+            `UPDATE sessions SET home=(SELECT circle FROM memberships WHERE player=$1 ORDER BY circle LIMIT 1)
+            WHERE player=$1 AND home=$2`,
+            [row.player, id],
+          );
+        }
+        if (row.circle.players.length === 0)
+          await query(tx, 'DELETE FROM circles WHERE id=$1', [id]);
+        else
+          await query(tx, 'UPDATE circles SET state=$2,invite=$3,expires=$4 WHERE id=$1', [
+            id,
+            row.circle,
+            row.invite,
+            row.expires,
+          ]);
+        return info(row, row.player, now);
+      });
+    },
+    async profile(digest, patch) {
+      if (patch) {
+        const [updated] = await query<Actor>(
+          pool,
+          `
+          UPDATE players p SET name=coalesce($2,p.name),requests=coalesce($3,p.requests)
+          FROM sessions s WHERE s.digest=$1 AND s.player=p.id AND NOT p.practice
+          RETURNING p.id,p.name,p.requests`,
+          [digest, patch.name, patch.requests],
+        );
+        if (updated) return updated;
+      }
+      const { id, name, requests } = await actor(pool, digest);
+      return { id, name, requests };
+    },
+    async friends(digest, page) {
+      const { id } = await actor(pool, digest);
+      const rows = await query<Relation & { id: string; name: string }>(
+        pool,
+        `
+        SELECT f.actor,f.status,p.id,p.name FROM (
+          (SELECT actor,status,high_id AS peer FROM friendships WHERE low_id=$1 AND high_id>$2
+            AND (status <> 'blocked' OR actor=$1) ORDER BY high_id LIMIT $3)
+          UNION ALL
+          (SELECT actor,status,low_id AS peer FROM friendships WHERE high_id=$1 AND low_id>$2
+            AND (status <> 'blocked' OR actor=$1) ORDER BY low_id LIMIT $3)
+        ) f JOIN players p ON p.id=f.peer ORDER BY p.id LIMIT $3`,
+        [id, page.cursor ?? zero, page.limit + 1],
+      );
+      return contacts(id, rows, page);
+    },
+    async friend(digest, edit) {
+      await transaction(async (tx) => {
+        // Lock endpoints in the same order even for simultaneous opposite requests.
+        const rows = await query<Actor & { me: boolean }>(
+          tx,
+          `
+          SELECT p.id,p.name,p.practice,p.requests,p.id=s.player AS me FROM sessions s
+          JOIN players p ON p.id IN (s.player,$2) WHERE s.digest=$1 ORDER BY p.id FOR UPDATE OF p`,
+          [digest, edit.playerId],
+        );
+        const me = human(rows.find((p) => p.me));
+        const target = rows.find((p) => !p.me);
+        const ids = [me.id, edit.playerId].sort();
+        const [current] = await query<Relation>(
+          tx,
+          'SELECT actor,status FROM friendships WHERE low_id=$1 AND high_id=$2',
+          ids,
+        );
+        const next = transition(me.id, target, edit.action, current);
+        if (next)
+          await query(
+            tx,
+            `INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$3,$4)
+          ON CONFLICT (low_id,high_id) DO UPDATE SET actor=$3,status=$4`,
+            [...ids, next.actor, next.status],
+          );
+        else await query(tx, 'DELETE FROM friendships WHERE low_id=$1 AND high_id=$2', ids);
+      });
+    },
+    async recovery(digest, hash) {
+      const [row] = await query(
+        pool,
+        `UPDATE sessions s SET recovery=$2 FROM players p
+        WHERE s.digest=$1 AND p.id=s.player AND NOT p.practice RETURNING p.id`,
+        [digest, hash],
+      );
+      if (!row) await actor(pool, digest);
+    },
+    async recover(hash, digest) {
+      const [row] = await query(
+        pool,
+        `
+        UPDATE sessions SET digest=$2, recovery=NULL
+        WHERE recovery=$1 RETURNING player`,
+        [hash, digest],
+      );
+      authenticated(row);
+    },
   };
 }
+const zero = '00000000-0000-0000-0000-000000000000';
