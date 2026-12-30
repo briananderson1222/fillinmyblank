@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { gold, ink, mint, paper } from '../card-motion';
+import { DailyGift } from './Gift';
 import { Billing } from '../billing';
 import { RefreshIcon } from '../home/navigation';
 import { SymbolIcon } from '../home/system';
@@ -79,7 +80,9 @@ function Counter({ request, onClose, token }: Props) {
         if (current !== generation.current) return;
         setView(next);
         if (feedback) setMessage(feedback);
-        if (command) {
+        if (command?.kind === 'gift') {
+          if (!next.gift?.claimed) setMessage('Refresh to check today’s gift.');
+        } else if (command) {
           const name = next.badges.find((b) => b.id === command.itemId)?.name;
           if (command.kind === 'buy') setMessage(`Unlocked ${name}! Ready to equip.`);
           else {
@@ -124,6 +127,7 @@ function Counter({ request, onClose, token }: Props) {
     };
   }, [send]);
 
+  const gift = view?.gift;
   const items = view?.badges.filter((b) => (b.slot ?? 'equipped') === tab) ?? [];
   const wearing = items.find((b) => b.id.replace(/^avatar-/, '') === view?.[tab]);
   const mode = process.env.EXPO_PUBLIC_BILLING_MODE;
@@ -162,6 +166,7 @@ function Counter({ request, onClose, token }: Props) {
         </Pressable>
         {earning && (
           <View style={s.rules}>
+            <Text style={s.rule}>+1–3 · Open your daily gift</Text>
             <Text style={s.rule}>+2 · Enter Daily Blank</Text>
             <Text style={s.rule}>+5 · Answer 3 blanks in a day</Text>
             <Text style={s.rule}>+20 · Crown 3 winners in a week</Text>
@@ -172,6 +177,9 @@ function Counter({ request, onClose, token }: Props) {
           </View>
         )}
       </View>
+      {gift && (
+        <DailyGift gift={gift} busy={busy} open={() => send({ kind: 'gift', day: gift.day })} />
+      )}
       <Text style={s.light}>
         Equip a sidekick or card back to style your avatar. Pins appear in Rewards. Only you see
         your collection.

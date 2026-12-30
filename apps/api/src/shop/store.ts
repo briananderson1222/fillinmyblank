@@ -14,7 +14,7 @@ export interface ShopStore {
   award(playerId: string, amount: number, sourceId: string): Promise<void>;
   buy(playerId: string, itemId: string, price: number): Promise<void>;
   equip(playerId: string, itemId: string | null, slot: Slot): Promise<boolean>;
-  wallet(playerId: string): Promise<Wallet>;
+  wallet(playerId: string, awardId?: string): Promise<Wallet & { awardedAmount?: number }>;
   record(provider: string, receipt: Receipt): Promise<'active' | 'revoked' | 'conflict'>;
   activeProducts(players: string[], now: number): Promise<string[]>;
 }
@@ -71,9 +71,10 @@ export class MemoryShop implements ShopStore {
     return true;
   }
 
-  async wallet(playerId: string) {
+  async wallet(playerId: string, awardId?: string) {
     const a = this.account(playerId);
     return {
+      ...(awardId && { awardedAmount: a.awards.get(awardId) }),
       balance: a.balance,
       equipped: a.equipped,
       avatar: a.avatar,

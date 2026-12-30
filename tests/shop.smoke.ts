@@ -126,5 +126,10 @@ export default function Fixture(){
   await btn('Remove').click();
   await btn('Card backs').click();
   await expect(btn('Pool party, Equipped')).toBeVisible();
+  await btn(/^Claim [1-3] Laugh Coin/).click();
+  await expect(page.getByText(/claimed · Back tomorrow/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/claimed · Back tomorrow/)).toBeVisible();
+  await expect(btn(/^Claim /)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

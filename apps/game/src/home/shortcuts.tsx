@@ -31,7 +31,7 @@ function Pair() {
 
 const links = [
   ['highlights', 'Winning moments', 'Moments'],
-  ['shop', 'Shop', 'Shop'],
+  ['shop', 'Shop', 'Shop & gifts'],
   ['activity', 'Activity & reminders', 'Activity'],
 ] as const;
 
@@ -64,6 +64,7 @@ export function Extras({
           key={id}
           accessibilityRole="button"
           accessibilityLabel={title}
+          accessibilityHint={id === 'shop' ? 'Daily gifts and collectibles' : undefined}
           onPress={() => open(id)}
           style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
         >
@@ -73,6 +74,7 @@ export function Extras({
             ) : id === 'shop' ? (
               <View style={styles.bag}>
                 <View style={styles.handle} />
+                <View style={styles.ribbon} />
                 <Text allowFontScaling={false} style={styles.star}>
                   ★
                 </Text>
@@ -165,6 +167,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 9,
     borderBottomWidth: 0,
   },
+  ribbon: { position: 'absolute', width: 8, top: 0, bottom: 0, backgroundColor: paper },
   star: { color: ink, fontSize: 14, fontWeight: '900' },
   bubble: {
     height: 24,

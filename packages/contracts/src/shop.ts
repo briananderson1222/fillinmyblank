@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 const itemId = z.string().regex(/^[a-z0-9-]{1,64}$/);
 export const shopCommand = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('gift'), day: z.iso.date() }),
   z.strictObject({ kind: z.literal('buy'), itemId, expectedPrice: z.int().positive() }),
   z.strictObject({
     kind: z.literal('equip'),
@@ -21,6 +22,14 @@ export interface ShopBadge {
   slot?: 'avatar' | 'cardBack';
 }
 export interface ShopView {
+  gift?: {
+    day: string;
+    resetsAt: number;
+    title: string;
+    theme: 'daily' | 'weekend' | 'holiday' | 'event';
+    coins: number;
+    claimed: boolean;
+  };
   balance: number;
   badges: ShopBadge[];
   owned: string[];

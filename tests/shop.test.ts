@@ -13,6 +13,8 @@ import {
   type ShopStore,
 } from '../apps/api/src/shop/index.ts';
 import { connect } from '../apps/api/src/pool.ts';
+import { giftAt } from '../apps/api/src/shop/gifts.ts';
+import gifts from '../apps/api/src/shop/gift-calendar.json' with { type: 'json' };
 import { migrate } from '../apps/api/src/migrate.ts';
 
 class LocalProvider implements EntitlementProvider {
@@ -89,6 +91,7 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
   assert.deepEqual(initial, {
     balance: 0,
     badges: initial.badges,
+    gift: initial.gift,
     owned: [],
     equipped: null,
     avatar: null,
@@ -253,6 +256,26 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
   const removed = await view('two', { kind: 'equip', slot: 'avatar', itemId: null });
   assert.equal(removed.avatar, null);
   assert.equal(removed.cardBack, 'ripple');
+  now = Date.parse('2027-01-01T23:59:59.999Z');
+  const daily = { kind: 'gift', day: '2027-01-01' };
+  const before = await view('two');
+  assert.equal(before.gift?.claimed, false);
+  assert.equal(before.gift?.coins, 3);
+  assert.equal((await send('two', { ...daily, coins: 100 })).status, 400);
+  for (const token of ['solo', 'robot']) assert.equal((await send(token, daily)).status, 403);
+  const claims = await Promise.all(Array.from({ length: 8 }, () => view('two', daily)));
+  assert.ok(claims.every((x) => x.balance === before.balance + 3 && x.gift?.claimed));
+  assert.equal((await view()).gift?.claimed, false);
+  now++;
+  assert.equal((await send('two', daily)).status, 409);
+  const saturday = await view('two');
+  assert.equal(saturday.gift?.claimed, false);
+  assert.equal(saturday.gift?.theme, 'weekend');
+  assert.equal((await view('two', { ...daily, day: '2027-01-02' })).balance, before.balance + 5);
+  await store.award(a, 1, 'gift/2027-01-02');
+  const original = await view('one', { ...daily, day: '2027-01-02' });
+  assert.equal(original.gift?.coins, 1);
+  assert.equal(original.gift?.claimed, true);
   sessions.delete('one');
   assert.equal((await send('one', equip)).status, 401);
   return { player: a, result };
@@ -275,9 +298,9 @@ test(
       'SELECT count(*)::int AS entries, sum(amount)::int AS balance FROM shop_ledger WHERE player_id=$1',
       [player],
     );
-    assert.deepEqual(ledger.rows, [{ entries: 3, balance: result.balance }]);
+    assert.deepEqual(ledger.rows, [{ entries: 4, balance: result.balance + 1 }]);
     assert.deepEqual(await postgresShop(pool).wallet(player), {
-      balance: result.balance,
+      balance: result.balance + 1,
       owned: result.owned,
       equipped: result.equipped,
       avatar: null,
@@ -296,3 +319,28 @@ test(
     t.diagnostic(`Shop response ${Buffer.byteLength(JSON.stringify(result))} bytes`);
   },
 );
+
+test('approved gift artwork runs for one UTC day independently of card releases', () => {
+  assert.equal(new Set(gifts.map((g) => g.eventDate)).size, gifts.length);
+  for (const event of gifts) {
+    const start = Date.parse(event.eventDate);
+    const end = Date.parse(event.expiresAt);
+    assert.equal(end - start, 86400000);
+    assert.equal(new URL(event.sourceUrl).protocol, 'https:');
+    assert.equal(giftAt(start).title, event.title);
+    assert.equal(giftAt(start).resetsAt, end);
+    assert.equal(giftAt(end - 1).coins, 3);
+    assert.notEqual(giftAt(start - 1).title, event.title);
+    assert.notEqual(giftAt(end).title, event.title);
+    for (const change of [
+      { status: 'draft' },
+      { status: 'withdrawn' },
+      { reviewedAt: event.expiresAt },
+      { expiresAt: event.eventDate },
+    ]) {
+      assert.notEqual(giftAt(start, [{ ...event, ...change }]).title, event.title);
+    }
+  }
+  assert.equal(giftAt(Date.parse('2027-08-03')).coins, 1);
+  assert.equal(giftAt(Date.parse('2027-10-31')).coins, 3);
+});
