@@ -27,6 +27,8 @@ export const products = [
   { id: 'detour-pack', kind: 'pack', packs: ['detour'] },
   { id: 'winter-pass', kind: 'pass', packs: ['snow-day'] },
   { id: 'club', kind: 'subscription', packs: ['detour', 'snow-day'] },
+  { id: 'supporter', kind: 'unlock', packs: [] },
+  { id: 'souvenir', kind: 'unlock', packs: [] },
 ];
 
 export function accessiblePacks(active: string[]) {

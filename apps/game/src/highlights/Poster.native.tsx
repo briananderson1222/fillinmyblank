@@ -3,10 +3,12 @@ import { View, Image, Text, StyleSheet, Platform } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 import { Directory, File, Paths } from 'expo-file-system';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
-import { gold, ink, mint, paper, Preview } from '../card-motion';
+import { frames } from './frames';
+import { ink, paper, Preview } from '../card-motion';
 import { privateLine, type ImageProps } from './image';
 
-export function Poster({ card, ref, onReady }: ImageProps) {
+export function Poster({ card, frame, ref, onReady }: ImageProps) {
+  const { art, color, accent } = frames[frame];
   const poster = useRef<ComponentRef<typeof View>>(null);
   useImperativeHandle(
     ref,
@@ -41,15 +43,31 @@ export function Poster({ card, ref, onReady }: ImageProps) {
     [],
   );
   return (
-    <View ref={poster} collapsable={false} style={s.canvas}>
-      <Text style={s.brand}>FILL IN MY BLANK</Text>
-      <View style={s.row}>
-        <Text style={s.star}>✦</Text>
-        <Image onLoad={onReady} style={s.crown} source={require('../../assets/crown.png')} />
-        <Text style={s.star}>✦</Text>
-      </View>
+    <View ref={poster} collapsable={false} style={[s.canvas, { backgroundColor: color }]}>
+      {art ? (
+        <Image
+          onLoad={onReady}
+          fadeDuration={0}
+          source={art}
+          style={{ width: '100%', height: undefined, aspectRatio: 2 }}
+        />
+      ) : (
+        <>
+          <Text style={s.brand}>FILL IN MY BLANK</Text>
+          <View style={s.row}>
+            <Text style={s.star}>✦</Text>
+            <Image
+              onLoad={onReady}
+              fadeDuration={0}
+              style={s.crown}
+              source={require('../../assets/crown.png')}
+            />
+            <Text style={s.star}>✦</Text>
+          </View>
+        </>
+      )}
       <View style={s.quote}>
-        <Text style={s.tag}>★ WINNING MOMENT</Text>
+        <Text style={[s.tag, { backgroundColor: accent }]}>★ WINNING MOMENT</Text>
         {card.redacted ? (
           <Text style={s.line}>{privateLine}</Text>
         ) : (
@@ -60,13 +78,21 @@ export function Poster({ card, ref, onReady }: ImageProps) {
   );
 }
 const s = StyleSheet.create({
-  canvas: { backgroundColor: mint, padding: 16, gap: 8, alignItems: 'center' },
-  brand: { color: ink, fontFamily: 'Slab', fontSize: 17, textAlign: 'center' },
+  canvas: { paddingBottom: 16, gap: 8, alignItems: 'center' },
+  brand: {
+    marginTop: 16,
+    marginHorizontal: 16,
+    color: ink,
+    fontFamily: 'Slab',
+    fontSize: 17,
+    textAlign: 'center',
+  },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   star: { color: ink, fontSize: 22 },
   crown: { width: 108, height: 103 },
   quote: {
     alignSelf: 'stretch',
+    marginHorizontal: 16,
     padding: 14,
     borderWidth: 3,
     borderBottomWidth: 8,
@@ -80,7 +106,6 @@ const s = StyleSheet.create({
     fontWeight: '900',
     color: ink,
     fontSize: 12,
-    backgroundColor: gold,
     alignSelf: 'flex-start',
     padding: 5,
     borderRadius: 6,

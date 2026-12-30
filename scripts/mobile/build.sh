@@ -35,12 +35,24 @@ if [[ $platform == android ]]; then
   unzip -Z1 "$aab" > "$dest/entries.txt"
   if grep -Ei '^META-INF/.*\.(SF|RSA|DSA|EC)$' "$dest/entries.txt"; then exit 1; fi
   unzip -p "$aab" base/assets/index.android.bundle | LC_ALL=C grep -aF "$EXPO_PUBLIC_API_URL" >/dev/null
+  if [[ -n ${FIMB_ADS_MODE:-} ]]; then
+    # Room creates this type by name. Check the minified APK, not just the rules.
+    "$tools/dexdump" "$apk" | awk '
+      /Class descriptor/ { room = /Landroidx\/work\/impl\/WorkDatabase_Impl;/ }
+      room && /name *:/ { ctor = /<init>/ }
+      room && ctor && /type *: .*[(][)]V/ { found = 1 }
+      END { exit !found }
+    '
+  fi
   cp "$apk" "$dest/game-unsigned.apk"
   cp "$aab" "$dest/game.aab"
 else
   cd ios
   [[ $(plutil -extract aps-environment raw FillinmyBlank/FillinmyBlank.entitlements) == production ]]
   cp "$scripts/Podfile.lock" .
+  if [[ -n ${FIMB_ADS_MODE:-} ]]; then
+    patch -F 0 Podfile.lock < "$scripts/rewarded-pods.patch"
+  fi
   pod install --deployment
   xcodebuild -workspace FillinmyBlank.xcworkspace -scheme FillinmyBlank -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$dest/derived" \

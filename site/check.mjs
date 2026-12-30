@@ -32,6 +32,7 @@ for (const [name, data] of files) {
 console.log('Site bytes', total, '/ 204800. Home with assets (gzip)', landing, '/ 55296');
 assert.ok(total <= 204800 && landing <= 55296);
 assert.match(read('/AlfaSlabOne-OFL.txt'), /SIL OPEN FONT LICENSE/);
+assert.match(read('/app-ads.txt'), /^google[.]com, *pub-[0-9]{16}, *DIRECT, *[0-9a-f]{16}\n$/);
 assert.ok(read('/robots.txt').includes(origin + '/sitemap.xml'));
 for (const [name, w, h] of [
   ['share', 1200, 630],
@@ -188,6 +189,7 @@ try {
     for (const href of await page.locator('a').evaluateAll((links) => links.map((a) => a.href))) {
       if (
         href === game ||
+        (path === '/privacy/' && href === 'https://policies.google.com/technologies/partner-sites') ||
         (path === '/privacy/' && href === game + '?delete=1') ||
         (['/support/', '/privacy/'].includes(path) && href === 'mailto:hello@kontourai.io')
       )

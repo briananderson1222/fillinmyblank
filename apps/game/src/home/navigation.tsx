@@ -34,6 +34,7 @@ export function useLayout(divided: boolean) {
 }
 
 type Props = {
+  photo?: string;
   profile?: HomeFeed['profile'] & { avatar: AvatarId };
   action: () => void;
   title?: string;
@@ -46,6 +47,7 @@ type Props = {
 
 export function Navigation({
   profile,
+  photo,
   action,
   title,
   backLabel = 'All games',
@@ -65,7 +67,7 @@ export function Navigation({
         style={({ pressed }) => [n.target, profile && n.avatar, pressed && n.pressed]}
       >
         {profile ? (
-          <Portrait profile={profile} id={profile.avatar} size={41} />
+          <Portrait photo={photo} profile={profile} id={profile.avatar} size={41} />
         ) : (
           <SymbolIcon name="chevron.backward">
             <View aria-hidden style={n.arrow}>

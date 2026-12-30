@@ -1,0 +1,22 @@
+[
+  {
+    "eventDate": "2027-01-01",
+    "title": "New year, same bad decisions",
+    "theme": "holiday",
+    "locale": "en-US",
+    "sourceUrl": "https://www.timeanddate.com/holidays/us/new-year-day",
+    "status": "scheduled",
+    "reviewedAt": "2026-12-30T18:10:00Z",
+    "expiresAt": "2027-01-02T00:00:00Z"
+  },
+  {
+    "eventDate": "2027-08-02",
+    "title": "The sun took the day off",
+    "theme": "event",
+    "locale": "en-US",
+    "sourceUrl": "https://science.nasa.gov/eclipses/future-eclipses/",
+    "status": "scheduled",
+    "reviewedAt": "2026-12-30T18:10:00Z",
+    "expiresAt": "2027-08-03T00:00:00Z"
+  }
+]

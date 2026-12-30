@@ -1,5 +1,5 @@
 import { actionTarget } from '../action-target';
-import { SaveSeat } from '../identity';
+import { QuickPlayLink, SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
@@ -24,6 +24,8 @@ import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { SymbolIcon } from './system';
 import { Navigation } from './navigation';
 import { Avatar, AvatarPicker, Bounce, Portrait, portraitDetails, type useAvatar } from './avatar';
+import { PortraitEditor } from './portrait/editor';
+import { restorePortrait } from './portrait/store';
 import { Cast } from './welcome';
 import { CardFace, Crown } from '../crown';
 import { Extras } from './shortcuts';
@@ -315,6 +317,8 @@ function JoinGroup({
 }
 
 export function Dashboard({
+  resumeMatching,
+  setMatchingGuest,
   feed,
   token,
   session,
@@ -325,6 +329,8 @@ export function Dashboard({
   rail,
   avatar,
 }: {
+  resumeMatching: boolean;
+  setMatchingGuest: (id?: string) => void;
   feed: HomeFeed;
   token: string;
   session: ReturnType<typeof useSession>;
@@ -341,9 +347,18 @@ export function Dashboard({
   ) => ReactNode;
   avatar: ReturnType<typeof useAvatar>;
 }) {
+  const owner = feed.profile.provider ? feed.profile.id : undefined;
+  const [photo, setPhoto] = useState<string>();
+  useEffect(() => setPhoto(restorePortrait(owner)), [owner]);
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [historyGroup, setHistoryGroup] = useState<string>();
-  const [place, setPlace] = useState<Place>('home');
+  const [place, setPlace] = useState<Place>(
+    resumeMatching && owner && feed.pilot?.matching && !feed.pilot.bots ? 'matching' : 'home',
+  );
+  const needsLink = place === 'matching' && feed.quickPlayRequiresLink;
+  useEffect(() => {
+    setMatchingGuest(needsLink ? feed.profile.id : undefined);
+  }, [needsLink, feed.profile.id, setMatchingGuest]);
   // Only keep reversible picks for the rounds still present on this page.
   const [drafts] = useState(() => new Map<string, number>());
   useEffect(() => {
@@ -506,7 +521,8 @@ export function Dashboard({
     ) : undefined;
   return frame(
     <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
-      {Screen && (
+      {needsLink && <QuickPlayLink session={session} />}
+      {Screen && !needsLink && (
         <Screen
           initialCircle={historyGroup}
           feed={feed}
@@ -622,7 +638,7 @@ export function Dashboard({
       {place === 'profile' && (
         <>
           <View style={styles.identity}>
-            <Portrait profile={feed.profile} id={avatar.value} size={64} />
+            <Portrait photo={photo} profile={feed.profile} id={avatar.value} size={64} />
             <Text
               accessibilityRole="header"
               style={[s.h2, { color: paper, flexGrow: 1, flexBasis: 78, flexShrink: 1 }]}
@@ -651,6 +667,15 @@ export function Dashboard({
               }}
             />
           </View>
+          {owner && (
+            <PortraitEditor
+              key={owner}
+              owner={owner}
+              photo={photo}
+              change={setPhoto}
+              disabled={busy}
+            />
+          )}
           <AvatarPicker
             value={avatar.value}
             choose={avatar.choose}
@@ -875,6 +900,7 @@ export function Dashboard({
     dock,
     expand,
     <Navigation
+      photo={place === 'home' && owner ? photo : undefined}
       profile={place === 'home' ? { ...feed.profile, avatar: avatar.value } : undefined}
       action={place === 'home' ? () => navigate('profile') : back}
       title={

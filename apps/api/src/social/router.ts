@@ -39,8 +39,10 @@ export function social(store: Store, clock: Clock, invited?: readonly string[], 
     if (!input.success) return invalid(c);
     const home = await store.home(await sessionDigest(c), input.data, clock);
     if (invited) {
-      const matching = invited.includes('*') || invited.includes(home.profile.id);
+      const wildcard = invited.includes('*');
+      const matching = wildcard || invited.includes(home.profile.id);
       home.pilot = { matching, ...(matching && botsOnly && { bots: true as const }) };
+      if (wildcard && !botsOnly && !home.profile.provider) home.quickPlayRequiresLink = true;
     }
     return c.json(home);
   });

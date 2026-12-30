@@ -61,16 +61,22 @@ export function postgresShop(pool: Pool): ShopStore {
       );
       return itemId === null || result.rowCount === 1;
     },
-    async wallet(playerId) {
-      const result = await pool.query<Wallet>(
-        `SELECT balance, equipped, avatar, card_back AS "cardBack", ARRAY(
+    async wallet(playerId, awardId) {
+      const result = await pool.query<Wallet & { awardedAmount: number | null }>(
+        `SELECT balance, equipped, avatar, card_back AS "cardBack",
+           (SELECT amount FROM shop_ledger WHERE player_id=$1 AND kind='award' AND source_id=$2) AS "awardedAmount", ARRAY(
            SELECT source_id FROM shop_ledger WHERE player_id=$1 AND kind='purchase' ORDER BY source_id
          ) AS owned FROM shop_wallet WHERE player_id=$1`,
-        [playerId],
+        [playerId, awardId ?? null],
       );
-      return (
-        result.rows[0] ?? { balance: 0, equipped: null, avatar: null, cardBack: null, owned: [] }
-      );
+      const { awardedAmount = null, ...wallet } = result.rows[0] ?? {
+        balance: 0,
+        equipped: null,
+        avatar: null,
+        cardBack: null,
+        owned: [],
+      };
+      return { ...wallet, ...(awardedAmount !== null && { awardedAmount }) };
     },
     async record(provider, r) {
       // Refunded is terminal for this transaction, including out-of-order restores.

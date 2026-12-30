@@ -34,6 +34,7 @@ write('AlfaSlabOne-OFL.txt', read('../docs/design/AlfaSlabOne-OFL.txt'));
 for (const name of ['share.png', 'icon.png', 'touch.png'])
   write(name, readFileSync(join(root, name)));
 write('_headers', read('_headers'));
+write('app-ads.txt', read('../apps/game/public/app-ads.txt'));
 
 // Keep the game’s disclosures in sync. This site cannot accept recovery codes.
 const policy = read('../apps/game/public/privacy.html').match(/<h1>[\s\S]*?(?=<\/main>)/)?.[0];

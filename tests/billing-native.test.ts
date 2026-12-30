@@ -12,6 +12,7 @@ const appId = 'test.example.game',
   pack = 'test.pack',
   club = 'test.club';
 const binding = randomUUID();
+const extras = { supporter: 'test.adfree', souvenir: 'test.frames' };
 
 function certificates(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), 'billing-'));
@@ -57,6 +58,7 @@ test('StoreKit requires a signed first-party sandbox lookup with exact app, prod
   const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const accountId = randomUUID();
   const settings = {
+    ...extras,
     appId,
     accountId,
     pack,
@@ -109,6 +111,18 @@ test('StoreKit requires a signed first-party sandbox lookup with exact app, prod
     refunded: false,
   });
   assert.equal((await read({ revocationDate: Date.now() }))?.refunded, true);
+  for (const [product, productId] of Object.entries(extras)) {
+    assert.deepEqual(await read({ productId }), {
+      binding,
+      product,
+      expiresAt: null,
+      transactionId: reference,
+      refunded: false,
+    });
+    await assert.rejects(read({ productId, type: 'Consumable' }));
+    await assert.rejects(read({ productId, expiresDate: Date.now() + 60000 }));
+    assert.equal((await read({ productId, revocationDate: Date.now() }))?.refunded, true);
+  }
   for (const bad of [
     { environment: 'Production' },
     { environment: 'Xcode' },
@@ -159,6 +173,7 @@ test('Play requires test instrument, package-scoped OAuth lookup, order, product
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const accountId = 'test@fixture.iam.gserviceaccount.com';
   const store = playStore({
+    ...extras,
     appId,
     accountId,
     pack,
@@ -214,6 +229,33 @@ test('Play requires test instrument, package-scoped OAuth lookup, order, product
     expiresAt: null,
     refunded: false,
   });
+  for (const [product, productId] of Object.entries(extras)) {
+    const item = { ...base.productLineItem[0], productId };
+    response = { ...base, productLineItem: [item] };
+    assert.deepEqual(await read(), {
+      binding,
+      product,
+      expiresAt: null,
+      transactionId: orderId,
+      refunded: false,
+    });
+    const details = item.productOfferDetails;
+    response = {
+      ...base,
+      productLineItem: [
+        {
+          ...item,
+          productOfferDetails: { ...details, consumptionState: 'CONSUMPTION_STATE_CONSUMED' },
+        },
+      ],
+    };
+    await assert.rejects(read());
+    response = {
+      ...base,
+      productLineItem: [{ ...item, productOfferDetails: { ...details, refundableQuantity: 0 } }],
+    };
+    assert.equal((await read())?.refunded, true);
+  }
   for (const bad of [
     { testPurchaseContext: null },
     { testPurchaseContext: { fopType: 'UNKNOWN' } },
@@ -329,6 +371,68 @@ test('native checkout waits for sandbox and server checks before finishing, sand
   assert.deepEqual(calls.splice(0), ['restore', 'end']);
 });
 
+test('Supporter and Souvenir use one-time checkout, restore and never consume on either platform', async () => {
+  const { nativeFlow } = await import('../apps/game/src/billing/flow.ts');
+  for (const store of ['apple', 'play'] as const) {
+    for (const product of ['supporter', 'souvenir'] as const) {
+      const sku = extras[product];
+      const options = { binding, appId, mode: 'live' as const, offers: [{ product, sku }] };
+      const purchase = {
+        productId: sku,
+        storeId: store,
+        transactionId: '123',
+        purchaseToken: 'token',
+        purchaseState: 'purchased',
+      };
+      const calls: string[] = [];
+      const sdk = {
+        initConnection: async () => true,
+        endConnection: async () => {},
+        getAppTransactionIOS: async () => ({ environment: 'Production', bundleId: appId }),
+        fetchProducts: async () => [{ id: sku }],
+        purchaseUpdatedListener: () => ({ remove() {} }),
+        purchaseErrorListener: () => ({ remove() {} }),
+        async requestPurchase(input: unknown) {
+          assert.deepEqual(input, {
+            type: 'in-app',
+            request:
+              store === 'apple'
+                ? {
+                    apple: {
+                      sku,
+                      appAccountToken: binding,
+                      andDangerouslyFinishTransactionAutomatically: false,
+                    },
+                  }
+                : { google: { skus: [sku], obfuscatedAccountId: binding } },
+          });
+          return purchase;
+        },
+        restorePurchases: async () => {},
+        getAvailablePurchases: async () => [purchase],
+        async finishTransaction(input: unknown) {
+          assert.deepEqual(input, { purchase, isConsumable: false });
+          calls.push('finish');
+        },
+      } as unknown as Parameters<typeof nativeFlow>[0];
+      for (const action of [product, undefined]) {
+        await nativeFlow(
+          sdk,
+          store,
+          options,
+          action,
+          async (ref, subscription) => {
+            assert.equal(subscription, false);
+            calls.push(ref);
+          },
+          () => true,
+        );
+        assert.deepEqual(calls.splice(0), store === 'apple' ? ['123', 'finish'] : ['token']);
+      }
+    }
+  }
+});
+
 test('Play live uses the bound monthly base plan, waits for the event and never finishes pending purchases', async () => {
   const { nativeFlow } = await import('../apps/game/src/billing/flow.ts');
   const options = {
@@ -401,6 +505,7 @@ test('Play authenticates push identity and binds live acknowledgement to the ver
   const push = { email: 'pubsub@test.invalid', audience: 'https://test.invalid/webhooks/play' };
   const store = playStore(
     {
+      ...extras,
       appId,
       accountId: 'test@fixture.iam.gserviceaccount.com',
       pack,
@@ -437,6 +542,7 @@ test('Play authenticates push identity and binds live acknowledgement to the ver
   await assert.rejects(notice(body));
   assert.deepEqual(await notice(body, await jwt(push.email)), { reference, subscription: true });
   let testPurchase: object | undefined = {};
+  let oneTimeSku: string | undefined;
   let acknowledgements = 0,
     orderState = 'PROCESSED';
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
@@ -445,10 +551,30 @@ test('Play authenticates push identity and binds live acknowledgement to the ver
     if (url.endsWith('/orders/paid?fields=orderId,purchaseToken,state'))
       return Response.json({ orderId: 'paid', purchaseToken: reference, state: orderState });
     if (url.endsWith(':acknowledge')) {
-      assert.ok(url.endsWith('/subscriptions/test.club/tokens/token.test:acknowledge'));
+      const resource = oneTimeSku ? `products/${oneTimeSku}` : 'subscriptions/test.club';
+      assert.ok(url.endsWith(`/${resource}/tokens/token.test:acknowledge`));
       assert.equal(init.method, 'POST');
       acknowledgements++;
       return new Response(null, { status: 204 });
+    }
+    if (oneTimeSku) {
+      assert.ok(url.endsWith('/productsv2/tokens/token.test'));
+      return Response.json({
+        acknowledgementState: 'ACKNOWLEDGEMENT_STATE_PENDING',
+        orderId: 'one-time',
+        obfuscatedExternalAccountId: binding,
+        purchaseStateContext: { purchaseState: 'PURCHASED' },
+        productLineItem: [
+          {
+            productId: oneTimeSku,
+            productOfferDetails: {
+              quantity: 1,
+              refundableQuantity: 1,
+              consumptionState: 'CONSUMPTION_STATE_YET_TO_BE_CONSUMED',
+            },
+          },
+        ],
+      });
     }
     return Response.json({
       testPurchase,
@@ -478,4 +604,12 @@ test('Play authenticates push identity and binds live acknowledgement to the ver
   const refund = await lookup();
   assert.equal(refund?.refunded, true);
   assert.equal(refund?.acknowledge, undefined);
+  for (const [product, sku] of Object.entries(extras)) {
+    oneTimeSku = sku;
+    const purchase = await store.lookup({ reference, subscription: false });
+    assert.equal(purchase?.product, product);
+    assert.ok(purchase?.acknowledge);
+    await purchase.acknowledge();
+  }
+  assert.equal(acknowledgements, 3);
 });

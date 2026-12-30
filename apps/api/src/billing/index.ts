@@ -116,17 +116,16 @@ export function routes(
     const player = session.id;
     if (players && !players.includes(player)) return c.notFound();
     if (store.mode === 'live' && (!session.provider || !providers.includes(session.provider)))
-      return c.json(
-        { error: 'Connect Apple or Google in Account & privacy to make purchases.' },
-        403,
-      );
+      return c.json({ error: 'Sign in with Apple, Google or email to make purchases.' }, 403);
     c.set('player', player);
     c.set('store', store);
     c.set('binding', await refs.bind(player, store));
     await next();
   });
   app.get('/v1/billing/:store', async (c) => {
-    const { appId, offers, mode = 'sandbox', id } = c.get('store');
+    const store = c.get('store');
+    const { appId, mode = 'sandbox', id } = store;
+    const offers = store.pricedOffers ? await store.pricedOffers() : store.offers;
     const canManage = id === 'stripe' && (await refs.hasClub(c.get('binding')));
     return c.json({
       appId,

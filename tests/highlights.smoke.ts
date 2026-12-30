@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { test, type TestContext } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import type { Highlight, HighlightAction } from '@fimb/contracts';
 
 // Isolate the unmounted panel from the shared Expo route tree. All requests
 // stay in the test process. Run with tsx --test tests/highlights.smoke.ts.
-test('narrow highlights panel, replay, reduced motion and a late response after switching', async (t) => {
+async function panel(t: TestContext) {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const page = await browser.newPage({
@@ -16,7 +17,7 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   const errors: Error[] = [];
   page.on('pageerror', (err) => errors.push(err));
   await page.route('**/*', (route) => route.abort());
-  let allowed = true;
+  const server = { allowed: true, products: [] as string[], shopDown: false, shopReads: 0 };
   const calls: (HighlightAction | undefined)[] = [];
   const round: Highlight = {
     roundId: 'round',
@@ -40,12 +41,18 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   });
   await page.exposeFunction('transport', async (path: string, action?: HighlightAction) => {
     calls.push(action);
+    if (path === 'shop') {
+      assert.equal(action, undefined);
+      server.shopReads++;
+      if (server.shopDown) throw new Error('Unavailable');
+      return { products: server.products, owned: ['souvenir'] };
+    }
     if (path.includes('/late/')) return { rounds: [] };
     if (!action) return { rounds: [round] };
     if (action.kind === 'preview')
       return {
         preview:
-          allowed && action.includeLine
+          server.allowed && action.includeLine
             ? { redacted: false, prompt: round.prompt, card: round.winner.card }
             : { redacted: true },
       };
@@ -62,6 +69,9 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
       contents: `
       import {createRoot} from 'react-dom/client';
       import {Highlights} from './apps/game/src/highlights';
+      import slab from '@expo-google-fonts/alfa-slab-one/400Regular/AlfaSlabOne_400Regular.ttf';
+      const font = new FontFace('Slab', 'url(' + slab + ')');
+      document.fonts.add(font);
       const root=createRoot(document.getElementById('root'));
       window.show = circleId => root.render(<Highlights playerId="guest" circleId={circleId} request={window.transport}/>);
     Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
@@ -88,7 +98,7 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
         bitmap.close();
       },
     });
-      window.show('first');
+      font.load().then(() => window.show('first'));
     `,
       resolveDir: process.cwd(),
       loader: 'tsx',
@@ -98,11 +108,17 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
     write: false,
     alias: { 'react-native': 'react-native-web' },
     define: { global: 'globalThis', 'process.env.NODE_ENV': '"production"', __DEV__: 'false' },
-    loader: { '.png': 'dataurl' },
+    loader: { '.png': 'dataurl', '.ttf': 'dataurl' },
   });
   await page.setContent('<div id="root"></div>');
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const button = (name: string | RegExp) => page.getByRole('button', { name });
+  t.after(() => assert.deepEqual(errors, []));
+  return { button, page, calls, server, round, done };
+}
+
+test('narrow highlights panel, replay, reduced motion and a late response after switching', async (t) => {
+  const { button, page, calls, server, done } = await panel(t);
   await expect(button('Replay reveal')).toBeVisible();
   await button('Replay reveal').click();
   assert.equal(calls.length, 1);
@@ -117,6 +133,8 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   await expect(button(/★ Saved/)).toBeVisible();
   await button('Saved moments · 1').click();
   await button('Preview share card').click();
+  await expect(page.getByText(/Classic is free/)).toBeVisible();
+  await expect(button('High Tide')).toHaveCount(0);
   await expect(page.getByText(/stays in the group/)).toBeVisible();
   await expect(page.getByText(/pigeon/)).toHaveCount(0);
   const image = page.locator('img[src^="blob:"]');
@@ -142,7 +160,7 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   await expect(page.getByText(/pigeon/).first()).toBeVisible();
   await expect(page.getByText(/A really long name/)).toHaveCount(0);
   await expect(image).toBeVisible();
-  allowed = false;
+  server.allowed = false;
   await button('Share image').click();
   await expect(page.getByRole('alert')).toContainText('Sharing permissions changed');
   await expect(page.getByText(/pigeon/)).toHaveCount(0);
@@ -159,6 +177,124 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   done();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await expect(page.getByText(/pigeon/)).toHaveCount(0);
-  assert.deepEqual(errors, []);
   assert.equal(calls.filter((c) => c?.kind === 'react').length, 1);
+});
+
+test('souvenir previews and PNGs use only the approved line and current products', async (t) => {
+  const { button, page, calls, server, round } = await panel(t);
+  await expect(button('Replay reveal')).toBeVisible();
+  // Use a reviewed evergreen pairing, distinct from the synthetic long line.
+  round.prompt = 'The museum just paid millions for ____.';
+  round.winner.card = 'a very persuasive pigeon';
+  server.products = ['souvenir'];
+  await button('Refresh').click();
+  await expect(page.getByText(/The museum/).first()).toBeVisible();
+  assert.equal(server.shopReads, 0);
+  await button('Preview share card').click();
+  await expect(button('Classic')).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 900, height: 850 });
+  const enlarged = await page.addStyleTag({
+    content: 'button > div { font-size: 24px !important; }',
+  });
+  for (const name of ['High Tide', 'Starstruck', 'Encore']) {
+    const rect = await button(name).boundingBox();
+    assert.ok(rect && rect.width >= 48 && rect.width < 300 && rect.height >= 48);
+  }
+  await page.setViewportSize({ width: 320, height: 740 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await enlarged.evaluate((el) => {
+    el.parentNode?.removeChild(el);
+  });
+  const image = page.locator('img[src^="blob:"]');
+  const download = button('Download PNG');
+  await button('High Tide').click();
+  await expect(page.getByText(/stays in the group/)).toBeVisible();
+  await expect(page.getByText(/pigeon/)).toHaveCount(0);
+  await expect(button('Replay animation')).toBeEnabled();
+  const before = calls.length;
+  await button('Replay animation').click();
+  await expect(page.getByTestId('postcard-motion')).toBeVisible();
+  assert.equal(calls.length, before);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(button('Replay animation')).toHaveCount(0);
+  await expect(page.getByTestId('postcard-motion')).toHaveCount(0);
+  await page.evaluate(() => {
+    const draw = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (...args) {
+      document.body.dataset.drawn += `${args[0]} `;
+      draw.apply(this, args);
+    };
+  });
+  await button('Include winning line').click();
+  const sentence = 'The museum just paid millions for a very persuasive pigeon.';
+  await expect(page.getByText(sentence)).toBeVisible();
+  await expect(page.getByText(round.winner.author)).toHaveCount(0);
+  for (const [name, color] of [
+    ['Classic', [99, 235, 193]],
+    ['High Tide', [8, 124, 134]],
+    ['Starstruck', [64, 48, 99]],
+    ['Encore', [145, 30, 64]],
+  ] as const) {
+    await page.evaluate(() => {
+      document.body.dataset.drawn = '';
+    });
+    await button(name).click();
+    await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+    await expect(download).toBeEnabled();
+    await expect(button('Replay animation')).toHaveCount(0);
+    await expect(page.locator('body')).toHaveAttribute('data-drawn', new RegExp(sentence));
+    await expect(page.locator('body')).not.toHaveAttribute(
+      'data-drawn',
+      /A really long name|guest|entry|first/,
+    );
+    const preview = await image.evaluate(async (img: HTMLImageElement) => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      if (!ctx) throw new Error();
+      ctx.drawImage(img, 10, 1050, 1, 1, 0, 0, 1, 1);
+      const response = await fetch(img.src);
+      const blob = await response.blob();
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      return {
+        base64,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        color: Array.from(ctx.getImageData(0, 0, 1, 1).data),
+      };
+    });
+    assert.equal(preview.width, 1080);
+    assert.equal(preview.height, 1080);
+    assert.deepEqual(preview.color, [...color, 255]);
+    const reads: number = server.shopReads;
+    const requestCount = calls.length;
+    const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+    const data = await readFile(await file.path());
+    assert.ok(data.equals(Buffer.from(preview.base64, 'base64')));
+    assert.equal(server.shopReads - reads, name === 'Classic' ? 0 : 1);
+    assert.deepEqual(calls.slice(requestCount).filter(Boolean), [
+      { kind: 'preview', includeLine: true },
+    ]);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  }
+  server.allowed = false;
+  await button('Share image').click();
+  await expect(page.getByRole('alert')).toContainText('Sharing permissions changed');
+  await expect(page.getByText(/pigeon/)).toHaveCount(0);
+  await expect(button('Encore')).toHaveAttribute('aria-pressed', 'true');
+  server.products = ['souvenir-extra'];
+  await button('Share image').click();
+  await expect(page.getByRole('alert')).toContainText('Review Classic');
+  await expect(button('Encore')).toHaveCount(0);
+  await expect(page.locator('body')).not.toHaveAttribute('data-shared');
+  await button('Close preview').click();
+  server.shopDown = true;
+  await button('Preview share card').click();
+  await expect(download).toBeEnabled();
+  await expect(button('High Tide')).toHaveCount(0);
+  await button('Share image').click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared', /image\/png/);
 });
