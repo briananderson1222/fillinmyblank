@@ -654,6 +654,9 @@ footer a:focus-visible {
   .confetti {
     display: none;
   }
+  footer a {
+    flex-basis: calc(50% - 0.8rem);
+  }
   footer a:first-child {
     flex-basis: 100%;
   }

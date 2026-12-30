@@ -13,7 +13,8 @@ import {
   type Transport,
 } from './providers.ts';
 import { emailConfig, emailProof, startEmail } from './email.ts';
-import { account, type Attempt, checkOwner, finish, signOut } from './store.ts';
+import { account, checkOwner } from './links.ts';
+import { type Attempt, finish, signOut } from './store.ts';
 
 const random = () => randomBytes(32).toString('base64url');
 const expired = () => new SocialError(403, 'Sign-in expired or canceled. Please start again.');
@@ -52,7 +53,7 @@ export function identityRouter(
   const email = options.providers.includes('email') ? emailConfig(settings) : undefined;
   app.get('/', (c) => c.json(options));
   app.post('/sign-out', async (c) => {
-    await signOut(pool, await sessionDigest(c));
+    await signOut(pool, await sessionDigest(c), options.providers);
     return c.body(null, 204);
   });
   app.post('/start', async (c) => {
@@ -67,8 +68,12 @@ export function identityRouter(
     if (anonymous && c.req.header('Authorization')) throw invalid();
     const digest = anonymous ? null : await sessionDigest(c);
     const actor = digest ? await account(pool, digest) : undefined;
-    if (actor) checkOwner(actor, action);
     const now = clock();
+    if (actor) {
+      checkOwner(actor, action, now);
+      if (intent === 'disconnect' && actor.provider && !options.providers.includes(actor.provider))
+        throw new SocialError(403, 'Verify an available sign-in before disconnecting this one.');
+    }
     if (provider === 'email') {
       if (!email) throw expired();
       await startEmail(pool, email, action, flow, now, actor?.id, digest, transport);
@@ -154,6 +159,7 @@ export function identityRouter(
       [await hash(state), await hash(verifier), clock(), bearer, mac],
     );
     const flow = rows[0];
+    if (flow && !options.providers.includes(flow.provider)) throw expired();
     if (!flow) {
       if (mac) throw new SocialError(403, 'Check your code or request a new one.');
       throw expired();
@@ -186,7 +192,7 @@ export function identityRouter(
       transport,
     );
     if (bearer && (flow.intent === 'disconnect' || flow.intent === 'erase')) {
-      checkOwner(await account(pool, bearer), flow, verified.subject);
+      checkOwner(await account(pool, bearer), flow, clock(), verified.subject);
       await verified.revoke();
     }
     const result = await finish(pool, flow, verified.subject, clock, { name, createIfMissing });

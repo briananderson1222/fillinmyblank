@@ -6,7 +6,7 @@ The web policy link uses the current origin. Native builds use the configured AP
 
 ## Connected profiles
 
-[Apple and Google sign-in](identity.md) replaces guest recovery when a provider is connected. The legacy deletion route returns 403 while linked. Use the erase flow with the existing bearer, a new verified grant for the same provider and subject and explicit DELETE confirmation. Revoke the provider grant first. A failed exchange or revocation leaves the account intact. On successful erasure the player transaction removes the link and cascades all linked attempts. Anonymous one-time attempts expire independently.
+[Apple, Google and email sign-in](identity.md) replaces guest recovery when a provider is connected. The legacy deletion route returns 403 while linked. Use the erase flow with the existing bearer, a fresh proof of the linked subject and explicit DELETE confirmation. Require Apple whenever linked and revoke that grant first. Otherwise use the current method and revoke its grant for Google. A failed exchange or revocation leaves the account intact. On successful erasure the player transaction removes all sign-ins, gaming links and linked attempts. Anonymous one-time attempts expire independently.
 
 ## Contract
 
@@ -30,6 +30,7 @@ The database locks the player, affected circles in ID order and the current sess
 | progression_receipts, progression_profiles, progression_weeks, progression_runs, progression_scores | Delete the player’s reward instructions, progress, streaks and scores in every scope. A stale worker cannot rebuild them. |
 | safety_reports, safety_removals, safety_limits, safety_reviews | Delete reports by or about the player and remove their restrictions and limits. Reviewer decisions can remain without the case link. |
 | push_devices, push_deliveries, billing_binding, billing_reference | Delete registrations, associated deliveries and sandbox lookup bindings through foreign keys. Separately review provider retention before activating integrations. |
+| Optional feedback | Settings → Give feedback sends only platform, topic and score on explicit submission. Anonymous counts have no profile link and survive account deletion. |
 | Optional diagnostics | The device-local switch applies across profiles. Reports omit account identifiers and expire with log rotation. See [diagnostics](diagnostics.md). |
 | shop_wallet, shop_ledger, shop_receipt | Delete wallet and equipment. Keep immutable credits and purchases, transaction and refund records and their retired IDs for audit and duplicate prevention. Treat IDs and source keys as pseudonymous. They cannot restore a session. No live checkout is enabled. |
 
@@ -42,3 +43,9 @@ Apply [080](../apps/api/migrations/080_player_deletion.sql) as the migration own
 In addition to the prior pilot grants, the runtime needs DELETE on players, progression_receipts, progression_profiles, progression_weeks and progression_scores. Keep DELETE on progression_runs, UPDATE including title on circles, existing highlight access and SELECT and UPDATE on matching_pilot even if admission is disabled. Cascades need no new child-table grants. Preserve the shop ledger trigger and restricted receipt access.
 
 Guest deletion uses one request and one connection with at most 13 statements including BEGIN and COMMIT. There is no new service, standing connection or scheduled work. To catch departed players, the social deletion path scans pilot circle and highlight snapshots. Locked rows and changes are batched. Revisit indexing and memory bounds before growing past the private pilot. Check the restricted role against an isolated upgrade and run `npm run ci` with a disposable TEST_DATABASE_URL. Exercise both confirmation scopes, recovery and failures, anonymity, reward retries and the exported web policy link.
+
+## Feedback rollout
+
+Apply 200_feedback.sql after 190 with the migration runner. Grant the API role SELECT, INSERT and UPDATE on feedback_totals only. Verify a rating with a disposable database before distributing clients. The PostgreSQL pilot serves the endpoint. The memory demo cannot confirm ratings. Remove the UI first to pause submissions and keep the table through any rollback. Review store disclosures and ingress logging before release.
+
+One explicit tap makes one small anonymous POST and one atomic upsert. There is no automatic retry, background traffic or extra pool. The server limits accepted requests to 30 per minute per process. Treat counts as directional because repeats are possible. At most 3,480 combinations occupy 29 UTC slots per platform, topic and score. Reuse resets that slot, older untouched totals and backups can persist. There is no free text, player identifier or per-response timestamp in storage.

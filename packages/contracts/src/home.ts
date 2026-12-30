@@ -13,10 +13,10 @@ export interface HomeGame {
 export interface HomeFeed {
   pilot?: { matching: boolean; bots?: true };
   quickPlayRequiresLink?: true;
-  profile: Pick<Profile, 'id' | 'name' | 'avatar'> & {
+  profile: Pick<Profile, 'id' | 'name' | 'avatar' | 'provider' | 'providers'> & {
     companion?: Profile['avatar'];
     frame?: 'ripple' | 'eclipse' | 'sundae';
-    provider?: import('./identity.ts').Provider;
+    linkUntil?: number;
   };
   games: HomeGame[];
   nextCursor?: string;

@@ -11,13 +11,13 @@ const day = 86400000;
 const source = (now: number) => `ad-bonus/${new Date(now).toISOString().slice(0, 10)}`;
 
 const actor = `SELECT p.id,
-    (i.player IS NOT NULL AND ($2::uuid[] IS NULL OR p.id=ANY($2))) AS allowed,
+    (s.provider IS NOT NULL AND ($2::uuid[] IS NULL OR p.id=ANY($2))) AS allowed,
     EXISTS (SELECT FROM shop_ledger WHERE player_id=p.id AND kind='award' AND source_id=$3) AS claimed,
     EXISTS (SELECT FROM (
       SELECT expires_at FROM shop_receipt WHERE player_id=p.id AND product='supporter' AND NOT refunded
       ORDER BY expires_at DESC NULLS FIRST LIMIT 1
     ) latest WHERE expires_at IS NULL OR expires_at>$4) AS supporter
-  FROM sessions s JOIN players p ON p.id=s.player LEFT JOIN identities i ON i.player=p.id
+  FROM sessions s JOIN players p ON p.id=s.player
   WHERE s.digest=$1 AND NOT p.practice`;
 
 // A provider transaction is unique globally. Both paths must also win the

@@ -142,8 +142,13 @@ async function setup(t: TestContext) {
       practice,
     ]);
     await pool.query('INSERT INTO sessions(player,digest) VALUES ($1,$2)', [id, digest]);
-    if (linked)
-      await pool.query("INSERT INTO identities VALUES ($1,'email',$2)", [id, randomUUID()]);
+    if (linked) {
+      await pool.query("INSERT INTO identities VALUES ($1,'email',$2),($1,'apple',$2)", [
+        id,
+        randomUUID(),
+      ]);
+      await pool.query("UPDATE sessions SET provider='email' WHERE player=$1", [id]);
+    }
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const status = (platform = 'android') =>
       app.request(`/v1/ads/status?platform=${platform}&review=1`, { headers });

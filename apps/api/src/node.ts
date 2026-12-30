@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server';
 import { adsRouter } from './ads/index.ts';
 import { billingRouter } from './billing/index.ts';
+import { adminRouter } from './identity/admin.ts';
 import { connect } from './pool.ts';
 import { api } from './http.ts';
 import { pilot } from './pilot.ts';
@@ -21,6 +22,11 @@ const app = pool
         IDENTITY_EMAIL_KEY: process.env.IDENTITY_EMAIL_KEY,
         IDENTITY_EMAIL_FROM: process.env.IDENTITY_EMAIL_FROM,
         RESEND_API_KEY: process.env.RESEND_API_KEY,
+        PLAY_GAMES_APP_ID: process.env.PLAY_GAMES_APP_ID,
+        PLAY_GAMES_CLIENT_ID: process.env.PLAY_GAMES_CLIENT_ID,
+        PLAY_GAMES_CLIENT_SECRET: process.env.PLAY_GAMES_CLIENT_SECRET,
+        GAME_CENTER_BUNDLE_ID: process.env.GAME_CENTER_BUNDLE_ID,
+        GAME_CENTER_CERTIFICATES: process.env.GAME_CENTER_CERTIFICATES,
         GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
         APPLE_SERVICE_ID: process.env.APPLE_SERVICE_ID,
@@ -42,7 +48,10 @@ const app = pool
   : api(new Memory(), local);
 if (pool && (process.env.BILLING_MODE === 'sandbox' || process.env.BILLING_MODE === 'live'))
   app.route('/', billingRouter(pool, process.env));
-if (pool) app.route('/', adsRouter(pool, process.env));
+if (pool) {
+  app.route('/', adsRouter(pool, process.env));
+  app.route('/', adminRouter(pool, process.env.ADMIN_HANDOFF_KEY));
+}
 const server = serve(
   {
     fetch: app.fetch,

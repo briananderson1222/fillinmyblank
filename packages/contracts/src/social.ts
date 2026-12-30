@@ -64,6 +64,8 @@ export type FriendEdit = z.infer<typeof friendEdit>;
 export type Page = z.infer<typeof page>;
 export type ProfileEdit = z.infer<typeof profileEdit>;
 export interface Profile {
+  provider?: import('./identity.ts').Provider;
+  providers?: import('./identity.ts').Provider[];
   avatar?: AvatarId;
   id: string;
   name: string;

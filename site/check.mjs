@@ -183,6 +183,9 @@ try {
     const play = page.locator(path === '/' ? '.copy .cta' : 'header .play');
     await expect(play).toHaveAccessibleName('Play now');
     await expect(play).toHaveAttribute('href', game);
+    const account = page.getByRole('link', { name: 'My account', exact: true });
+    await expect(account).toHaveAttribute('href', game + 'profile');
+    await expect(account).toBeVisible();
     if (path === '/support/')
       await expect(page.getByRole('link', { name: 'Open the game' })).toHaveAttribute('href', game);
     if (path === '/privacy/')
@@ -193,6 +196,7 @@ try {
     for (const href of await page.locator('a').evaluateAll((links) => links.map((a) => a.href))) {
       if (
         href === game ||
+        href === game + 'profile' ||
         (path === '/privacy/' &&
           href === 'https://policies.google.com/technologies/partner-sites') ||
         (path === '/privacy/' && href === game + '?delete=1') ||

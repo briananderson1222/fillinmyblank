@@ -15,6 +15,7 @@ import { Tool, s as shared } from './home/play';
 import { Avatar } from './home/avatar';
 import { SymbolIcon } from './home/system';
 import { feedback, toggle } from './feedback';
+import { RatingForm } from './feedback/rating';
 import { usePreferences } from './feedback/preferences';
 import { useDismissOnBack } from './feedback/back';
 import type { Inbox } from '@fimb/contracts';
@@ -78,7 +79,7 @@ export function Guide({
   recover?: () => void;
   busy?: boolean;
 }) {
-  const [panel, show] = useState<'guide' | 'settings'>();
+  const [panel, show] = useState<'guide' | 'settings' | 'rating'>();
   // Handle Escape even while the web modal is being presented.
   useEffect(() => {
     if (!panel || Platform.OS !== 'web') return;
@@ -127,14 +128,22 @@ export function Guide({
             >
               <View style={s.bar}>
                 <Text accessibilityRole="header" style={s.title}>
-                  {settings ? 'Settings' : 'How to play'}
+                  {panel === 'rating' ? 'Feedback' : settings ? 'Settings' : 'How to play'}
                 </Text>
                 <Tool label="Done" color="#11544c" act={close} />
               </View>
-              <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
-                {settings ? (
+              <ScrollView key={panel} contentContainerStyle={{ paddingBottom: 16 }}>
+                {panel === 'rating' ? (
+                  <RatingForm back={() => show('settings')} />
+                ) : settings ? (
                   <>
                     <FeedbackSettings />
+                    <Tool
+                      label="Give feedback"
+                      symbol="bubble.left"
+                      color="#11544c"
+                      act={() => show('rating')}
+                    />
                     {recover && (
                       <Tool
                         label="Recover guest profile"

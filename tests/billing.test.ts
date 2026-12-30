@@ -646,11 +646,12 @@ test(
     assert.equal((await app.request(path, { headers })).status, 403);
     assert.equal((await pool.query('SELECT FROM billing_binding')).rowCount, 0);
     await pool.query(
-      "INSERT INTO identities(player, provider, subject) VALUES ($1,'apple','fixture')",
+      "INSERT INTO identities(player, provider, subject) VALUES ($1,'apple','fixture'),($1,'google','fixture')",
       [player],
     );
+    await pool.query("UPDATE sessions SET provider='apple' WHERE player=$1", [player]);
     assert.equal((await verify()).status, 403);
-    await pool.query("UPDATE identities SET provider='google' WHERE player=$1", [player]);
+    await pool.query("UPDATE sessions SET provider='google' WHERE player=$1", [player]);
     assert.equal((await routes(pool, config).request(path, { headers })).status, 403);
     const options = (await (await app.request(path, { headers })).json()) as BillingOptions;
     assert.equal(options.mode, 'live');
@@ -662,6 +663,7 @@ test(
     assert.equal(new Set(attempts.map((a) => a.nonce)).size, 1);
     assert.equal((await verify()).status, 200);
     assert.equal(acknowledged, 1);
+    await pool.query('UPDATE sessions SET provider=NULL WHERE player=$1', [player]);
     await pool.query('DELETE FROM identities WHERE player=$1', [player]);
     assert.equal((await verify()).status, 403);
     refunded = true;

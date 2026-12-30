@@ -4,7 +4,7 @@ import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { InlineAction } from './InlineAction';
 import { gameOrigin } from './game-origin';
 import { Email } from '../identity/Email';
-import { linked, Pending } from '../identity';
+import { connected, labels, linked, Pending } from '../identity';
 import { paper } from '../card-motion';
 import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
@@ -51,7 +51,7 @@ export function DeleteAccount({
   cancel: () => void;
 }) {
   const [confirmation, setConfirmation] = useState('');
-  const provider = linked(session);
+  const provider = connected(session).includes('apple') ? 'apple' : linked(session);
   const sending = session.operation === 'delete';
   return (
     <>
@@ -70,7 +70,7 @@ export function DeleteAccount({
         </Text>
         {provider && (
           <Text style={s.body}>
-            Verify your connected account to revoke access and delete your profile.
+            Verify with {labels[provider]} to remove all connected sign-ins and delete your profile.
           </Text>
         )}
         <Text style={s.body}>Type DELETE to confirm.</Text>

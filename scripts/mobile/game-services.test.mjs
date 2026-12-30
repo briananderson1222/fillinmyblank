@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import configure from '../../apps/game/src/game-services/config.js';
+import withGames from '../../apps/game/src/game-services/with-games.js';
+
+const { expo } = JSON.parse(readFileSync('apps/game/app.json', 'utf8'));
+const ids = {
+  FIMB_PLAY_GAMES_APP_ID: '123456',
+  FIMB_PLAY_GAMES_CLIENT_ID: 'synthetic.apps.googleusercontent.com',
+};
+test('gaming opt-ins do not change ordinary login and reject partial or unsafe settings', () => {
+  assert.deepEqual(configure(expo, {}).ios, expo.ios);
+  assert.deepEqual(configure(expo, ids).ios, expo.ios);
+  const apple = configure(expo, { FIMB_GAME_CENTER: '1' });
+  assert.equal(apple.ios.usesAppleSignIn, true);
+  assert.equal(apple.ios.entitlements['com.apple.developer.game-center'], true);
+  for (const bad of [
+    { FIMB_GAME_CENTER: 'no' },
+    { FIMB_PLAY_GAMES_APP_ID: '123' },
+    { ...ids, FIMB_PLAY_GAMES_APP_ID: '0' },
+    { ...ids, FIMB_PLAY_GAMES_CLIENT_ID: '<not-xml>' },
+  ])
+    assert.throws(() => configure(expo, bad));
+});
+
+test('Expo stages only the selected SDK and removes prior modules on opt-out', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fimb-native-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const platform of ['ios', 'android']) {
+    const root = join(dir, platform);
+    const moduleDir = join(root, 'fimb-modules/game-services');
+    async function prebuild(env) {
+      const config = configure(expo, env);
+      const [, options] = config.plugins.at(-1);
+      const plugin = withGames(config, options);
+      await plugin.mods[platform].dangerous({
+        modRequest: { projectRoot: resolve('apps/game'), platformProjectRoot: root },
+      });
+    }
+    const ios = { FIMB_GAME_CENTER: '1' };
+    await prebuild(platform === 'ios' ? ids : ios);
+    assert.ok(!existsSync(moduleDir));
+    await prebuild({ ...ids, ...ios, PLAY_GAMES_CLIENT_SECRET: 'never-bundled' });
+    assert.ok(existsSync(join(moduleDir, 'expo-module.config.json')));
+    assert.ok(!existsSync(join(moduleDir, platform === 'ios' ? 'android' : 'ios')));
+    if (platform === 'android') {
+      const xml = readFileSync(join(moduleDir, 'android/src/main/res/values/games.xml'), 'utf8');
+      assert.match(xml, /123456/);
+      assert.ok(xml.includes(ids.FIMB_PLAY_GAMES_CLIENT_ID));
+      assert.ok(!xml.includes('never-bundled'));
+      const manifest = readFileSync(
+        join(moduleDir, 'android/src/main/AndroidManifest.xml'),
+        'utf8',
+      );
+      assert.match(manifest, /PlayGamesInitProvider"\s+tools:node="remove"/);
+      assert.match(manifest, /SUPPRESS_GAME_PROFILE_CREATION"\s+android:value="true"/);
+    } else assert.ok(existsSync(join(moduleDir, 'ios/FimbGameCenter.podspec')));
+    await prebuild({});
+    assert.ok(!existsSync(moduleDir));
+  }
+});
