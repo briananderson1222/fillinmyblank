@@ -47,7 +47,7 @@ function event(
     mode: 'friends',
   } as GameEvent | Observation;
 }
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, clock = () => start + day) {
   const schema = `activity_${uid().replaceAll('-', '')}`;
   const db = new Pool({ connectionString, options: `-c search_path=${schema}`, max: 2 });
   t.after(async () => {
@@ -70,7 +70,7 @@ async function fixture(t: TestContext) {
         req.headers.get('authorization') === 'Bearer fixture'
           ? { playerId: player, circleIds: circles }
           : undefined,
-      () => start + day,
+      clock,
     ),
   );
   const request = (path = '', payload?: unknown, auth = true) =>
@@ -535,5 +535,58 @@ test(
       [player, others[0]],
     );
     assert.deepEqual(await viewer(req), { playerId: player, circleIds: [] });
+  },
+);
+
+test(
+  'channel switches cancel outstanding jobs independently and isolate a new recap after mute',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, save, add, read } = await fixture(t);
+    const initial = (await read()).preferences;
+    assert.equal(initial.turns, false);
+    assert.equal(initial.verdicts, false);
+    const sink = new TestSink();
+    await save({
+      turns: true,
+      verdicts: true,
+      reminders: true,
+      digest: true,
+      quietStart: 0,
+      quietEnd: 0,
+    });
+    await add(event('turn_ready'), event('won'));
+    await save({ turns: false });
+    await save({ turns: true });
+    await drainActivity(db, all, sink, () => start);
+    assert.deepEqual([...sink.received.values()], [{ channel: 'verdict' }]);
+    await drainActivity(db, all, sink, () => start + 2 * hour);
+    assert.deepEqual([...sink.received.values()].at(-1), { channel: 'reminder' });
+    await save({ muted: true });
+    await save({ muted: false });
+    await add(event('reaction_received', start + 3 * hour));
+    await drainActivity(db, all, sink, () => start + day + 9 * hour);
+    assert.deepEqual([...sink.received.values()].slice(2), [
+      { channel: 'digest', totals: { won: 0, reaction_received: 1, daily_completed: 0 } },
+    ]);
+  },
+);
+
+test(
+  'morning recap waits for local nine and disappears on loss of access',
+  { skip: !connectionString },
+  async (t) => {
+    let now = start + day + 16 * hour - 1;
+    const { read, save, add, leave } = await fixture(t, () => now);
+    await save({ digest: true, timeZone: 'America/Denver' });
+    await add(event('won', start + 8 * hour), event('reaction_received', start + 9 * hour), {
+      ...event('daily_completed', start + 10 * hour),
+      mode: 'daily',
+    });
+    assert.equal((await read()).recap, undefined);
+    now++;
+    assert.deepEqual((await read()).recap, { wins: 1, reactions: 1, challenges: 1 });
+    leave();
+    assert.equal((await read()).recap, undefined);
   },
 );

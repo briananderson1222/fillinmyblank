@@ -1,10 +1,12 @@
 import type { ActivityFeed, ActivityItem, NotificationPreferences } from '@fimb/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { enablePush, forgetPush, supportsPush } from './push';
+import { Crown } from '../crown';
 import { gold, ink, mint, paper } from '../card-motion';
 
 const labels: Record<ActivityItem['kind'], string> = {
+  verdict: 'Your round has a winner',
   answered: 'You sent a card',
   judged: 'You picked a winner',
   won: 'Your card won!',
@@ -35,6 +37,7 @@ function Button({
     <Pressable
       accessibilityRole="button"
       disabled={disabled}
+      accessibilityState={{ disabled }}
       onPress={act}
       style={({ pressed }) => [
         s.button,
@@ -77,6 +80,28 @@ function Hour({
             <Text style={s.label}>{delta < 0 ? '−' : '+'}</Text>
           </Pressable>
         ))}
+      </View>
+    </View>
+  );
+}
+
+function alertsOn(p: NotificationPreferences) {
+  return p.turns || p.verdicts || p.reminders || p.digest;
+}
+
+// A crowned envelope. The heading and message carry the meaning without art.
+function Envelope() {
+  return (
+    <View
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={s.art}
+    >
+      <Crown width={44} />
+      <View style={s.envelope}>
+        <View style={s.flap} />
+        <View style={s.seal} />
       </View>
     </View>
   );
@@ -128,12 +153,17 @@ function Panel({ token, request, onOpen }: Props) {
     };
   }, [reload, token, request, zone]);
 
+  useEffect(() => {
+    if (settings || busy) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setReload((n) => n + 1);
+    });
+    return () => sub.remove();
+  }, [settings, busy]);
+
   const offer = feed?.push && supportsPush(feed.push) ? feed.push : undefined;
   const canEnable =
-    !!draft?.revision &&
-    (draft.reminders || draft.digest) &&
-    !draft.muted &&
-    draft === feed?.preferences;
+    !!draft?.revision && alertsOn(draft) && !draft.muted && draft === feed?.preferences;
   async function register() {
     if (!draft || !offer || busy || !canEnable) return;
     setBusy(true);
@@ -160,13 +190,18 @@ function Panel({ token, request, onOpen }: Props) {
         token,
         unsubscribe ? {} : draft,
       );
-      const off = !saved.reminders && !saved.digest;
+      if (!mounted.current) return;
+      const off = !alertsOn(saved);
       if (off) await forgetPush().catch(() => {});
       setFeed(
         (f) =>
           f && {
             ...f,
             preferences: saved,
+            recap:
+              saved.digest && !saved.muted && saved.timeZone === f.preferences.timeZone
+                ? f.recap
+                : undefined,
             push: off && f.push ? { ...f.push, registered: false } : f.push,
           },
       );
@@ -186,10 +221,13 @@ function Panel({ token, request, onOpen }: Props) {
 
   return (
     <View style={[s.screen, s.content]}>
-      <View style={s.row}>
-        <Text accessibilityRole="header" style={s.title}>
-          Activity
-        </Text>
+      <View style={[s.row, s.hero]}>
+        <View style={s.row}>
+          <Envelope />
+          <Text accessibilityRole="header" style={s.title}>
+            Activity
+          </Text>
+        </View>
         <Button label="Refresh" disabled={busy} act={() => setReload((n) => n + 1)} />
       </View>
       {!!status && (
@@ -199,6 +237,7 @@ function Panel({ token, request, onOpen }: Props) {
       )}
       {draft && (
         <Button
+          disabled={busy}
           label={settings ? 'Back to activity' : 'Notification settings'}
           act={() => setSettings(!settings)}
         />
@@ -210,13 +249,15 @@ function Panel({ token, request, onOpen }: Props) {
           </Text>
           <Text style={s.body}>
             {offer
-              ? 'Save your choices, then enable alerts on one device for 28 days. Expo delivers a generic message without game details.'
-              : 'Choose what you’d like to hear about. Push registration is unavailable here.'}
+              ? 'Save your choices, then enable one device for 28 days. Expo sends up to four alerts a day. Names and cards stay in the game.'
+              : 'Manage your alerts here. Enable a device in the iOS or Android app when available.'}
           </Text>
           {(
             [
+              ['turns', 'New cards to play or judge'],
+              ['verdicts', 'Results for cards I played'],
               ['reminders', 'Remind me after two hours'],
-              ['digest', 'Morning recap of wins, reactions and daily challenges'],
+              ['digest', '9 am recap of wins, reactions and daily challenges'],
               ['muted', 'Mute all notifications'],
             ] as const
           ).map(([key, label]) => (
@@ -224,6 +265,7 @@ function Panel({ token, request, onOpen }: Props) {
               key={key}
               accessibilityRole="switch"
               aria-checked={draft[key]}
+              accessibilityState={{ checked: draft[key], disabled: busy }}
               accessibilityLabel={label}
               disabled={busy}
               onPress={() => edit({ [key]: !draft[key] })}
@@ -245,8 +287,18 @@ function Panel({ token, request, onOpen }: Props) {
             change={(quietStart) => edit({ quietStart })}
           />
           <Hour label="Until" hour={draft.quietEnd} change={(quietEnd) => edit({ quietEnd })} />
-          {draft.quietStart === draft.quietEnd && <Text style={s.body}>Quiet hours are off.</Text>}
+          <Text style={s.body}>
+            {draft.quietStart === draft.quietEnd
+              ? 'Quiet hours are off.'
+              : `Alerts wait until ${hourLabel(draft.quietEnd)}. Set both times alike to turn quiet hours off.`}
+          </Text>
           <Button label="Save settings" primary disabled={busy} act={() => save()} />
+          {feed?.push?.registered && (
+            <Text style={s.body}>
+              One device is registered.{' '}
+              {offer ? 'Renewing here replaces it.' : 'Unsubscribe to remove it.'}
+            </Text>
+          )}
           {offer && (
             <>
               {!canEnable && (
@@ -266,6 +318,16 @@ function Panel({ token, request, onOpen }: Props) {
       )}
       {feed && !settings && (
         <>
+          {feed.recap && (
+            <View style={[s.panel, s.ready]}>
+              <Text accessibilityRole="header" style={s.title}>
+                Yesterday’s recap
+              </Text>
+              <Text style={s.body}>Wins · {feed.recap.wins}</Text>
+              <Text style={s.body}>Reactions · {feed.recap.reactions}</Text>
+              <Text style={s.body}>Daily challenges · {feed.recap.challenges}</Text>
+            </View>
+          )}
           <Text accessibilityRole="header" style={s.title}>
             Last two weeks
           </Text>
@@ -275,7 +337,10 @@ function Panel({ token, request, onOpen }: Props) {
           {feed.items.map(({ kind, circleId, occurredAt }, i) => {
             const content = (
               <>
-                <Text style={s.label}>{labels[kind]}</Text>
+                <View style={s.row}>
+                  {kind === 'won' && <Crown width={36} />}
+                  <Text style={[s.label, s.grow]}>{labels[kind]}</Text>
+                </View>
                 <Text style={s.body}>{new Date(occurredAt).toLocaleString()}</Text>
               </>
             );
@@ -285,7 +350,12 @@ function Panel({ token, request, onOpen }: Props) {
                 key={key}
                 accessibilityRole="button"
                 accessibilityHint="Open this game"
-                style={s.panel}
+                style={({ pressed }) => [
+                  s.panel,
+                  kind === 'won' && s.win,
+                  kind === 'turn_ready' && s.ready,
+                  pressed && s.pressed,
+                ]}
                 onPress={() => onOpen(circleId)}
               >
                 {content}
@@ -304,9 +374,50 @@ function Panel({ token, request, onOpen }: Props) {
 }
 
 const s = StyleSheet.create({
-  screen: { backgroundColor: paper },
+  screen: { backgroundColor: paper, borderRadius: 22 },
+  hero: {
+    backgroundColor: mint,
+    borderWidth: 2,
+    borderBottomWidth: 5,
+    borderColor: ink,
+    borderRadius: 16,
+    padding: 10,
+  },
+  art: { alignItems: 'center', transform: [{ rotate: '-9deg' }] },
+  envelope: {
+    marginTop: -16,
+    width: 54,
+    height: 34,
+    backgroundColor: paper,
+    borderColor: ink,
+    borderWidth: 2,
+    borderRadius: 6,
+    overflow: 'hidden',
+    alignItems: 'center',
+  },
+  flap: {
+    width: 40,
+    height: 40,
+    borderWidth: 2,
+    borderColor: ink,
+    backgroundColor: '#fff',
+    marginTop: -25,
+    transform: [{ rotate: '45deg' }],
+  },
+  seal: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: ink,
+    backgroundColor: gold,
+    marginTop: 0,
+  },
+  win: { backgroundColor: '#fff0b6' },
+  ready: { backgroundColor: '#d6fff1' },
+  pressed: { opacity: 0.7 },
   content: { padding: 16, gap: 14, width: '100%', maxWidth: 560, alignSelf: 'center' },
-  title: { color: ink, fontWeight: '900', fontSize: 23 },
+  title: { color: ink, fontFamily: 'Slab', fontSize: 22, lineHeight: 32, flexShrink: 1 },
   body: { color: ink, fontSize: 16 },
   label: { color: ink, fontSize: 16, fontWeight: '800' },
   row: {
@@ -321,6 +432,7 @@ const s = StyleSheet.create({
     borderColor: ink,
     borderWidth: 2,
     borderRadius: 18,
+    borderBottomWidth: 5,
     backgroundColor: '#fffdf7',
     padding: 14,
     gap: 10,
@@ -334,7 +446,9 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderColor: ink,
-    borderWidth: 1.5,
+    borderWidth: 2,
+    borderBottomWidth: 4,
+    backgroundColor: paper,
     borderRadius: 14,
     paddingHorizontal: 10,
   },

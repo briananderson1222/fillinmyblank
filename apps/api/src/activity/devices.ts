@@ -6,6 +6,7 @@ import { activityKey } from './events.ts';
 export interface PushSettings {
   ACTIVITY_DELIVERY?: string;
   ACTIVITY_TESTER_IDS?: string;
+  ACTIVITY_DEVICE_CAP?: string;
   PUSH_PROJECT_ID?: string;
   PUSH_APP_ID?: string;
   PUSH_STORAGE_KEY?: string;
@@ -16,15 +17,23 @@ export const consentLifetime = 28 * 86400000;
 
 export function pushConfig(settings: PushSettings) {
   const testers = settings.ACTIVITY_TESTER_IDS?.split(',').map((s) => s.trim().toLowerCase());
+  const mode = settings.ACTIVITY_DELIVERY;
+  const cap = settings.ACTIVITY_DEVICE_CAP;
+  if (mode === 'expo-production') {
+    if (testers || !cap || !/^(?:[1-9]|[1-7]\d|80)$/.test(cap)) return;
+  } else if (
+    mode !== 'expo-beta' ||
+    cap !== undefined ||
+    !testers ||
+    testers.length > 80 ||
+    !testers.every((id) => identifier.safeParse(id).success)
+  )
+    return;
   const projectId = settings.PUSH_PROJECT_ID;
   const appId = settings.PUSH_APP_ID;
   const accessToken = settings.EXPO_ACCESS_TOKEN;
   const key = settings.PUSH_STORAGE_KEY;
   if (
-    settings.ACTIVITY_DELIVERY !== 'expo-beta' ||
-    !testers ||
-    testers.length > 80 ||
-    !testers.every((id) => identifier.safeParse(id).success) ||
     !projectId ||
     !pushDevice.shape.projectId.safeParse(projectId).success ||
     !appId ||
@@ -36,7 +45,10 @@ export function pushConfig(settings: PushSettings) {
   )
     return;
   return {
-    testers,
+    mode,
+    testers: testers ?? [],
+    cap: Number(cap ?? 0),
+    eligible: (player: string) => mode === 'expo-production' || !!testers?.includes(player),
     projectId: projectId.toLowerCase(),
     appId,
     accessToken,
@@ -54,7 +66,7 @@ interface Address {
 function context(config: PushConfig, device: Address) {
   return Buffer.from(
     JSON.stringify([
-      'expo-beta',
+      config.mode,
       config.projectId,
       config.appId,
       device.platform,
@@ -88,28 +100,56 @@ export async function registerDevice(
   // Serialize consent against unsubscribe and recovery. A token already bound
   // to another session cannot silently change owners.
   try {
-    const saved = await db.query(
-      `INSERT INTO push_devices (player,registration,project,app,platform,fingerprint,encrypted,consented)
-       SELECT s.player,$2,$3,$4,$5,$6,$7,$8 FROM sessions s
+    const params = [
+      player,
+      registration,
+      config.projectId,
+      config.appId,
+      device.platform,
+      activityKey(device.token),
+      Buffer.concat([nonce, cipher.getAuthTag(), encrypted]),
+      now,
+      digest,
+      device.revision,
+      config.cap,
+    ];
+    const authorized = `SELECT s.player FROM sessions s
        JOIN players p ON p.id=s.player AND NOT p.practice
        JOIN activity_preferences a ON a.player=s.player
        WHERE s.player=$1 AND s.digest=$9 AND a.revision=$10 AND NOT a.muted
-         AND (a.reminders OR a.digest) FOR UPDATE OF s,a
+         AND (a.turns OR a.verdicts OR a.reminders OR a.digest) FOR UPDATE OF s,a`;
+    // Rotation can never create a registration, change its scope or extend consent.
+    if (device.refresh) {
+      const result = await db.query<{ registration: string }>(
+        `WITH allowed AS (${authorized})
+         UPDATE push_devices d SET
+           registration=CASE WHEN fingerprint=$6 THEN registration ELSE $2::uuid END,
+           encrypted=CASE WHEN fingerprint=$6 THEN encrypted ELSE $7::bytea END,
+           fingerprint=$6
+         FROM allowed WHERE d.player=allowed.player AND registration=$12 AND project=$3 AND app=$4
+           AND platform=$5 AND consented>$8::bigint-${consentLifetime}
+           AND CASE WHEN $11::int=0 THEN production_slot IS NULL ELSE production_slot<=$11 END
+         RETURNING registration`,
+        [...params, device.refresh],
+      );
+      return result.rows[0];
+    }
+    // One of a finite set of unique slots. Simultaneous claims for the same
+    // free slot fail closed and a later explicit request can try again.
+    const saved = await db.query(
+      `WITH allowed AS (${authorized}), slot AS (
+         SELECT n FROM generate_series(1,$11::int) n
+         LEFT JOIN push_devices d ON d.production_slot=n
+         WHERE d.player IS NULL OR d.player=$1 ORDER BY (d.player IS NULL),n LIMIT 1
+       )
+       INSERT INTO push_devices (player,registration,project,app,platform,fingerprint,encrypted,consented,production_slot)
+       SELECT player,$2,$3,$4,$5,$6,$7,$8,n FROM allowed LEFT JOIN slot ON true
+       WHERE $11=0 OR n IS NOT NULL
        ON CONFLICT (player) DO UPDATE SET registration=excluded.registration,
          project=excluded.project,app=excluded.app,platform=excluded.platform,
+         production_slot=excluded.production_slot,
          fingerprint=excluded.fingerprint,encrypted=excluded.encrypted,consented=excluded.consented`,
-      [
-        player,
-        registration,
-        config.projectId,
-        config.appId,
-        device.platform,
-        activityKey(device.token),
-        Buffer.concat([nonce, cipher.getAuthTag(), encrypted]),
-        now,
-        digest,
-        device.revision,
-      ],
+      params,
     );
     if (saved.rowCount) return { registration };
   } catch (error) {

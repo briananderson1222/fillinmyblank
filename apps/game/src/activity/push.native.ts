@@ -1,11 +1,11 @@
 import type { ActivityFeed, PushRegistration } from '@fimb/contracts';
-import { applicationId } from 'expo-application';
+import { applicationId, getInstallationTimeAsync } from 'expo-application';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect, useEffectEvent } from 'react';
 import { AppState, Platform } from 'react-native';
 import { request } from '../client';
-import { isActivityTap, registerWithConsent } from './consent';
+import { isActivityTap, registerWithConsent, syncInstallation, type PushStatus } from './consent';
 
 const project = process.env.EXPO_PUBLIC_PUSH_PROJECT_ID;
 const enabled = project && process.env.EXPO_PUBLIC_API_URL?.startsWith('https://');
@@ -26,18 +26,57 @@ async function permitted() {
   if (!permission.granted || permission.ios?.allowsAlert === false) return false;
   if (Platform.OS === 'android') {
     const channel = await Notifications.getNotificationChannelAsync('activity');
-    if (channel?.importance === Notifications.AndroidImportance.NONE) return false;
+    if (!channel || channel.importance === Notifications.AndroidImportance.NONE) return false;
   }
   return true;
 }
 
 export async function forgetPush() {
   await SecureStore.deleteItemAsync(marker);
+  if (enabled) {
+    Notifications.clearLastNotificationResponse();
+    await Notifications.dismissAllNotificationsAsync();
+  }
 }
 
 async function revoke(token: string, registration: string) {
   await request('activity/device/remove', token, { registration });
-  if ((await SecureStore.getItemAsync(marker)) === registration) await forgetPush();
+  if ((await SecureStore.getItemAsync(marker))?.split('/')[0] === registration) await forgetPush();
+}
+
+async function address(offer: Offer, devicePushToken?: Notifications.DevicePushToken) {
+  // Custom baseUrl opts out of unscoped SDK auto-registration. A listener
+  // always supplies its token to avoid recursively requesting another token.
+  return (
+    await Notifications.getExpoPushTokenAsync({
+      projectId: offer.projectId,
+      devicePushToken,
+      baseUrl: 'https://exp.host/--/api/v2/',
+    })
+  ).data;
+}
+
+async function remember(
+  token: string,
+  registration: string,
+  installed: number,
+  current: () => boolean,
+) {
+  if (!current()) {
+    await revoke(token, registration);
+    return false;
+  }
+  try {
+    await SecureStore.setItemAsync(marker, registration + '/' + installed);
+  } catch {
+    await revoke(token, registration);
+    throw new Error('Unable to save notification settings');
+  }
+  if (!current()) {
+    await revoke(token, registration);
+    return false;
+  }
+  return true;
 }
 
 export async function enablePush(
@@ -47,6 +86,7 @@ export async function enablePush(
   current: () => boolean,
 ) {
   if (!supportsPush(offer) || (Platform.OS !== 'android' && Platform.OS !== 'ios')) return false;
+  const installed = (await getInstallationTimeAsync()).getTime();
   const registered = await registerWithConsent(offer, revision, Platform.OS, {
     current,
     async prepareAndroid() {
@@ -64,59 +104,87 @@ export async function enablePush(
       });
       return permitted();
     },
-    async address() {
-      // Pin Expo's standard endpoint explicitly. This disables the SDK's
-      // automatic provider re-registration after app restart or token changes.
-      return (
-        await Notifications.getExpoPushTokenAsync({
-          projectId: offer.projectId,
-          baseUrl: 'https://exp.host/--/api/v2/',
-        })
-      ).data;
-    },
+    address: () => address(offer),
     register: (body) => request<PushRegistration>('activity/device', token, body),
   });
   if (!registered) return false;
-  try {
-    await SecureStore.setItemAsync(marker, registered.registration);
-  } catch {
-    await revoke(token, registered.registration);
-    throw new Error('Unable to save notification settings');
-  }
-  return true;
+  return remember(token, registered.registration, installed, current);
 }
 
 export function useActivityPush(token: string | undefined, onOpenActivity: () => void) {
   const open = useEffectEvent(onOpenActivity);
   useEffect(() => {
     if (!enabled || !token) return;
+    const bearer = token;
     let active = true;
     let last: string | undefined;
+    let syncing = false;
+    let refreshed = 0;
+    async function sync(tap: boolean, device?: Notifications.DevicePushToken) {
+      const saved = await SecureStore.getItemAsync(marker);
+      if (!saved || !active) return;
+      const installed = (await getInstallationTimeAsync()).getTime();
+      const refresh = !tap && !syncing && (!!device || Date.now() - refreshed >= 86400000);
+      if (refresh) syncing = true;
+      try {
+        await syncInstallation(saved, installed, {
+          current: () => active,
+          permitted,
+          revoke: (id) => revoke(bearer, id),
+          supports: supportsPush,
+          status: (registration) =>
+            request<PushStatus | undefined>('activity/device/status', bearer, { registration }),
+          open: tap ? () => open() : undefined,
+          rotate: refresh
+            ? async (offer, registration) => {
+                if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
+                const next = await address(offer, device);
+                if (!active || (await SecureStore.getItemAsync(marker)) !== saved) return;
+                const result = await request<PushRegistration>('activity/device', bearer, {
+                  projectId: offer.projectId,
+                  appId: offer.appId,
+                  platform: Platform.OS,
+                  permission: 'granted',
+                  revision: offer.revision,
+                  refresh: registration,
+                  token: next,
+                });
+                if (result.registration !== registration) {
+                  await remember(bearer, result.registration, installed, () => active);
+                }
+                refreshed = Date.now();
+              }
+            : undefined,
+        });
+      } finally {
+        if (refresh) syncing = false;
+      }
+    }
     function handle(response: Notifications.NotificationResponse | null) {
       if (!active || response?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
       const { identifier, content } = response.notification.request;
       if (last === identifier || !isActivityTap(content.data)) return;
       last = identifier;
       Notifications.clearLastNotificationResponse();
-      open();
+      void sync(true).catch(() => {
+        /* Never navigate on a failed check. */
+      });
     }
     const taps = Notifications.addNotificationResponseReceivedListener(handle);
     handle(Notifications.getLastNotificationResponse());
-    async function checkPermission() {
-      const registration = await SecureStore.getItemAsync(marker);
-      if (registration && token && !(await permitted()) && active)
-        await revoke(token, registration);
-    }
-    const check = () =>
-      void checkPermission().catch(() => {
-        // Offline revocation retries on the next foreground transition.
+    const check = (device?: Notifications.DevicePushToken) =>
+      void sync(false, device).catch(() => {
+        // Offline revocation and rotation retry on the next foreground transition.
+        refreshed = 0;
       });
+    const rotation = Notifications.addPushTokenListener(check);
     check();
     const state = AppState.addEventListener('change', (next) => {
       if (next === 'active') check();
     });
     return () => {
       active = false;
+      rotation.remove();
       taps.remove();
       state.remove();
     };

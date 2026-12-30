@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { GameEvent } from '../events.ts';
 
-// Additional private observations are never projected into a feed or delivered.
+// Non-reward facts. Only verdict and prompt_ready are visible to their beneficiary.
 export type Observation = Omit<GameEvent, 'kind'> & {
-  kind: 'posted' | 'missed' | 'inbox_empty' | 'inbox_busy';
+  kind: 'verdict' | 'prompt_ready' | 'posted' | 'missed' | 'inbox_empty' | 'inbox_busy';
 };
 
 export function activityKey(id: string) {

@@ -61,7 +61,7 @@ export function socialCheck(db: Pool, clock = Date.now) {
                   s.turn.kind === 'answer' ||
                   (s.turn.kind === 'choose' && state.players.length >= 3),
               )
-              .map((s) => s.id)
+              .map((s) => (s.turn.kind === 'choose' ? 'prompt/' + s.id : s.id))
           : [],
       }));
   });

@@ -3,6 +3,8 @@ import { z } from 'zod';
 const hour = z.int().min(0).max(23);
 export const notificationPreferences = z.strictObject({
   revision: z.int().nonnegative(),
+  turns: z.boolean().default(false),
+  verdicts: z.boolean().default(false),
   reminders: z.boolean(),
   digest: z.boolean(),
   muted: z.boolean(),
@@ -16,11 +18,19 @@ export const notificationPreferences = z.strictObject({
 export type NotificationPreferences = z.infer<typeof notificationPreferences>;
 
 export interface ActivityItem {
-  kind: 'answered' | 'judged' | 'won' | 'reaction_received' | 'daily_completed' | 'turn_ready';
+  kind:
+    | 'answered'
+    | 'judged'
+    | 'won'
+    | 'reaction_received'
+    | 'daily_completed'
+    | 'turn_ready'
+    | 'verdict';
   occurredAt: number;
   circleId?: string;
 }
 export interface ActivityFeed {
+  recap?: { wins: number; reactions: number; challenges: number };
   push?: { projectId: string; appId: string; registered: boolean };
   preferences: NotificationPreferences;
   items: ActivityItem[];
@@ -28,6 +38,7 @@ export interface ActivityFeed {
 
 export const pushDevice = z.strictObject({
   projectId: z.uuid(),
+  refresh: z.uuid().optional(),
   appId: z
     .string()
     .max(160)
