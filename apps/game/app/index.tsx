@@ -140,6 +140,7 @@ export default function Home() {
                 ref={scroll}
                 contentContainerStyle={[
                   s.page,
+                  split && { flexGrow: 1, justifyContent: 'center', paddingBottom: 24 },
                   (split || ((expand || box?.practice) && wide)) && { maxWidth: 960 },
                   { paddingTop: 12, paddingHorizontal: 16, gap: 13 },
                 ]}
@@ -273,14 +274,17 @@ export default function Home() {
             {intro && (
               <>
                 <Text style={[s.light, { textAlign: 'center' }]}>
-                  Fill in your friends’ blanks. Pick the funniest answer to yours.
+                  Play whenever. Fill your friends’ blanks and pick the funniest answer to yours.
                 </Text>
-                <Button
-                  title="Play with friends →"
-                  act={() => changeStep('friends')}
-                  disabled={busy}
-                  color={gold}
-                />
+                <View style={{ alignSelf: 'center', maxWidth: '100%' }}>
+                  <Button
+                    compact
+                    title="Play with friends →"
+                    act={() => changeStep('friends')}
+                    disabled={busy}
+                    color={gold}
+                  />
+                </View>
                 <Tool
                   label={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots'}
                   symbol="graduationcap.fill"

@@ -119,6 +119,8 @@ test('secondary actions fit a narrow phone and keep a full tap target', async (t
     expect(bounds.right).toBeLessThanOrEqual(320);
     expect(bounds.overflow).toBeLessThanOrEqual(1);
   }
+  // The welcome screen also offers Practice while the saved session loads.
+  await expect(button(page, /Pick a winner/)).toBeVisible();
   await compact('Practice with 2 bots');
   await compact('Create or join a group');
   await button(page, /Profile & invites/).click();
