@@ -203,7 +203,7 @@ async function deletion(dispatch: Dispatch) {
     assert.ok(game);
     return game;
   };
-  const path = 'games/' + circleId + '/moves';
+  const path = `games/${circleId}/moves`;
   const seat = (await group(judge)).inbox.seats[1].id;
   await read(path, judge, { kind: 'post', seat, index: 0 }, 200);
   const play = { kind: 'play', seat, index: 0 };
@@ -227,7 +227,7 @@ async function deletion(dispatch: Dispatch) {
   assert.doesNotMatch(JSON.stringify(after), /River|departed|lastWinner|lastAudience/);
   assert.equal(after.inbox.invite, '');
   assert.deepEqual(after.inbox.seats[0].turn, before);
-  assert.equal((await read<GroupInfo>('groups/' + circleId, judge)).owner, true);
+  assert.equal((await read<GroupInfo>(`groups/${circleId}`, judge)).owner, true);
   const crown = { kind: 'crown', seat, answer: selected.id };
   const result = (await read<Inbox>(path, judge, crown, 200)).seats[0];
   assert.equal(result.last?.winner, 'Deleted player');
