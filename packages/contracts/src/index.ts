@@ -38,3 +38,4 @@ export interface Inbox {
 export interface Session {
   token: string;
 }
+export type { GameMode, HomeFeed, HomeGame } from './home.ts';
