@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { resumeRedirect } from '../identity/redirect';
 import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
-import type { Challenge, IdentityStart, DeleteProfile, Move, Session } from '@fimb/contracts';
+import type {
+  Challenge,
+  IdentityFinish,
+  IdentityStart,
+  DeleteProfile,
+  Move,
+  Session,
+} from '@fimb/contracts';
 import {
   enter,
   Expired,
@@ -144,13 +152,43 @@ export function useSession() {
     (force = false) => run(() => restore(force, pages.current)),
     [run, restore],
   );
+  const finish = useCallback(
+    async (proof: IdentityFinish, token?: string) => {
+      const result = await request<Session | undefined>('identity/finish', token, proof);
+      if (proof.confirm === 'DELETE') {
+        await clearGuest(false);
+        setDeleted(true);
+      } else if (result) {
+        await saveGuest(result.token);
+        await forgetPush().catch(() => {});
+        await restore(true, []);
+      }
+    },
+    [clearGuest, restore],
+  );
+
   useEffect(() => {
-    void refresh().finally(() => setInitialized(true));
+    void run(async () => {
+      if (Platform.OS === 'web') {
+        try {
+          const proof = await resumeRedirect();
+          if (proof) {
+            setOperation('identity-finish');
+            return await finish(proof, (await readGuest()) ?? undefined);
+          }
+        } catch (error) {
+          // A canceled redirect should still reopen an existing guest.
+          await restore(true, []);
+          throw error;
+        }
+      }
+      await restore(false, pages.current);
+    }).finally(() => setInitialized(true));
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') refresh();
     });
     return () => subscription.remove();
-  }, [refresh]);
+  }, [refresh, run, restore, finish]);
   useEffect(() => () => cache.clear(), [cache]);
 
   const start = (name: string, invite?: string, joined?: () => void) =>
@@ -203,28 +241,17 @@ export function useSession() {
       const proof = await authorize(
         () => request<Challenge>('identity/start', guest?.token, start),
         controller.signal,
+        { intent, name },
       ).finally(() => {
         clearTimeout(timer);
         authorization.current = undefined;
       });
       if (controller.signal.aborted) return;
       setOperation('identity-finish');
-      const result = await request<Session | undefined>('identity/finish', guest?.token, {
-        state: proof.state,
-        verifier: proof.verifier,
-        code: proof.code,
-        ticket: proof.ticket,
-        name,
-        confirm: intent === 'erase' ? 'DELETE' : undefined,
-      });
-      if (intent === 'erase') {
-        await clearGuest(false);
-        setDeleted(true);
-      } else if (result) {
-        await saveGuest(result.token);
-        await forgetPush().catch(() => {});
-        await restore(true, []);
-      }
+      await finish(
+        { ...proof, name, confirm: intent === 'erase' ? 'DELETE' : undefined },
+        guest?.token,
+      );
     }, 'identity');
 
   async function play(move: Move, circleId?: string) {

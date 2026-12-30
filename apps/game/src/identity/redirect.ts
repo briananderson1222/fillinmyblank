@@ -1,0 +1,59 @@
+import type { Challenge, IdentityFinish, IdentityStart } from '@fimb/contracts';
+import { handoff } from './flow';
+import { protect, restoreSession } from './web-session';
+
+type Context = { intent: IdentityStart['intent']; name?: string };
+type Saved = Context & Pick<Challenge, 'state' | 'verifier'> & { expires: number };
+const pending = 'fimb.redirect.v1';
+const returned = 'fimb.return.v1';
+
+// A browser that blocks popups can still use the full-page provider flow.
+// The verifier, intent and any chosen nickname stay sealed in this tab.
+export async function redirect(
+  flow: Challenge,
+  context: Context,
+  signal: AbortSignal,
+): Promise<never> {
+  const saved: Saved = {
+    ...context,
+    state: flow.state,
+    verifier: flow.verifier,
+    expires: Date.now() + 300000,
+  };
+  const encrypted = await protect(JSON.stringify(saved));
+  if (!flow.url || signal.aborted) throw new Error('Sign-in canceled.');
+  sessionStorage.removeItem(returned);
+  sessionStorage.setItem(pending, encrypted);
+  sessionStorage.setItem('fimb.redirect.state', flow.state);
+  if (new URLSearchParams(location.search).get('delete') === '1')
+    sessionStorage.setItem('fimb.redirect.delete', '1');
+  else sessionStorage.removeItem('fimb.redirect.delete');
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('Sign-in canceled or expired.')), {
+      once: true,
+    });
+    location.replace(flow.url ?? '');
+  });
+}
+
+export async function resumeRedirect(): Promise<IdentityFinish | undefined> {
+  const result = sessionStorage.getItem(returned);
+  sessionStorage.removeItem(returned);
+  sessionStorage.removeItem('fimb.redirect.state');
+  sessionStorage.removeItem('fimb.redirect.delete');
+  if (!result || !sessionStorage.getItem(pending)?.startsWith('sealed.')) {
+    sessionStorage.removeItem(pending);
+    return;
+  }
+  try {
+    const saved: Saved = JSON.parse((await restoreSession(pending)) ?? 'null');
+    if (!saved || saved.expires <= Date.now()) throw new Error('Sign-in expired. Try again.');
+    return {
+      ...handoff(saved, result),
+      name: saved.name,
+      confirm: saved.intent === 'erase' ? 'DELETE' : undefined,
+    };
+  } finally {
+    sessionStorage.removeItem(pending);
+  }
+}

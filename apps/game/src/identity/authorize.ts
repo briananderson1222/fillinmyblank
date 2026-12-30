@@ -1,5 +1,6 @@
-import type { Challenge, IdentityFinish } from '@fimb/contracts';
+import type { Challenge, IdentityFinish, IdentityStart } from '@fimb/contracts';
 import { prepareSession } from './web-session';
+import { redirect } from './redirect';
 import { handoff } from './flow';
 
 // Open in the click handler, before the first await. Keep the proof in the
@@ -7,9 +8,15 @@ import { handoff } from './flow';
 export async function authorize(
   start: () => Promise<Challenge>,
   signal: AbortSignal,
+  context: { intent: IdentityStart['intent']; name?: string },
 ): Promise<IdentityFinish> {
-  const popup = window.open('about:blank', '_blank', 'popup,width=500,height=700');
-  if (!popup) throw new Error('Allow pop-ups for this site and try signing in again.');
+  const popup =
+    typeof BroadcastChannel === 'function' &&
+    window.open('about:blank', '_blank', 'popup,width=500,height=700');
+  if (!popup) {
+    await prepareSession();
+    return redirect(await start(), context, signal);
+  }
   try {
     popup.opener = null;
     popup.sessionStorage.clear();
