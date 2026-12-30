@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { feedback } from '../feedback';
 import { useDismissOnBack } from '../feedback/back';
 import type { Inbox, Move } from '@fimb/contracts';
-import { Choice, Preview, WinningLine, ink, mint, gold, paper } from '../card-motion';
+import { Choice, Preview, Reaction, WinningLine, ink, mint, gold, paper } from '../card-motion';
 
 export function Button({
   title,
@@ -44,6 +44,40 @@ export function Button({
 type Seat = Inbox['seats'][number];
 type Draft = { pick?: number; save: (pick?: number) => void };
 
+function TableLink({
+  label,
+  disabled,
+  act,
+}: {
+  label: string;
+  disabled: boolean;
+  act: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={act}
+      style={({ pressed }) => [table.link, (pressed || disabled) && { opacity: 0.6 }]}
+    >
+      <Text style={table.linkText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function PendingNotice() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 2500);
+    return () => clearTimeout(timer);
+  }, []);
+  return slow ? (
+    <Text accessibilityLiveRegion="polite" style={s.light}>
+      Still waiting for confirmation. No need to send again.
+    </Text>
+  ) : null;
+}
+
 function Hand({
   seat,
   play,
@@ -70,52 +104,78 @@ function Hand({
       : turn.kind === 'answer'
         ? turn.cards
         : turn.answers.map((a) => a.card);
-  const [action, inProgress] = {
-    choose: ['Post my blank', 'Posting…'],
-    judge: ['Crown a winner', 'Crowning…'],
-    answer: ['Send my card', 'Sending…'],
+  const [heading, action, inProgress] = {
+    choose: ['Pick a blank', 'Post my blank', 'Posting…'],
+    judge: ['Pick a winner', 'Crown a winner', 'Crowning…'],
+    answer: ['Play a card', 'Send my card', 'Sending…'],
   }[turn.kind];
+  const selected = pick === undefined ? undefined : choices[pick];
   const send = () => {
-    if (pick === undefined) return;
+    if (busy || pick === undefined || !selected) return;
     if (turn.kind === 'judge') play({ kind: 'crown', seat: id, answer: turn.answers[pick].id });
     else play({ kind: turn.kind === 'choose' ? 'post' : 'play', seat: id, index: pick });
   };
+  function preview(next?: number) {
+    if (busy) return;
+    setPassing(false);
+    setPick(next);
+    feedback('pick');
+    draft?.save(next);
+  }
+  const locked = !selected || (busy && !sending);
+  const judge = turn.kind === 'judge';
+  const hint = judge
+    ? `${choices.length} anonymous replies`
+    : !selected
+      ? 'Tap or slide a card to try it'
+      : turn.kind === 'choose'
+        ? 'Ready to post'
+        : 'Only you see this hand';
+  if (!choices.length || (judge && choices.length < 2)) {
+    return <Text style={s.light}>No cards available yet. Refresh when you come back.</Text>;
+  }
   return (
     <>
-      {seat.prompt && (
-        <View accessibilityLiveRegion="polite">
-          <Preview
-            key={pick ?? 'blank'}
-            prompt={seat.prompt}
-            card={pick === undefined ? undefined : choices[pick]}
+      <View style={[table.header, !!seat.last && { marginTop: 8 }]}>
+        <Text accessibilityRole="header" style={table.heading}>
+          {heading}
+        </Text>
+        <View style={table.face}>
+          <Reaction
+            key={sending ? 'pending' : (pick ?? 'blank')}
+            picked={!!selected && !sending}
             reduce={reduce}
           />
         </View>
+      </View>
+      {seat.prompt && (
+        <View style={table.stack}>
+          <View style={table.sheet} accessibilityLiveRegion="polite" aria-atomic>
+            <Preview key={pick ?? 'blank'} prompt={seat.prompt} card={selected} reduce={reduce} />
+          </View>
+        </View>
       )}
-      {turn.kind !== 'choose' && (
-        <Text style={s.kicker}>{turn.kind === 'judge' ? 'PICK A WINNER' : 'PLAY A CARD'}</Text>
-      )}
-      <View style={{ gap: 10 }}>
+      <View style={table.caption}>
+        <Text style={table.hint}>{hint}</Text>
+        {selected && !passing && <TableLink label="Undo" disabled={busy} act={() => preview()} />}
+      </View>
+      <View style={{ gap: 8 }}>
         {choices.map((title, index) => (
           <Choice
-            key={turn.kind === 'judge' ? turn.answers[index].id : title}
+            key={judge ? turn.answers[index].id : title}
             title={title}
             index={index}
+            prompt={turn.kind === 'choose'}
             selected={pick === index}
             reduce={reduce}
-            onPress={() => {
-              const next = pick === index ? undefined : index;
-              setPassing(false);
-              setPick(next);
-              feedback('pick');
-              draft?.save(next);
-            }}
+            onPress={() => preview(pick === index ? undefined : index)}
+            onPreview={() => preview(index)}
             disabled={busy}
           />
         ))}
       </View>
       {turn.kind === 'answer' && passing ? (
-        <>
+        <View style={table.confirm}>
           <Text accessibilityLiveRegion="polite" style={s.body}>
             A pass is final. If fewer than two friends can answer, this blank ends without a star.
           </Text>
@@ -127,18 +187,31 @@ function Hand({
             act={() => play({ kind: 'pass', seat: id })}
           />
           <Button title="Keep playing" disabled={busy} act={() => setPassing(false)} />
-        </>
+        </View>
       ) : (
         <>
-          <Button
-            title={sending ? inProgress : action}
-            color={gold}
-            disabled={busy || pick === undefined}
-            sending={sending}
-            act={send}
-          />
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy || !selected}
+            aria-busy={sending}
+            onPress={send}
+            accessibilityHint={judge ? 'Confirms your verdict. This choice is final.' : undefined}
+            style={({ pressed }) => [
+              table.action,
+              judge && table.crownAction,
+              locked && table.locked,
+              pressed && table.pressed,
+            ]}
+          >
+            <Text accessibilityLiveRegion="polite" style={[s.label, locked && table.muted]}>
+              {sending ? inProgress : action}
+            </Text>
+          </Pressable>
           {turn.kind === 'answer' && (
-            <Button title="Pass this round" disabled={busy} act={() => setPassing(true)} />
+            <TableLink label="Pass this round" disabled={busy} act={() => setPassing(true)} />
+          )}
+          {judge && draft && (
+            <Text style={table.note}>You have 48 hours from the start of judging.</Text>
           )}
         </>
       )}
@@ -153,6 +226,7 @@ export function SeatPanel({
   pending,
   reduce,
   draft,
+  stars,
 }: {
   draft?: Draft;
   seat: Seat;
@@ -160,71 +234,155 @@ export function SeatPanel({
   play: (m: Move) => void;
   pending?: string;
   reduce: boolean;
+  stars?: number;
 }) {
   const { turn, mine, last } = seat;
+  const sending = pending === seat.id;
+  const active =
+    (ready && turn.kind === 'choose') || turn.kind === 'judge' || turn.kind === 'answer';
   return (
-    <View style={[s.seat, { backgroundColor: mine ? mint : paper }]}>
-      <View>
-        <Text style={s.kicker}>
+    <View style={table.panel}>
+      <View style={table.byline}>
+        <Text style={[s.kicker, table.owner]}>
           {mine
-            ? '★   YOUR BLANK'
+            ? 'YOUR BLANK'
             : `${seat.owner.replace(' · BOT', '')}’s blank${seat.owner.includes(' · BOT') ? '   /   BOT' : ''}`}
         </Text>
-        <View accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'} aria-atomic>
-          {last && <WinningLine key={seat.id} result={last} reduce={reduce} />}
-        </View>
+        <View style={table.rule} />
       </View>
-      {mine && turn.kind === 'choose' && (
-        <Text style={s.h2}>{ready ? 'Pick a blank' : 'Invite two friends'}</Text>
-      )}
-      {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
-      {turn.kind === 'passed' && (
-        <Text accessibilityLiveRegion="polite" style={s.body}>
-          You passed this round.
-        </Text>
-      )}
-      {turn.kind === 'expired' && (
-        <>
-          <Text style={s.body}>This blank ended without a star.</Text>
-          <Button
-            title="Deal fresh blanks"
-            disabled={!!pending}
-            color={gold}
-            act={() => play({ kind: 'renew', seat: seat.id })}
-          />
-        </>
-      )}
-      {turn.kind === 'collect' && (
-        <>
-          <Text style={s.h2}>{seat.prompt}</Text>
-          <Text style={s.body}>
-            {turn.count} of {turn.total} replies in. Judge once everyone responds or after 24 hours
-            with two cards. If short, friends get one extra day.
-          </Text>
-        </>
-      )}
-      {turn.kind === 'sent' && (
-        <>
-          <Text style={s.h2}>{seat.prompt}</Text>
-          <Text accessibilityLiveRegion="polite" style={s.body}>
-            You played “{turn.card}”. Waiting for the verdict.
-          </Text>
-        </>
-      )}
-      {(ready || turn.kind === 'judge' || turn.kind === 'answer') && (
+      <View accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'} aria-atomic>
+        {last && <WinningLine key={seat.id} result={last} reduce={reduce} stars={stars} />}
+      </View>
+      {active ? (
         <Hand
           key={seat.id + turn.kind}
           seat={seat}
           draft={draft}
           busy={!!pending}
-          sending={pending === seat.id}
+          sending={sending}
           play={play}
           reduce={reduce}
         />
+      ) : (
+        <View style={table.rest} accessibilityLiveRegion="polite">
+          {turn.kind === 'choose' && (
+            <>
+              <Text style={s.h2}>Invite two friends</Text>
+              <Text style={s.body}>You can post a blank once three people have joined.</Text>
+            </>
+          )}
+          {turn.kind === 'idle' && <Text style={s.body}>Waiting for their next blank.</Text>}
+          {turn.kind === 'passed' && <Text style={s.body}>You passed this round.</Text>}
+          {turn.kind === 'expired' && (
+            <>
+              <Text style={s.h2}>Round closed</Text>
+              <Text style={s.body}>
+                Time ran out or too few cards were left. This blank ended without a star.
+              </Text>
+              <Button
+                title={sending ? 'Dealing…' : 'Deal fresh blanks'}
+                disabled={!!pending}
+                sending={sending}
+                color={gold}
+                act={() => play({ kind: 'renew', seat: seat.id })}
+              />
+            </>
+          )}
+          {turn.kind === 'collect' && (
+            <>
+              <Preview prompt={seat.prompt ?? ''} reduce />
+              <View aria-hidden style={table.track}>
+                {Array.from({ length: turn.total }, (_, i) => i + 1).map((slot) => (
+                  <View
+                    key={slot}
+                    style={[table.slot, slot <= turn.count && { backgroundColor: mint }]}
+                  />
+                ))}
+              </View>
+              <Text style={s.label}>
+                {turn.count} of {turn.total} replies in
+              </Text>
+              <Text style={s.body}>
+                Judge when everyone responds or after 24 hours with two cards. Short a card? Friends
+                get one extra day.
+              </Text>
+            </>
+          )}
+          {turn.kind === 'sent' && (
+            <>
+              <Text style={s.kicker}>CARD SENT</Text>
+              <Preview prompt={seat.prompt ?? '____'} card={turn.card} reduce />
+              <Text style={s.body}>
+                Waiting for the verdict. Your name stays hidden during judging.
+              </Text>
+            </>
+          )}
+        </View>
       )}
+      {sending && <PendingNotice />}
     </View>
   );
 }
+
+const table = StyleSheet.create({
+  panel: { gap: 10 },
+  byline: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+  owner: { color: mint, flexShrink: 1 },
+  rule: { flex: 1, backgroundColor: '#36505e', height: 2 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 6, zIndex: 1, marginTop: -13 },
+  heading: { flex: 1, color: paper, fontFamily: 'Slab', fontSize: 25, lineHeight: 34 },
+  face: { marginRight: 8, marginBottom: -28 },
+  stack: {
+    borderRadius: 17,
+    backgroundColor: mint,
+    paddingBottom: 5,
+    transform: [{ rotate: '-1deg' }],
+  },
+  sheet: {
+    paddingHorizontal: 16,
+    paddingVertical: 18,
+    backgroundColor: paper,
+    borderRadius: 16,
+    borderBottomWidth: 2,
+    borderColor: ink,
+  },
+  caption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 44,
+    marginVertical: -6,
+  },
+  hint: { flex: 1, color: '#c4dadb', fontWeight: '700', fontSize: 14, lineHeight: 20 },
+  action: {
+    backgroundColor: mint,
+    borderRadius: 14,
+    borderColor: '#149b7f',
+    borderBottomWidth: 5,
+    padding: 14,
+    minHeight: 54,
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  crownAction: { backgroundColor: gold, borderColor: '#c8821c' },
+  locked: { backgroundColor: '#354d5c', borderColor: '#0a1b28' },
+  muted: { color: '#ccdadb' },
+  pressed: { borderBottomWidth: 2, marginTop: 7, minHeight: 51 },
+  link: { minWidth: 54, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  linkText: { color: mint, fontSize: 15, fontWeight: '800', textDecorationLine: 'underline' },
+  note: { fontSize: 14, lineHeight: 20, color: '#c4dadb', textAlign: 'center' },
+  confirm: { padding: 14, borderRadius: 16, gap: 10, backgroundColor: paper },
+  rest: { padding: 16, borderRadius: 16, gap: 12, backgroundColor: paper },
+  track: { flexDirection: 'row', gap: 4 },
+  slot: {
+    flex: 1,
+    backgroundColor: '#d2dfdb',
+    height: 12,
+    borderRadius: 6,
+    borderColor: ink,
+    borderWidth: 1.5,
+  },
+});
 
 export const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: ink },

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
   Easing,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,7 +12,7 @@ import {
 } from 'react-native';
 import type { Result } from '@fimb/contracts';
 import { usePreferences } from './feedback/preferences';
-import { Crown } from './crown';
+import { CardFace, Crown } from './crown';
 
 export const ink = '#142736',
   mint = '#63ebc1',
@@ -65,7 +66,7 @@ function Sentence({ prompt, card }: { prompt: string; card?: string }) {
   return (
     <Text style={s.sentence}>
       {before}
-      <Text style={s.fill}>{card ?? '____'}</Text>
+      <Text style={card ? s.fill : s.blank}>{card ?? '____'}</Text>
       {after}
     </Text>
   );
@@ -102,11 +103,73 @@ function CheckStamp() {
   return (
     <Animated.View
       aria-hidden
-      style={[s.badge, { backgroundColor: mint, transform: [{ scale }, { rotate }] }]}
+      style={[s.badge, { backgroundColor: ink, transform: [{ scale }, { rotate }] }]}
     >
-      <Text style={s.initial}>✓</Text>
+      <Text style={[s.initial, { color: mint }]}>✓</Text>
     </Animated.View>
   );
+}
+
+export function Reaction({ picked, reduce }: { picked: boolean; reduce: boolean }) {
+  const progress = useEntrance(!reduce, 340);
+  const inputRange = [0, 0.44, 0.75, 1];
+  const translateY = progress.interpolate({ inputRange, outputRange: [6, -6, 1, 0] });
+  const rotate = progress.interpolate({
+    inputRange,
+    outputRange: ['9deg', '-7deg', '3deg', '0deg'],
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      aria-hidden
+      style={!reduce && { transform: [{ translateY }, { rotate }] }}
+    >
+      <CardFace laughing={picked} />
+    </Animated.View>
+  );
+}
+
+// A horizontal pull previews a card. Leave vertical drags to the scroll view
+// and the system edge to back navigation. No gesture can submit a move.
+function usePull(enabled: boolean, reduce: boolean, preview: () => void) {
+  const [pull] = useState(() => new Animated.Value(0));
+  useEffect(() => () => pull.stopAnimation(), [pull]);
+  function reset() {
+    if (reduce) pull.setValue(0);
+    else
+      Animated.spring(pull, {
+        toValue: 0,
+        speed: 26,
+        bounciness: 6,
+        useNativeDriver: Platform.OS !== 'web',
+      }).start();
+  }
+  // RN Web dispatches a click after a mouse drag, even if the
+  // responder took over from the Pressable. Keep keyboard clicks intact.
+  const dragged = useRef(false);
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponderCapture: () => {
+      dragged.current = false;
+      return false;
+    },
+    onPanResponderGrant: () => {
+      dragged.current = true;
+    },
+    onMoveShouldSetPanResponderCapture: (_, g) =>
+      enabled &&
+      g.numberActiveTouches === 1 &&
+      Math.abs(g.dx) >= 10 &&
+      Math.abs(g.dx) > Math.abs(g.dy) * 2,
+    onPanResponderMove: (_, { dx }) => {
+      if (!reduce) pull.setValue(Math.max(-24, Math.min(24, dx * 0.45)));
+    },
+    onPanResponderRelease: (_, { dx, dy }) => {
+      reset();
+      if (enabled && Math.abs(dx) >= 28 && Math.abs(dx) > Math.abs(dy) * 1.5) preview();
+    },
+    onPanResponderTerminate: reset,
+  });
+  return { pull, dragged, handlers: pan.panHandlers };
 }
 
 export function Choice({
@@ -116,6 +179,8 @@ export function Choice({
   reduce = true,
   disabled,
   onPress,
+  onPreview,
+  prompt,
 }: {
   title: string;
   index: number;
@@ -123,107 +188,198 @@ export function Choice({
   reduce?: boolean;
   disabled: boolean;
   onPress: () => void;
+  onPreview?: () => void;
+  prompt?: boolean;
 }) {
+  const { pull, dragged, handlers } = usePull(!disabled && !!onPreview, reduce, () =>
+    onPreview?.(),
+  );
+  const delay = Math.min(index, 6) * 0.07;
+  const deal = useEntrance(!reduce, 490);
+  const inputRange = [delay, delay + 0.4, delay + 0.58];
+  const translateY = deal.interpolate({
+    inputRange,
+    outputRange: [25, -2, 0],
+    extrapolate: 'clamp',
+  });
+  const rotate = deal.interpolate({
+    inputRange,
+    outputRange: ['3deg', '-0.6deg', '0deg'],
+    extrapolate: 'clamp',
+  });
+  const opacity = deal.interpolate({
+    inputRange: [delay, delay + 0.32],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      accessibilityHint={selected ? 'Activate again to clear your pick.' : undefined}
-      accessibilityState={{ selected, disabled }}
-      aria-pressed={Platform.OS === 'web' ? selected : undefined}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [s.choice, selected && s.selected, pressed && { opacity: 0.8 }]}
+    <Animated.View
+      {...(onPreview && handlers)}
+      style={!reduce && { opacity, transform: [{ translateX: pull }, { translateY }, { rotate }] }}
     >
-      {selected && !reduce ? (
-        <CheckStamp />
-      ) : (
-        <View
-          aria-hidden
-          style={[
-            s.badge,
-            {
-              backgroundColor: selected
-                ? mint
-                : ['#ffe294', '#ffb8a7', '#b4efe0', '#d8d2ff'][index % 4],
-              transform: reduce
-                ? undefined
-                : [{ rotate: selected ? '0deg' : index % 2 ? '5deg' : '-5deg' }],
-            },
-          ]}
-        >
-          <Text style={s.initial}>{selected ? '✓' : 'ABCDEFG'[index]}</Text>
-        </View>
-      )}
-      <Text style={[s.choiceText, selected && { color: paper }]}>{title}</Text>
-    </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        accessibilityHint={selected ? 'Activate again to clear your pick.' : 'Preview this card.'}
+        accessibilityState={{ selected, disabled }}
+        aria-pressed={Platform.OS === 'web' ? selected : undefined}
+        disabled={disabled}
+        onPress={({ nativeEvent }) => {
+          if (
+            Platform.OS === 'web' &&
+            dragged.current &&
+            'detail' in nativeEvent &&
+            nativeEvent.detail
+          )
+            return;
+          onPress();
+        }}
+        style={({ pressed }) => [
+          s.choice,
+          prompt && s.promptChoice,
+          selected && s.selected,
+          pressed && s.pressed,
+        ]}
+      >
+        {selected && !reduce ? (
+          <CheckStamp />
+        ) : (
+          <View
+            aria-hidden
+            style={[
+              s.badge,
+              {
+                backgroundColor: selected
+                  ? ink
+                  : ['#ffe294', '#ffb8a7', '#b4efe0', '#d8d2ff'][index % 4],
+                transform: selected ? undefined : [{ rotate: index % 2 ? '5deg' : '-5deg' }],
+              },
+            ]}
+          >
+            <Text style={[s.initial, selected && { color: mint }]}>
+              {selected ? '✓' : 'ABCDEFG'[index]}
+            </Text>
+          </View>
+        )}
+        <Text style={prompt ? s.promptText : s.choiceText}>{title}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
-// One native timeline drives the crown and the paper scraps around its rim.
+// One finite timeline per confirmed result or local replay. The next hand
+// remains interactive during the wind-up, jump and falling confetti.
 const scraps = [
-  [-36, -30, mint],
-  [-17, -43, '#ff826c'],
-  [7, -46, paper],
-  [30, -35, mint],
-  [40, -9, '#b4a2ff'],
+  [-72, -37, mint],
+  [-54, -59, '#ff826c'],
+  [-35, -72, paper],
+  [-8, -63, mint],
+  [20, -73, '#ff826c'],
+  [39, -58, '#b4a2ff'],
+  [64, -47, mint],
+  [76, -22, paper],
+  [-62, -12, '#b4a2ff'],
+  [48, -23, '#ff826c'],
 ] as const;
 
-function Trophy({ reduce }: { reduce: boolean }) {
-  const progress = useEntrance(!reduce, 620);
-  const inputRange = [0, 0.32, 0.58, 0.8, 1];
-  const translateY = progress.interpolate({ inputRange, outputRange: [5, -9, 1, -3, 0] });
+function Reveal({ result, reduce, stars }: { result: Result; reduce: boolean; stars?: number }) {
+  const progress = useEntrance(!reduce, 1220);
+  const inputRange = [0, 0.19, 0.36, 0.52, 0.66, 1];
+  const translateY = progress.interpolate({ inputRange, outputRange: [0, 7, -18, 3, -2, 0] });
   const rotate = progress.interpolate({
     inputRange,
-    outputRange: ['-16deg', '9deg', '-4deg', '2deg', '0deg'],
+    outputRange: ['-6deg', '-14deg', '12deg', '-6deg', '3deg', '0deg'],
   });
-  const scale = progress.interpolate({ inputRange, outputRange: [0.6, 1.12, 0.95, 1.04, 1] });
+  const scale = progress.interpolate({
+    inputRange,
+    outputRange: [0.85, 0.76, 1.16, 0.95, 1.04, 1],
+  });
+  const pop = progress.interpolate({
+    inputRange: [0, 0.23, 0.38, 0.49, 1],
+    outputRange: [0.85, 0.85, 1.08, 1, 1],
+  });
+  const show = progress.interpolate({ inputRange: [0, 0.22, 0.31, 1], outputRange: [0, 0, 1, 1] });
   const opacity = progress.interpolate({
-    inputRange: [0, 0.12, 0.24, 0.65, 1],
+    inputRange: [0, 0.22, 0.31, 0.72, 1],
     outputRange: [0, 0, 1, 1, 0],
   });
+  const flip = progress.interpolate({
+    inputRange: [0, 0.21, 0.42, 0.54, 1],
+    outputRange: ['75deg', '75deg', '-6deg', '0deg', '0deg'],
+  });
   return (
-    <View pointerEvents="none">
+    <>
+      <View style={s.row}>
+        <View pointerEvents="none">
+          <Animated.View
+            aria-hidden
+            style={!reduce && { transform: [{ translateY }, { rotate }, { scale }] }}
+          >
+            <Crown width={94} />
+          </Animated.View>
+          {!reduce &&
+            scraps.map(([x, y, backgroundColor]) => {
+              const translateX = progress.interpolate({
+                inputRange: [0, 0.22, 0.56, 1],
+                outputRange: [0, 0, x, x * 1.18],
+              });
+              const lift = progress.interpolate({
+                inputRange: [0, 0.22, 0.41, 0.57, 0.75, 1],
+                outputRange: [0, 0, y * 0.84, y, y + 22, y + 101],
+              });
+              const spin = progress.interpolate({
+                inputRange: [0, 1],
+                outputRange: ['0deg', x > 0 ? '510deg' : '-440deg'],
+              });
+              return (
+                <Animated.View
+                  key={x}
+                  aria-hidden
+                  style={[
+                    s.scrap,
+                    {
+                      backgroundColor,
+                      opacity,
+                      transform: [{ translateX }, { translateY: lift }, { rotate: spin }],
+                    },
+                  ]}
+                />
+              );
+            })}
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={s.overline}>LAST ROUND</Text>
+          <Animated.View style={!reduce && { opacity: show, transform: [{ scale: pop }] }}>
+            <Text style={s.winner}>{result.winner} won!</Text>
+            {stars !== undefined && (
+              <Text style={s.initial}>
+                Your score · {stars} {stars === 1 ? 'star' : 'stars'}
+              </Text>
+            )}
+          </Animated.View>
+        </View>
+      </View>
       <Animated.View
-        aria-hidden
-        style={reduce ? undefined : { transform: [{ translateY }, { rotate }, { scale }] }}
+        style={[
+          s.quote,
+          !reduce && { opacity: show, transform: [{ perspective: 700 }, { rotateX: flip }] },
+        ]}
       >
-        <Crown width={76} />
+        <Sentence prompt={result.prompt} card={result.card} />
       </Animated.View>
-      {!reduce &&
-        scraps.map(([x, y, backgroundColor]) => {
-          const translateX = progress.interpolate({
-            inputRange: [0, 0.12, 0.56, 1],
-            outputRange: [0, 0, x, x * 1.1],
-          });
-          const lift = progress.interpolate({
-            inputRange: [0, 0.12, 0.5, 1],
-            outputRange: [0, 0, y, y + 19],
-          });
-          const spin = progress.interpolate({
-            inputRange: [0, 1],
-            outputRange: ['0deg', x > 0 ? '230deg' : '-210deg'],
-          });
-          return (
-            <Animated.View
-              key={x}
-              aria-hidden
-              style={[
-                s.scrap,
-                {
-                  backgroundColor,
-                  opacity,
-                  transform: [{ translateX }, { translateY: lift }, { rotate: spin }],
-                },
-              ]}
-            />
-          );
-        })}
-    </View>
+    </>
   );
 }
 
-export function WinningLine({ result, reduce }: { result: Result; reduce: boolean }) {
+export function WinningLine({
+  result,
+  reduce,
+  stars,
+}: {
+  result: Result;
+  reduce: boolean;
+  stars?: number;
+}) {
   const [replay, setReplay] = useState(0);
   const line = `${result.winner} won! ${result.prompt.replace('____', () => result.card)}`;
   useEffect(() => {
@@ -231,16 +387,7 @@ export function WinningLine({ result, reduce }: { result: Result; reduce: boolea
   }, [line]);
   return (
     <View style={s.result}>
-      <View style={s.row}>
-        <Trophy key={replay} reduce={reduce} />
-        <View style={{ flex: 1 }}>
-          <Text style={s.overline}>LAST ROUND</Text>
-          <Text style={s.winner}>{result.winner} won!</Text>
-        </View>
-      </View>
-      <View style={s.quote}>
-        <Sentence prompt={result.prompt} card={result.card} />
-      </View>
+      <Reveal key={replay} result={result} stars={stars} reduce={reduce} />
       {!reduce && (
         <Pressable
           accessibilityRole="button"
@@ -257,8 +404,8 @@ export function WinningLine({ result, reduce }: { result: Result; reduce: boolea
 const s = StyleSheet.create({
   scrap: {
     position: 'absolute',
-    left: 35,
-    top: 31,
+    left: 43,
+    top: 42,
     width: 7,
     height: 12,
     borderRadius: 2,
@@ -266,7 +413,8 @@ const s = StyleSheet.create({
     borderColor: ink,
   },
   sentence: { fontFamily: 'Slab', fontSize: 21, lineHeight: 30, color: ink },
-  fill: { color: '#066857' },
+  blank: { color: '#0b806b' },
+  fill: { color: '#056353', backgroundColor: '#bbf6df' },
   choice: {
     flexDirection: 'row',
     gap: 12,
@@ -275,12 +423,16 @@ const s = StyleSheet.create({
     borderColor: ink,
     borderWidth: 2,
     borderBottomWidth: 4,
+    borderBottomColor: '#091a28',
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    backgroundColor: '#fff',
+    backgroundColor: paper,
   },
-  selected: { backgroundColor: ink },
+  selected: { backgroundColor: mint, borderBottomColor: '#118471' },
+  promptChoice: { minHeight: 75, paddingVertical: 14 },
+  promptText: { fontFamily: 'Slab', color: ink, fontSize: 17, lineHeight: 24, flex: 1 },
+  pressed: { borderBottomWidth: 2, marginTop: 2 },
   choiceText: { fontSize: 16, fontWeight: '800', color: ink, flex: 1 },
   badge: {
     minWidth: 28,
@@ -293,7 +445,6 @@ const s = StyleSheet.create({
   },
   initial: { fontSize: 14, fontWeight: '900', color: ink },
   result: {
-    marginTop: 14,
     backgroundColor: gold,
     borderColor: ink,
     borderWidth: 2,
@@ -304,6 +455,12 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   overline: { color: ink, fontWeight: '900', fontSize: 11, letterSpacing: 1.4 },
   winner: { fontFamily: 'Slab', fontSize: 22, lineHeight: 30, color: ink },
-  quote: { backgroundColor: paper, borderRadius: 10, padding: 12 },
+  quote: {
+    backgroundColor: paper,
+    borderRadius: 10,
+    padding: 12,
+    borderWidth: 2,
+    borderColor: ink,
+  },
   replay: { minHeight: 44, justifyContent: 'center', alignItems: 'center', marginVertical: -6 },
 });
