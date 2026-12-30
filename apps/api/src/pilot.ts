@@ -1,6 +1,6 @@
 import { identifier } from '@fimb/contracts';
 import type { Pool } from 'pg';
-import { recordActivity } from './activity/events.ts';
+import { activityBatch, recordActivity, type Observation } from './activity/events.ts';
 import { activityRouter } from './activity/router.ts';
 import { socialViewer } from './activity/social.ts';
 import { dispatchEvents } from './activity/worker.ts';
@@ -13,9 +13,12 @@ import { matchingRouter, postgresMatching } from './matching/index.ts';
 import { postgres } from './postgres.ts';
 import { progression, rewardsApi } from './progression/index.ts';
 import { postgresShop, shopRouter, shopService } from './shop/index.ts';
-import { hash } from './social/router.ts';
+import { hash, sessionDigest } from './social/router.ts';
 
-export type PilotSettings = { MATCHING_PLAYERS?: string; MATCHING_QUEUE?: string };
+export type PilotSettings = {
+  MATCHING_PLAYERS?: string;
+  MATCHING_QUEUE?: string;
+};
 
 export function pilotServices(pool: Pool, clock = Date.now) {
   async function members(player: string, circle: string) {
@@ -74,7 +77,41 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
       : settings.MATCHING_QUEUE === 'paused'
         ? 'paused'
         : undefined;
-  const app = api(postgres(pool), local, clock, invited);
+  const store = postgres(pool);
+  const app = api(store, local, clock, invited);
+  // The client signals a genuine foreground visit. Recompute availability
+  // from the authorized page. Ignore ambiguous empty pages and all client text.
+  app.post('/v1/activity/visit', async (c) => {
+    const now = clock();
+    const { games, nextCursor, profile } = await store.home(
+      await sessionDigest(c),
+      { limit: 8 },
+      () => now,
+    );
+    const busy = games.some(({ inbox }) =>
+      inbox.seats.some(
+        ({ turn }) =>
+          turn.kind === 'judge' ||
+          turn.kind === 'answer' ||
+          turn.kind === 'expired' ||
+          (turn.kind === 'choose' && inbox.seats.length >= 3),
+      ),
+    );
+    if (busy || !nextCursor) {
+      const id = `visit/${profile.id}/${Math.floor(now / 900000)}`;
+      const visit: Observation = {
+        id,
+        roundId: id,
+        playerId: profile.id,
+        kind: busy ? 'inbox_busy' : 'inbox_empty',
+        occurredAt: now,
+        mode: 'friends',
+        automated: false,
+      };
+      await pool.query('SELECT activity_append($1::jsonb)', [activityBatch([visit])]);
+    }
+    return c.body(null, 204);
+  });
   const { members, shop, rewards, consume } = pilotServices(pool, clock);
   async function authenticate(token: string) {
     const result = await pool.query<{ playerId: string }>(
@@ -87,7 +124,11 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
   app.route('/v1/activity', activityRouter(pool, socialViewer(pool, hash), clock));
   app.route(
     '/v1/daily',
-    dailyRouter({ store: dailyPostgres(pool, recordActivity), authenticate, clock }),
+    dailyRouter({
+      store: dailyPostgres(pool, recordActivity),
+      authenticate,
+      clock,
+    }),
   );
   app.route(
     '/',

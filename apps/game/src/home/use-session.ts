@@ -8,6 +8,7 @@ import {
   joinGroup,
   load,
   loadHome,
+  onExpired,
   practice,
   readGuest,
   request,
@@ -53,6 +54,14 @@ export function useSession() {
     [cache, publish],
   );
 
+  useEffect(
+    () =>
+      onExpired((token) => {
+        if (current.current?.token === token && !exclusive.current && !moves.current.size)
+          void fail(new Expired('This guest session ended.'));
+      }),
+    [fail],
+  );
   const run = useCallback(
     async (job: () => Promise<void>, kind = 'refresh') => {
       if (exclusive.current || moves.current.size) return;
@@ -71,6 +80,7 @@ export function useSession() {
     [fail],
   );
 
+  const lastVisit = useRef(0);
   const restore = useCallback(
     async (force: boolean, cursors: string[]) => {
       const solo = await readGuest(true);
@@ -95,6 +105,16 @@ export function useSession() {
         force,
       );
       publish({ token, solo: !!solo, view });
+      if (
+        'games' in view &&
+        view.pilot &&
+        (previous?.token !== token || (!force && Date.now() - lastVisit.current >= 900000))
+      ) {
+        lastVisit.current = Date.now();
+        void request('activity/visit', token, {}).catch(() => {
+          /* Visits never block play. */
+        });
+      }
       pages.current = cursors;
     },
     [cache, publish],

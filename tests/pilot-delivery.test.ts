@@ -39,6 +39,10 @@ test(
     const c = await create('Third', a.game.inbox.invite);
     const outside = await create('Fourth');
     await call('matching', a.token, undefined, 404);
+    for (let i = 0; i < 2; i++) await call('activity/visit', a.token, {}, 204);
+    const report = await retentionReport(pool, start);
+    assert.equal(report.inboxes, 1);
+    assert.equal(report.empty, 0);
     const settings = {
       MATCHING_PLAYERS: [a.id, b.id, c.id].join(','),
       MATCHING_QUEUE: 'available',

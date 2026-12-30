@@ -23,6 +23,15 @@ export async function saveGuest(token: string | null, practice = false) {
 }
 export class Expired extends Error {}
 class MissingRoute extends Error {}
+// Feature panels handle their own request feedback. Still invalidate the
+// owning guest when another device recovers it, even if a panel is open.
+const expiredListeners = new Set<(token: string) => void>();
+export function onExpired(listener: (token: string) => void) {
+  expiredListeners.add(listener);
+  return () => {
+    expiredListeners.delete(listener);
+  };
+}
 export async function request<T>(
   path: string,
   token?: string,
@@ -37,7 +46,11 @@ export async function request<T>(
     },
     body: payload ? JSON.stringify(payload) : undefined,
   });
-  if (response.status === 401) throw new Expired('This guest session ended.');
+  if (response.status === 401) {
+    if (!token) throw new Error('Invalid or already used recovery code.');
+    for (const listener of expiredListeners) listener(token);
+    throw new Expired('This guest session ended.');
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const message = body?.error ?? 'Unable to play. Try refreshing.';
