@@ -79,11 +79,20 @@ for (const blocked of [true, false])
           const apple = button('Sign in with Apple');
           const google = button('Sign in with Google');
           await expect(google).toBeVisible();
-          const a = await apple.boundingBox();
-          const g = await google.boundingBox();
-          expect(a && g && a.x + a.width + 6 <= g.x && a.y === g.y).toBe(true);
-          expect(a?.width).toBe(48);
-          expect(g?.width).toBe(48);
+          await expect
+            .poll(async () => {
+              const a = await apple.boundingBox();
+              const g = await google.boundingBox();
+              return (
+                a &&
+                g &&
+                a.width === 48 &&
+                g.width === 48 &&
+                a.x + a.width + 6 <= g.x &&
+                a.y === g.y
+              );
+            })
+            .toBe(true);
           for (const name of [
             /Play with friends/,
             /Practice with 4 bots/,

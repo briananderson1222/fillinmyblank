@@ -615,7 +615,8 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   await page.getByPlaceholder('Invite code (optional)').fill('invalid');
   await expect(button(page, /Start a game/)).toBeDisabled();
   await page.getByPlaceholder('Invite code (optional)').fill('');
-  await expect(button(page, 'Retry sign-in options')).toBeVisible();
+  // Guest setup works independently of provider availability.
+  await expect(button(page, 'Retry sign-in options')).toHaveCount(0);
   expect(calls).toEqual(['GET /v1/identity']);
   await button(page, /Start a game/).click();
   await expect(page.getByText('No groups yet')).toBeVisible();
