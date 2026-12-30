@@ -1,7 +1,7 @@
 import Stripe from 'stripe';
-import { check, type Store } from './store.ts';
+import { check, offers, type Store, type Catalog } from './store.ts';
 
-export interface StripeConfig {
+export interface StripeConfig extends Omit<Catalog, 'pack'> {
   appId: string;
   accountId: string;
   secret: string;
@@ -10,13 +10,19 @@ export interface StripeConfig {
   origin: string;
 }
 
-const sessionId = /^cs_test_[a-zA-Z0-9]+$/;
-const product = 'detour-pack';
-
 export function stripeStore(config: StripeConfig, client?: Stripe): Store {
-  const { appId, accountId, secret, price, origin, webhookSecret } = config;
-  check(/^(sk|rk)_test_[A-Za-z0-9]+$/.test(secret) && /^whsec_[A-Za-z0-9]+$/.test(webhookSecret));
-  check(/^acct_[a-zA-Z0-9]+$/.test(accountId) && /^price_[a-zA-Z0-9]+$/.test(price));
+  const { appId, accountId, secret, price, origin, webhookSecret, mode } = config;
+  const live = mode === 'live';
+  const sessionId = live ? /^cs_live_[a-zA-Z0-9]+$/ : /^cs_test_[a-zA-Z0-9]+$/;
+  const catalog = offers({ ...config, pack: price });
+  check(
+    (live ? /^(sk|rk)_live_[A-Za-z0-9]+$/ : /^(sk|rk)_test_[A-Za-z0-9]+$/).test(secret) &&
+      /^whsec_[A-Za-z0-9]+$/.test(webhookSecret),
+  );
+  check(
+    /^acct_[a-zA-Z0-9]+$/.test(accountId) &&
+      catalog.every((o) => /^price_[a-zA-Z0-9]+$/.test(o.sku)),
+  );
   check(new URL(origin).origin === origin && origin.startsWith('https://'));
   const stripe =
     client ?? new Stripe(secret, { timeout: 6000, maxNetworkRetries: 0, telemetry: false });
@@ -24,39 +30,106 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
     check((await stripe.accounts.retrieveCurrent()).id === accountId);
   }
 
+  async function forSubscription(subscription: unknown) {
+    check(typeof subscription === 'string');
+    const sessions = await stripe.checkout.sessions.list({ subscription, limit: 2 });
+    check(!sessions.has_more && sessions.data.length === 1 && sessions.data[0].livemode === live);
+    return sessions.data[0].id;
+  }
+
+  async function fromPayment(payment_intent: unknown) {
+    check(typeof payment_intent === 'string');
+    const sessions = await stripe.checkout.sessions.list({ payment_intent, limit: 2 });
+    check(!sessions.has_more);
+    if (sessions.data.length) {
+      check(sessions.data.length === 1 && sessions.data[0].livemode === live);
+      return sessions.data[0].id;
+    }
+    const linked = await stripe.invoicePayments.list({
+      payment: { type: 'payment_intent', payment_intent },
+      limit: 2,
+    });
+    const invoice = linked.data[0]?.invoice;
+    check(!linked.has_more && linked.data.length === 1 && typeof invoice === 'string');
+    return forSubscription(
+      (await stripe.invoices.retrieve(invoice)).parent?.subscription_details?.subscription,
+    );
+  }
+
+  async function sessionFor(reference: string) {
+    check(sessionId.test(reference));
+    await account();
+    const session = await stripe.checkout.sessions.retrieve(reference, {
+      expand: ['line_items', 'payment_intent.latest_charge'],
+    });
+    check(
+      session.id === reference &&
+        session.livemode === live &&
+        session.metadata?.appId === appId &&
+        session.client_reference_id,
+    );
+    return session;
+  }
+
   return {
     id: 'stripe',
     appId,
     accountId,
-    offers: [{ product, sku: price }],
-    async checkout(binding) {
+    mode,
+    offers: catalog,
+    async checkout(binding, product = 'detour-pack', attempt) {
+      const offer = catalog.find((o) => o.product === product);
+      check(offer && (!offer.endsAt || offer.endsAt > Date.now() + 3600000));
       await account();
-      const item = await stripe.prices.retrieve(price);
+      const item = await stripe.prices.retrieve(offer.sku);
+      const club = product === 'club';
       check(
-        item.id === price &&
-          item.livemode === false &&
+        item.id === offer.sku &&
+          item.livemode === live &&
           item.active === true &&
-          item.type === 'one_time' &&
+          (club
+            ? item.type === 'recurring' &&
+              item.recurring?.interval === 'month' &&
+              item.recurring.interval_count === 1
+            : item.type === 'one_time') &&
           (item.unit_amount ?? 0) > 0 &&
           !item.custom_unit_amount,
       );
-      const session = await stripe.checkout.sessions.create({
-        mode: 'payment',
-        adaptive_pricing: { enabled: false },
-        allowed_payment_method_types: ['card'],
-        line_items: [{ price, quantity: 1 }],
-        metadata: { appId },
-        client_reference_id: binding,
-        success_url: `${origin}/`,
-        cancel_url: `${origin}/`,
-      });
+      const session = await stripe.checkout.sessions.create(
+        {
+          mode: club ? 'subscription' : 'payment',
+          adaptive_pricing: { enabled: false },
+          allowed_payment_method_types: ['card'],
+          line_items: [{ price: offer.sku, quantity: 1 }],
+          metadata: { appId },
+          expires_at: attempt?.expires,
+          client_reference_id: binding,
+          success_url: `${origin}/`,
+          cancel_url: `${origin}/`,
+        },
+        { idempotencyKey: attempt?.nonce },
+      );
       check(
-        session.livemode === false &&
+        session.livemode === live &&
           sessionId.test(session.id) &&
           session.url &&
           new URL(session.url).origin === 'https://checkout.stripe.com',
       );
       return { reference: session.id, url: session.url };
+    },
+    async portal(binding, reference) {
+      const session = await sessionFor(reference);
+      check(
+        session.client_reference_id === binding &&
+          session.mode === 'subscription' &&
+          typeof session.customer === 'string',
+      );
+      const { url } = await stripe.billingPortal.sessions.create({
+        customer: session.customer,
+        return_url: `${origin}/`,
+      });
+      check(new URL(url).origin === 'https://billing.stripe.com');
+      return url;
     },
     async webhook(body, signature) {
       let event: Stripe.Event;
@@ -68,47 +141,39 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
       const timestamp = Number(signature.match(/(?:^|,)t=(\d+)(?:,|$)/)?.[1]);
       check(
         Math.abs(Date.now() / 1000 - timestamp) <= 300 &&
-          event.livemode === false &&
+          event.livemode === live &&
           (!event.account || event.account === accountId),
       );
-      if (event.type === 'checkout.session.completed') {
-        check(event.data.object.livemode === false);
-        return event.data.object.id;
+      switch (event.type) {
+        case 'checkout.session.completed':
+          check(event.data.object.livemode === live);
+          return event.data.object.id;
+        case 'invoice.paid':
+          return forSubscription(event.data.object.parent?.subscription_details?.subscription);
+        case 'customer.subscription.deleted':
+        case 'customer.subscription.updated':
+          return forSubscription(event.data.object.id);
+        case 'charge.dispute.created':
+        case 'charge.refunded':
+          check(event.data.object.livemode === live);
+          return fromPayment(event.data.object.payment_intent);
+        default:
+          return null;
       }
-      if (event.type !== 'charge.refunded') return null;
-      const charge = event.data.object;
-      check(charge.livemode === false && typeof charge.payment_intent === 'string');
-      const sessions = await stripe.checkout.sessions.list({
-        payment_intent: charge.payment_intent,
-        limit: 2,
-      });
-      check(
-        !sessions.has_more && sessions.data.length === 1 && sessions.data[0].livemode === false,
-      );
-      return sessions.data[0].id;
     },
     async lookup({ reference, subscription }) {
-      check(!subscription && sessionId.test(reference));
-      await account();
-      const session = await stripe.checkout.sessions.retrieve(reference, {
-        expand: ['line_items', 'payment_intent.latest_charge'],
-      });
-      check(
-        session.id === reference &&
-          session.livemode === false &&
-          session.mode === 'payment' &&
-          session.metadata?.appId === appId &&
-          session.client_reference_id,
-      );
+      check(!subscription);
+      const session = await sessionFor(reference);
       if (session.status !== 'complete' || session.payment_status !== 'paid') return null;
       const lines = session.line_items;
-      check(lines?.has_more === false && lines.data.length === 1);
+      check(lines?.has_more === false && lines.data.length === 1 && session.client_reference_id);
       const line = lines.data[0];
+      const offer = catalog.find((o) => o.sku === line.price?.id);
       const amount = line.price?.unit_amount;
       check(
-        line.price?.id === price &&
-          line.price.livemode === false &&
-          line.price.type === 'one_time' &&
+        offer &&
+          line.price &&
+          line.price.livemode === live &&
           line.quantity === 1 &&
           amount &&
           amount > 0 &&
@@ -116,11 +181,65 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
           line.amount_total === amount &&
           session.currency === line.price.currency,
       );
-      const intent = session.payment_intent;
+      let intent = session.payment_intent;
+      let expiresAt = offer.endsAt ?? null;
+      let revoked = false;
+      if (offer.product === 'club') {
+        check(
+          session.mode === 'subscription' &&
+            line.price.type === 'recurring' &&
+            typeof session.subscription === 'string',
+        );
+        const sub = await stripe.subscriptions.retrieve(session.subscription, {
+          expand: ['latest_invoice'],
+        });
+        const invoice = sub.latest_invoice;
+        const item = sub.items.data[0];
+        check(
+          sub.livemode === live &&
+            sub.id === session.subscription &&
+            sub.customer === session.customer &&
+            sub.items.data.length === 1 &&
+            item.price.id === offer.sku &&
+            item.quantity === 1 &&
+            invoice &&
+            typeof invoice !== 'string' &&
+            invoice.livemode === live &&
+            invoice.parent?.subscription_details?.subscription === sub.id,
+        );
+        check(invoice.status === 'paid');
+        check(
+          invoice.amount_paid === amount &&
+            invoice.currency === session.currency &&
+            !invoice.lines.has_more &&
+            invoice.lines.data.length === 1 &&
+            invoice.lines.data[0].pricing?.price_details?.price === offer.sku &&
+            invoice.lines.data[0].period.end === item.current_period_end,
+        );
+        const payments = await stripe.invoicePayments.list({
+          invoice: invoice.id,
+          status: 'paid',
+          limit: 2,
+          expand: ['data.payment.payment_intent.latest_charge'],
+        });
+        const payment = payments.data[0];
+        check(
+          !payments.has_more &&
+            payments.data.length === 1 &&
+            payment.livemode === live &&
+            payment.invoice === invoice.id &&
+            payment.amount_paid === amount &&
+            payment.payment.payment_intent,
+        );
+        intent = payment.payment.payment_intent;
+        expiresAt = item.current_period_end * 1000;
+        revoked = sub.status === 'canceled' || sub.status === 'unpaid';
+        check(revoked || sub.status === 'active');
+      } else check(session.mode === 'payment' && line.price.type === 'one_time');
       check(
         intent &&
           typeof intent !== 'string' &&
-          intent.livemode === false &&
+          intent.livemode === live &&
           intent.status === 'succeeded' &&
           intent.amount_received === amount &&
           intent.currency === session.currency,
@@ -129,13 +248,13 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
       check(
         charge &&
           typeof charge !== 'string' &&
-          charge.livemode === false &&
+          charge.livemode === live &&
           charge.paid === true &&
           charge.captured === true &&
           charge.payment_intent === intent.id &&
           charge.amount_captured === amount &&
           charge.currency === intent.currency &&
-          charge.disputed === false &&
+          typeof charge.disputed === 'boolean' &&
           Number.isSafeInteger(charge.amount_refunded) &&
           charge.amount_refunded >= 0 &&
           charge.amount_refunded <= amount &&
@@ -144,9 +263,10 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
       return {
         binding: session.client_reference_id,
         transactionId: intent.id,
-        product,
-        expiresAt: null,
-        refunded: charge.amount_refunded > 0,
+        product: offer.product,
+        expiresAt,
+        recurring: offer.product === 'club' && !revoked,
+        refunded: revoked || charge.disputed || charge.amount_refunded > 0,
       };
     },
   };

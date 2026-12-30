@@ -29,10 +29,10 @@ export class SocialError extends Error {
   }
 }
 export function checkLabel(value: string) {
-  if (!safeLabel(value)) throw new SocialError(400, 'Choose a different name or group title.');
+  if (!safeLabel(value)) throw new SocialError(400, 'Try a different nickname or group name.');
 }
 export function missing(): never {
-  throw new SocialError(404, 'Unavailable');
+  throw new SocialError(404, 'Couldn’t find that invite or code. Double-check it and try again.');
 }
 export function authenticated<T>(row: T | undefined): T {
   if (!row) throw new SocialError(401, 'Session not found');
@@ -62,12 +62,14 @@ export type Entry = {
   session: string;
   guest?: { name: string; practice?: true };
   invite?: string;
+  offer?: string;
+  friends?: string[];
   title?: string;
   name?: string;
 };
-export type GroupAction = 'read' | 'rotate' | 'revoke' | 'leave';
+export type GroupAction = 'allowLines' | 'hideLines' | 'read' | 'rotate' | 'revoke' | 'leave';
 export type Clock = () => number;
-const week = 604800000;
+export const week = 604800000;
 export function newGroup(entry: Entry, now: number): Group {
   return {
     id: random.id(),
@@ -78,7 +80,13 @@ export function newGroup(entry: Entry, now: number): Group {
     expires: entry.guest?.practice ? null : now + week,
   };
 }
-export function admit(group: Group | undefined, entry: Entry, actor: Actor, now: number) {
+export function admit(
+  group: Group | undefined,
+  entry: Entry,
+  actor: Actor,
+  now: number,
+  eligible: readonly string[] = [],
+) {
   if (
     !group ||
     (entry.invite &&
@@ -92,7 +100,7 @@ export function admit(group: Group | undefined, entry: Entry, actor: Actor, now:
   const name = entry.name ?? actor.name;
   checkLabel(name);
   if (!entry.invite) checkLabel(group.title);
-  join(group.circle, actor.id, name, random);
+  join(group.circle, actor.id, name, random, eligible);
   if (actor.practice) startPractice(group.circle, random);
   return group;
 }
@@ -108,6 +116,11 @@ export function info(group: Group, player: string, now: number): GroupInfo {
   };
 }
 export function changeGroup(row: Membership, action: GroupAction, now: number) {
+  if (action === 'allowLines' || action === 'hideLines') {
+    const me = row.circle.players.find((p) => p.id === row.player);
+    if (!me || row.mode !== 'friends' || row.circle.bots) return missing();
+    me.shareLines = action === 'allowLines';
+  }
   if (action === 'leave') {
     if (row.circle.players[0]?.id === row.player) {
       if (row.title !== 'Friends') row.circle.titleAuthor ??= row.player;
@@ -118,7 +131,7 @@ export function changeGroup(row: Membership, action: GroupAction, now: number) {
   }
   if (action === 'rotate' || action === 'revoke') {
     if (row.mode !== 'friends' || !info(row, row.player, now).owner)
-      throw new SocialError(403, 'Owner required');
+      throw new SocialError(403, 'Only the group host can do that.');
     row.invite = action === 'rotate' ? random.id() : null;
     row.expires = row.invite ? now + week : null;
   }
@@ -164,20 +177,29 @@ export function feed(
     inbox: view({ ...group, player: profile.id }, now),
   }));
   return {
-    profile: { id: profile.id, name: profile.name },
+    profile: {
+      id: profile.id,
+      name: profile.name,
+      ...(profile.avatar && { avatar: profile.avatar }),
+      ...(profile.provider ? { provider: profile.provider } : {}),
+    },
     games,
     nextCursor: rows.length > limit ? games.at(-1)?.circleId : undefined,
   };
 }
 
-export type Relation = { actor: string; status: 'pending' | 'friends' | 'blocked' | 'mutual' };
+export type Relation = {
+  offers?: Record<string, string>;
+  actor: string;
+  status: 'pending' | 'friends' | 'blocked' | 'mutual';
+};
 export function blocked(pair?: Relation) {
   return pair?.status === 'blocked' || pair?.status === 'mutual';
 }
 export function transition(
   id: string,
   target: Actor | undefined,
-  action: FriendEdit['action'],
+  action: Exclude<FriendEdit['action'], 'decline'>,
   current?: Relation,
 ): Relation | undefined {
   if (!target || target.practice || id === target.id) return missing();
@@ -194,30 +216,34 @@ export function transition(
   if (blocked(current)) return missing();
   if (action === 'request') {
     if (!target.requests) return missing();
-    if (current) throw new RuleError('Already connected or pending');
+    if (current) throw new RuleError('You’re already friends or have a request pending.');
     return { actor: id, status: 'pending' };
   }
   if (!current) return missing();
   if (action === 'remove') return;
-  if (current.status !== 'pending' || mine) throw new RuleError('No incoming request');
+  if (current.status !== 'pending' || mine)
+    throw new RuleError('That friend request isn’t waiting anymore. Refresh your list.');
   return { actor: id, status: 'friends' };
 }
 export function contacts(
   id: string,
-  rows: (Relation & { id: string; name: string })[],
+  rows: (Relation & { id: string; name: string; invitation?: Contact['invitation'] })[],
   page: Page,
 ): Contacts {
-  const contacts = rows.slice(0, page.limit).map(({ actor, status, id: other, name }): Contact => ({
-    id: other,
-    name: status === 'blocked' || status === 'mutual' ? '' : name,
-    status:
-      status === 'pending'
-        ? actor === id
-          ? 'outgoing'
-          : 'incoming'
-        : status === 'friends'
-          ? 'friends'
-          : 'blocked',
-  }));
+  const contacts = rows
+    .slice(0, page.limit)
+    .map(({ actor, status, id: other, name, invitation }): Contact => ({
+      invitation: invitation ?? undefined,
+      id: other,
+      name: status === 'blocked' || status === 'mutual' ? '' : name,
+      status:
+        status === 'pending'
+          ? actor === id
+            ? 'outgoing'
+            : 'incoming'
+          : status === 'friends'
+            ? 'friends'
+            : 'blocked',
+    }));
   return { contacts, nextCursor: rows.length > page.limit ? contacts.at(-1)?.id : undefined };
 }

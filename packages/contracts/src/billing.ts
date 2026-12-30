@@ -2,15 +2,19 @@ import { z } from 'zod';
 
 export const billingStore = z.enum(['stripe', 'apple', 'play']);
 export type BillingStore = z.infer<typeof billingStore>;
-export type BillingProduct = 'detour-pack' | 'club';
+const product = z.enum(['detour-pack', 'winter-pass', 'club']);
+export type BillingProduct = z.infer<typeof product>;
 export type BillingOptions = {
+  mode?: 'sandbox' | 'live';
+  canManage?: boolean;
   binding: string;
   appId: string;
-  offers: { product: BillingProduct; sku: string }[];
+  offers: { product: BillingProduct; sku: string; endsAt?: number }[];
 };
 
 export const billingAction = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('checkout'), product: z.literal('detour-pack') }),
+  z.strictObject({ kind: z.literal('checkout'), product }),
+  z.strictObject({ kind: z.literal('manage') }),
   z.strictObject({
     kind: z.literal('verify'),
     reference: z.string().regex(/^[A-Za-z0-9_.:-]{1,1500}$/),

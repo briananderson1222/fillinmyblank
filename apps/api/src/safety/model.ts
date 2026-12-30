@@ -21,7 +21,7 @@ export const quotas = {
 export type Category = keyof typeof quotas;
 export const bucket = (now: number) => Math.floor(now / 3600000);
 export function limited(): never {
-  throw new SocialError(429, 'Too many attempts. Try again next hour.');
+  throw new SocialError(429, 'Too many tries. Try again in an hour.');
 }
 export type Safety = ContactReport | (GroupSafety & { circleId: string });
 export type Moderation = Extract<Safety, { action: 'block' | 'remove' }>;
@@ -64,7 +64,7 @@ export function memberTarget(row: Membership, command: Extract<GroupSafety, { se
   const member = circle.players.find((p) => p.id === subject);
   if (!member || member.id === reporter) return missing();
   if (command.action === 'remove' && circle.players[0].id !== reporter)
-    throw new SocialError(403, 'Owner required');
+    throw new SocialError(403, 'Only the group host can do that.');
   return member;
 }
 

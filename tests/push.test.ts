@@ -3,13 +3,18 @@ import { randomBytes, randomUUID as uuid } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import type { PushDevice } from '@fimb/contracts';
 import { Pool } from 'pg';
+import { runBatch } from '../apps/api/src/drain.ts';
 import { activityBatch } from '../apps/api/src/activity/events.ts';
 import { drainPush, type PushSettings } from '../apps/api/src/activity/push.ts';
 import { activityRouter } from '../apps/api/src/activity/router.ts';
 import { socialViewer } from '../apps/api/src/activity/social.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { hash } from '../apps/api/src/social/router.ts';
-import { isActivityTap, registerWithConsent } from '../apps/game/src/activity/consent.ts';
+import {
+  isActivityTap,
+  registerWithConsent,
+  syncInstallation,
+} from '../apps/game/src/activity/consent.ts';
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const pg = { skip: !connectionString };
@@ -180,6 +185,7 @@ async function fixture(t: TestContext) {
     calls,
     devices,
     deliveries,
+    clock,
     advance: (ms: number) => {
       now += ms;
     },
@@ -258,7 +264,7 @@ test(
           {
             to: device.token,
             title: 'Fill in my Blank',
-            body: 'Open the game to see your activity.',
+            body: 'Something’s waiting for you in the game.',
             data: { screen: 'activity' },
             channelId: 'activity',
             ttl: 900,
@@ -444,5 +450,202 @@ test(
     await daily();
     await run([]);
     assert.equal(calls.length, 7);
+  },
+);
+
+test('installation checks fail closed before rotating or routing after a tap', async () => {
+  const actions: string[] = [];
+  const registration = uuid();
+  let active = true;
+  const options = {
+    current: () => active,
+    permitted: async () => true,
+    revoke: async (id: string) => {
+      assert.equal(id, registration);
+      actions.push('revoke');
+    },
+    status: async (id: string) => {
+      assert.equal(id, registration);
+      actions.push('status');
+      return { ...offer, registered: true, revision: 1 };
+    },
+    supports: () => true,
+    rotate: async () => {
+      actions.push('rotate');
+    },
+    open: () => actions.push('open'),
+  };
+  const saved = registration + '/42';
+  await syncInstallation(saved, 42, options);
+  assert.deepEqual(actions.splice(0), ['status', 'open', 'rotate']);
+  await syncInstallation(saved, 43, options);
+  await syncInstallation(registration, 42, options);
+  await syncInstallation(saved, 42, { ...options, permitted: async () => false });
+  assert.deepEqual(actions.splice(0), ['revoke', 'revoke', 'revoke']);
+  await syncInstallation(saved, 42, { ...options, status: async () => undefined });
+  await syncInstallation(saved, 42, { ...options, supports: () => false });
+  await syncInstallation(saved, 42, {
+    ...options,
+    status: async (id) => {
+      active = false;
+      return options.status(id);
+    },
+  });
+  await syncInstallation(saved, 42, options);
+  assert.deepEqual(actions, ['status', 'status']);
+});
+
+test(
+  'rotation checks the installation, never renews consent and cannot resurrect a logged out device',
+  pg,
+  async (t) => {
+    const { activate, call, player, other, device, advance, devices, db, daily, run, calls } =
+      await fixture(t);
+    const registration = await activate();
+    const status = () => call('/device/status', { registration });
+    assert.deepEqual(await (await status()).json(), { ...offer, registered: true, revision: 1 });
+    assert.equal((await call('/device/status', { registration }, other)).status, 204);
+    assert.equal((await call('/device/status', { registration }, player, {})).status, 204);
+    advance(day);
+    const refresh = { ...device, refresh: registration };
+    assert.deepEqual(await (await call('/device', refresh)).json(), { registration });
+    const token = address();
+    const rotated = await call('/device', { ...refresh, token });
+    assert.equal(rotated.status, 200);
+    const next = ((await rotated.json()) as { registration: string }).registration;
+    assert.notEqual(next, registration);
+    assert.equal(Number((await devices())[0].consented), start);
+    assert.equal((await status()).status, 204);
+    assert.equal((await call('/device', refresh)).status, 409);
+    await daily();
+    await run([{ status: 'ok', id: 'ticket' }]);
+    assert.equal((calls[0].body as { to: string }[])[0].to, token);
+    await db.query('DELETE FROM sessions WHERE player=$1', [player]);
+    assert.equal((await call('/device', { ...device, refresh: next })).status, 401);
+    assert.deepEqual(await devices(), []);
+    assert.equal((await db.query('SELECT FROM push_deliveries')).rowCount, 0);
+  },
+);
+
+test(
+  'production requires a separate mode and a hard cap, with no allowlist crossover',
+  pg,
+  async (t) => {
+    const { player, other, call, prefs, device, settings, daily, run, calls, devices } =
+      await fixture(t);
+    const production = {
+      ...settings,
+      ACTIVITY_DELIVERY: 'expo-production',
+      ACTIVITY_TESTER_IDS: undefined,
+      ACTIVITY_DEVICE_CAP: '1',
+    };
+    for (const id of [player, other])
+      assert.equal((await call('/preferences', prefs, id)).status, 200);
+    for (const config of [
+      { ...production, ACTIVITY_TESTER_IDS: player },
+      ...['0', '81', '1.5', '', undefined].map((ACTIVITY_DEVICE_CAP) => ({
+        ...production,
+        ACTIVITY_DEVICE_CAP,
+      })),
+    ])
+      assert.equal((await call('/device', device, player, config)).status, 403);
+    const otherDevice = { ...device, token: address() };
+    const statuses = await Promise.all([
+      call('/device', device, player, production),
+      call('/device', otherDevice, other, production),
+    ]);
+    assert.deepEqual(statuses.map((s) => s.status).sort(), [200, 409]);
+    assert.equal((await devices()).length, 1);
+    const full = await call('/', undefined, statuses[0].ok ? other : player, production);
+    assert.equal('push' in ((await full.json()) as object), false);
+    await call('/unsubscribe', {}, other);
+    assert.equal((await call('/device', device, player, production)).status, 200);
+    assert.equal(
+      (
+        await call(
+          '/device/status',
+          { registration: (await devices())[0].registration },
+          player,
+          settings,
+        )
+      ).status,
+      204,
+    );
+    await daily();
+    await run([], settings);
+    assert.equal(calls.length, 0);
+    await daily();
+    await run([{ status: 'ok', id: 'production-ticket' }], production);
+    assert.equal(calls.length, 1);
+    await call('/unsubscribe', {}, player);
+    assert.equal((await devices()).length, 0);
+  },
+);
+
+test(
+  'bounded runner isolates simulation, caps simultaneous bursts and prunes with delivery off',
+  pg,
+  async (t) => {
+    const { db, activate, settings, clock, player, call, prefs, advance, devices } =
+      await fixture(t);
+    await activate();
+    await call('/preferences', { ...prefs, revision: 1, verdicts: true, digest: false });
+    const circle = uuid();
+    await db.query('INSERT INTO circles(id,state) VALUES ($1,$2)', [
+      circle,
+      { version: 1, players: [{ id: player }], seats: [] },
+    ]);
+    await db.query('INSERT INTO memberships(player,circle) VALUES ($1,$2)', [player, circle]);
+    let sends = 0;
+    const batch = (command: string, config: PushSettings = settings) =>
+      runBatch(db, command, config, clock, async (url) => {
+        if (url.endsWith('getReceipts')) return Response.json({ data: {} });
+        sends++;
+        return Response.json({ data: [{ status: 'ok', id: uuid() }] });
+      });
+    async function enqueue(count: number) {
+      await db.query('SELECT activity_append($1::jsonb)', [
+        activityBatch(
+          Array.from({ length: count }, () => ({
+            playerId: player,
+            circleId: circle,
+            mode: 'friends',
+            id: uuid(),
+            roundId: uuid(),
+            occurredAt: clock(),
+            kind: 'verdict',
+            automated: false,
+          })),
+        ),
+      ]);
+    }
+    await enqueue(9);
+    await assert.rejects(batch('deliver', {}));
+    await assert.rejects(batch('simulate'));
+    await assert.rejects(batch('bad'));
+    assert.deepEqual(await batch('events'), { eventsClaimed: 0 });
+    assert.equal(sends, 0);
+    const pair = await Promise.all([batch('deliver'), batch('deliver')]);
+    for (const result of pair) assert.deepEqual(result, { claimed: 4, receipts: 0 });
+    assert.equal(sends, 1);
+    advance(14 * minute);
+    await batch('deliver');
+    assert.equal(sends, 1);
+    advance(minute);
+    for (let i = 0; i < 4; i++) {
+      await enqueue(1);
+      await batch('deliver');
+      advance(15 * minute);
+    }
+    assert.equal(sends, 4);
+    advance(day);
+    await enqueue(1);
+    await batch('deliver');
+    assert.equal(sends, 5);
+    advance(29 * day);
+    assert.deepEqual(await batch('prune', {}), { devices: 1, events: 14 });
+    assert.deepEqual(await devices(), []);
+    assert.deepEqual(await batch('simulate', {}), { noticesClaimed: 0, simulated: 0 });
+    assert.equal(sends, 5);
   },
 );

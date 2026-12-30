@@ -1,7 +1,9 @@
 import { eraseHighlight, eraseMatching, type MatchingState } from '@fimb/engine';
 import type { PoolClient } from 'pg';
+import { eraseRooms } from '../matching/rooms.ts';
 import type { HighlightRow } from '../highlights/index.ts';
 import {
+  SocialError,
   authenticated,
   confirmScope,
   eraseGroup,
@@ -29,6 +31,8 @@ export async function deleteProfile(
   );
   confirmScope(actor.practice, practice);
   const { id } = actor;
+  if (!practice && (await tx.query('SELECT FROM identities WHERE player=$1', [id])).rowCount)
+    throw new SocialError(403, 'Verify your linked sign-in to delete this account.');
 
   // Membership alone misses departed entries, old winners and titles. Legacy
   // verdicts with no remaining author have only a name, never an ID. Retire
@@ -102,6 +106,7 @@ export async function deleteProfile(
         [JSON.stringify(edits)],
       );
     }
+    await eraseRooms(tx, id, now);
     const {
       rows: [matching],
     } = await tx.query<{ state: MatchingState }>(

@@ -27,7 +27,8 @@ export function shopRouter(
     const token = c.req.header('Authorization')?.match(/^Bearer (\S+)$/)?.[1];
     const session = token ? await resolve(token) : undefined;
     if (!session) return c.json({ error: 'Session not found' }, 401);
-    if (session.practice || session.automated) return c.json({ error: 'Player required' }, 403);
+    if (session.practice || session.automated)
+      return c.json({ error: 'Set up a profile to use the shop.' }, 403);
     c.set('playerId', session.playerId);
     await next();
   });

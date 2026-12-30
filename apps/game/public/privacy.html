@@ -52,18 +52,21 @@
       <h2>How to delete your account</h2>
       <ol>
         <li>
-          In the game, open <strong>Profile &amp; invites</strong> and choose
+          In the game, tap your avatar, open <strong>Account &amp; privacy</strong> and choose
           <strong>Delete account</strong>. Or use the link above in the web tab where you play.
         </li>
         <li>
-          On another device or in a new tab, enter your one-time recovery code and choose
-          <strong>Recover profile</strong>. Create a code in Profile &amp; invites while signed in.
-          Recovery consumes the code and signs out the previous session. If you decide to keep
-          playing, save a fresh code.
+          On another device or in a new tab, sign in with the Apple or Google account you connected.
+          If you play as a guest, enter your one-time recovery code and choose
+          <strong>Recover profile</strong>. Create a code in Profile &amp; invites → Account &amp;
+          privacy while signed in. Recovery consumes the code and signs out the previous session. If
+          you decide to keep playing, save a fresh code.
         </li>
         <li>
           Check your nickname, type <strong>DELETE</strong> and choose
-          <strong>Permanently delete account</strong>. Wait for confirmation. This cannot be undone.
+          <strong>Permanently delete account</strong>. For connected profiles, choose
+          <strong>Verify and permanently delete account</strong> and verify with the same provider.
+          We revoke access before deletion. Wait for confirmation. This cannot be undone.
         </li>
       </ol>
       <p>
@@ -71,26 +74,64 @@
         game and return to your profile. Closing a tab, uninstalling the app or leaving a group does
         not delete your account.
       </p>
+      <h2>Optional Apple and Google sign-in</h2>
+      <p>
+        You can play as a guest. If you choose to connect a profile, Apple or Google processes your
+        sign-in under its privacy policy. We request an account identifier. We keep a digest of that
+        identifier and the provider name to find your games. We do not request your contacts, email
+        or real name for sign-in, save provider tokens, or match accounts by email. Other players
+        cannot see your sign-in method.
+      </p>
+      <p>
+        To protect sign-in, we use one-time challenges and temporarily store encrypted browser
+        authorization codes. Challenges expire within five minutes. We remove expired records in
+        batches when new sign-ins start. The web app encrypts connected sessions with a browser key
+        kept locally. Connected sessions expire after 30 days. Signing in replaces the previous
+        session and removes its push registration. Connecting a guest cancels previous recovery
+        codes.
+      </p>
+      <p>
+        In Profile &amp; invites → Account &amp; privacy, sign out to end access or disconnect to
+        revoke access and keep playing as a guest. Verify with your provider to disconnect. Save a
+        new guest recovery code before leaving. Changing access in Apple or Google settings alone
+        does not erase your game or immediately sign you out here. Deleting your profile removes the
+        provider link. If you lose provider access, use the help options below.
+      </p>
       <h2>What the game uses</h2>
       <ul>
         <li>
           We store a random player ID, nicknames, group names, invitations, friendships, blocks,
-          reports and game state to run games and manage access. We store digests of session tokens
-          and recovery codes. Your session token stays in secure device storage or the current tab’s
-          session storage. Keep it and your recovery code private.
+          reports and game state to run games and manage access. We store digests of session tokens,
+          recovery codes and friend codes. Your session token stays in secure device storage or the
+          current tab’s session storage. Keep it and your recovery code private.
         </li>
         <li>
           We store moves, scores, daily entries, highlights, feedback, rewards, inventory and
-          activity times for gameplay, progress and aggregate pilot measurements. If you change
-          reminders, we store preferences including time zone and quiet hours. The pilot has no
-          external push delivery or live payments.
+          activity times for gameplay, progress and aggregate usage statistics. If you change
+          alerts, we store preferences including time zone and quiet hours.
         </li>
         <li>
-          In builds with <strong>Game feedback → Share app diagnostics</strong>, reporting starts
-          off. If you enable it, we send a launch signal and error categories with your platform and
-          build number to help fix failures. We exclude player identifiers, cards, error text and
-          stack traces. These signals go into size-limited service logs until rotated. Switch it off
-          on that device to stop future reports. Apple and Google may separately collect crash and
+          Device alerts are optional. If you enable them, Expo and Apple or Google use device
+          identifiers and push tokens to deliver a generic message without names or cards. We store
+          an encrypted push token, registration details and delivery status. Permission lasts up to
+          28 days before you need to renew. Choose
+          <strong>Activity → Notification settings → Unsubscribe from all</strong> to remove your
+          registration. A message already sent may still arrive.
+        </li>
+        <li>
+          When purchases are available, your store processes payment. We share a random account code
+          and keep encrypted purchase references to check and restore your items. We keep
+          transaction IDs, products, expiration dates and refunds to manage access. We remove the
+          account code and encrypted references when you delete your profile. Cancel any
+          subscription in its original store before deleting your profile. Deleting the game account
+          does not stop automatic renewal. The store keeps its own payment records.
+        </li>
+        <li>
+          In builds with <strong>Settings → Share app diagnostics</strong>, reporting starts off. If
+          you enable it, we send a launch signal and error categories with your platform and build
+          number to help fix failures. We exclude player identifiers, cards, error text and stack
+          traces. These signals go into size-limited service logs until rotated. Switch it off on
+          that device to stop future reports. Apple and Google may separately collect crash and
           performance information under their own settings.
         </li>
         <li>
@@ -108,9 +149,16 @@
         information may keep it.
       </p>
       <p>
+        Share a friend code privately. Codes expire after seven days. Friends can invite you to a
+        game. Joining is your choice. Favorites are private. Reactions are counted in the group.
+        Result images leave out names and group details. Winning lines are hidden unless the group
+        agrees and you choose to include one. Your device prepares the image locally. Copies shared
+        or saved outside the game can remain after deletion.
+      </p>
+      <p>
         Game versions with group safety tools let you report a player or group name for private
-        review. Reports include the relevant name or title. Blocking ends shared play. In groups you
-        own, the other player loses their seat. You leave other groups you share.
+        review (reports include the reported name). Blocking ends shared play: in groups you host,
+        the other player is removed; in other shared groups, you leave the group.
       </p>
       <h2>What stays and what goes</h2>
       <p>
@@ -132,9 +180,9 @@
       </p>
       <h2>Privacy help</h2>
       <p>
-        If you lose both your session and recovery code, or have a privacy question, contact your
-        pilot organizer or use the developer contact in your app store listing. Never send tokens,
-        recovery codes or invitations. A nickname alone cannot verify ownership.
+        If you lose both your session and recovery code, or have a privacy question, email
+        <a href="mailto:hello@kontourai.io">hello@kontourai.io</a> and mention Fill in my Blank.
+        Never send tokens, recovery codes or invitations. A nickname alone cannot verify ownership.
       </p>
     </main>
   </body>

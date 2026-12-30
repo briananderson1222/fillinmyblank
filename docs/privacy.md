@@ -1,8 +1,12 @@
 # Account deletion and pilot data audit
 
-The Expo export includes a [static privacy policy](../apps/game/public/privacy.html) at `/privacy.html`. Its deletion link opens `/?delete=1` on the same origin. A signed-in player can also choose **Profile & invites → Delete account**. In another tab or on another device, use a saved code or generate one from the active profile. Recovery replaces the bearer and consumes the code even if the player cancels deletion. Create a fresh code if keeping the account. Neither URLs nor logs should contain credentials. A nickname or a player ID cannot prove ownership.
+The Expo export includes a [static privacy policy](../apps/game/public/privacy.html) at `/privacy.html`. Its deletion link opens `/?delete=1` on the same origin. A signed-in player can also choose **Profile & invites → Account & privacy → Delete account**. In another tab or on another device, use a saved code or generate one from the active profile. Recovery replaces the bearer and consumes the code even if the player cancels deletion. Create a fresh code if keeping the account. Neither URLs nor logs should contain credentials. A nickname or a player ID cannot prove ownership.
 
 The web policy link uses the current origin. Native builds use the configured API origin, with the planned web origin as the fallback. Serve or redirect the policy there. Verify the actual public links, support contact, hosting logs, retention rules, backup handling and store disclosures before publication. These files do not publish a site or configure a store listing.
+
+## Connected profiles
+
+[Apple and Google sign-in](identity.md) replaces guest recovery when a provider is connected. The legacy deletion route returns 403 while linked. Use the erase flow with the existing bearer, a new verified grant for the same provider and subject and explicit DELETE confirmation. Revoke the provider grant first. A failed exchange or revocation leaves the account intact. On successful erasure the player transaction removes the link and cascades all linked attempts. Anonymous one-time attempts expire independently.
 
 ## Contract
 
@@ -37,4 +41,4 @@ Apply [080](../apps/api/migrations/080_player_deletion.sql) as the migration own
 
 In addition to the prior pilot grants, the runtime needs DELETE on players, progression_receipts, progression_profiles, progression_weeks and progression_scores. Keep DELETE on progression_runs, UPDATE including title on circles, existing highlight access and SELECT and UPDATE on matching_pilot even if admission is disabled. Cascades need no new child-table grants. Preserve the shop ledger trigger and restricted receipt access.
 
-A deletion uses one request and one connection with at most 12 statements including BEGIN and COMMIT. There is no new service, standing connection or scheduled work. To catch departed players, the social deletion path scans pilot circle and highlight snapshots. Locked rows and changes are batched. Revisit indexing and memory bounds before growing past the private pilot. Check the restricted role against an isolated upgrade and run `npm run ci` with a disposable TEST_DATABASE_URL. Exercise both confirmation scopes, recovery and failures, anonymity, reward retries and the exported web policy link.
+Guest deletion uses one request and one connection with at most 13 statements including BEGIN and COMMIT. There is no new service, standing connection or scheduled work. To catch departed players, the social deletion path scans pilot circle and highlight snapshots. Locked rows and changes are batched. Revisit indexing and memory bounds before growing past the private pilot. Check the restricted role against an isolated upgrade and run `npm run ci` with a disposable TEST_DATABASE_URL. Exercise both confirmation scopes, recovery and failures, anonymity, reward retries and the exported web policy link.

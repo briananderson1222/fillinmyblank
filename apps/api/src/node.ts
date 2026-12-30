@@ -15,9 +15,18 @@ const app = pool
   ? pilot(
       pool,
       {
+        IDENTITY_API_ORIGIN: process.env.IDENTITY_API_ORIGIN,
+        IDENTITY_WEB_ORIGIN: process.env.IDENTITY_WEB_ORIGIN,
+        GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+        APPLE_SERVICE_ID: process.env.APPLE_SERVICE_ID,
+        APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+        APPLE_KEY_ID: process.env.APPLE_KEY_ID,
+        APPLE_PRIVATE_KEY: process.env.APPLE_PRIVATE_KEY,
         MATCHING_PLAYERS: process.env.MATCHING_PLAYERS,
         MATCHING_QUEUE: process.env.MATCHING_QUEUE,
         ACTIVITY_DELIVERY: process.env.ACTIVITY_DELIVERY,
+        ACTIVITY_DEVICE_CAP: process.env.ACTIVITY_DEVICE_CAP,
         ACTIVITY_TESTER_IDS: process.env.ACTIVITY_TESTER_IDS,
         PUSH_APP_ID: process.env.PUSH_APP_ID,
         PUSH_PROJECT_ID: process.env.PUSH_PROJECT_ID,
@@ -27,7 +36,7 @@ const app = pool
       local,
     )
   : api(new Memory(), local);
-if (pool && process.env.BILLING_MODE === 'sandbox')
+if (pool && (process.env.BILLING_MODE === 'sandbox' || process.env.BILLING_MODE === 'live'))
   app.route('/', billingRouter(pool, process.env));
 const server = serve(
   {

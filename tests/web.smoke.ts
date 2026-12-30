@@ -1,3 +1,4 @@
+import './identity.smoke.ts';
 import './pilot.smoke.ts';
 import './home.smoke.ts';
 import { test, type TestContext } from 'node:test';
@@ -58,6 +59,7 @@ async function circle(t: TestContext) {
   async function join(name: string, invite?: string) {
     const page = await context.newPage();
     await page.goto('https://fillinmyblank.com/');
+    await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill(name);
     if (invite) await page.getByPlaceholder('Invite code (optional)').fill(invite);
     await page.getByRole('button', { name: invite ? /Join friends/ : /Start a game/ }).click();
@@ -70,7 +72,7 @@ async function circle(t: TestContext) {
 test('web guest joins a private circle and resumes on reload', async (t) => {
   const { join } = await circle(t);
   const page = await join('Ari');
-  await expect(page.getByText('Invite two friends')).toBeVisible();
+  await expect(page.getByText('Invite 2 friends')).toBeVisible();
   await page.reload();
   await expect(page.getByText(/Ari.*★/)).toBeVisible();
 });
@@ -84,6 +86,7 @@ test('picks are reversible, sends wait for confirmation and only participants se
   const judge = await join('Ari');
   const invite = (await judge.getByText(/^Invite code/).innerText()).split('\n').at(-1);
   const first = await join('Bea', invite);
+  await expect(first.getByText('Invite 1 more friend')).toBeVisible();
   const second = await join('Cal', invite);
   await refresh(judge);
   await expect(choices(judge)).toHaveCount(3);
@@ -120,13 +123,16 @@ test('picks are reversible, sends wait for confirmation and only participants se
   await expect(button(first, 'Sending…')).toBeDisabled();
   await expect(button(first, 'Refresh games')).toBeDisabled();
   await expect(pick).toBeDisabled();
-  await expect(first.getByText(/Waiting for the verdict/)).toHaveCount(0);
+  await expect(first.getByText(/Still sending/)).toBeVisible();
+  await expect(first.getByText(/Waiting on the judge/)).toHaveCount(0);
+  await expect(button(first, 'Undo')).toBeDisabled();
   finishSend();
-  await expect(first.getByText(/Waiting for the verdict/)).toBeVisible();
+  await expect(first.getByText(/Waiting on the judge/)).toBeVisible();
+  await expect(first.getByText(/Still sending/)).toHaveCount(0);
   await refresh(second);
   await choices(second).nth(3).click();
   await button(second, 'Send my card').click();
-  await expect(second.getByText(/Waiting for the verdict/)).toBeVisible();
+  await expect(second.getByText(/Waiting on the judge/)).toBeVisible();
 
   await refresh(judge);
   await button(judge, card).click();
@@ -225,7 +231,7 @@ test('long reduced-motion previews survive resume and clear on a replacement han
   );
   await send.click();
   await expect(page.getByRole('alert')).toContainText('Round ended');
-  await expect(page.getByText(/Waiting for the verdict/)).toHaveCount(0);
+  await expect(page.getByText(/Waiting on the judge/)).toHaveCount(0);
   id = 'replacement';
   await refresh(page);
   await expect(preview).toHaveCount(0);
@@ -244,12 +250,16 @@ test('players can reconsider a pass and the judge can renew an unscored blank', 
   await button(judge, 'Post my blank').click();
   await expect(judge.getByText(/0 of 2 replies/)).toBeVisible();
   await refresh(first);
+  const card = choices(first).nth(3);
+  await card.click();
   await button(first, 'Pass this round').click();
   await button(first, 'Keep playing').click();
+  await expect(card).toHaveAttribute('aria-pressed', 'true');
   await button(first, 'Pass this round').click();
   await button(first, 'Confirm pass').click();
   await expect(button(first, 'Pass this round')).toHaveCount(0);
   await refresh(judge);
+  await expect(judge.getByText('Round closed')).toBeVisible();
   await button(judge, 'Deal fresh blanks').click();
   await expect(choices(judge)).toHaveCount(3);
   await expect(judge.getByText(/won!/)).toHaveCount(0);
@@ -265,9 +275,18 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   const solo = await context.newPage();
   await solo.goto('https://fillinmyblank.com/');
   await button(solo, /How to play/).click();
-  await expect(solo.getByText('One judge per blank')).toBeVisible();
+  await expect(solo.getByText('Everyone gets to judge')).toBeVisible();
   await practice(solo);
   await expect(choices(solo)).toHaveCount(3);
+  const scores = button(solo, 'Practice scores');
+  await expect(scores).toHaveAttribute('aria-expanded', 'false');
+  const post = await button(solo, 'Post my blank').boundingBox();
+  const switcher = await button(solo, /Play Pip/).boundingBox();
+  expect(post && switcher && post.y + post.height < switcher.y).toBe(true);
+  await scores.click();
+  await expect(scores).toHaveAttribute('aria-expanded', 'true');
+  await expect(solo.getByText('★ 0', { exact: true })).toHaveCount(3);
+  await scores.click();
   await choices(solo).first().click();
   await button(solo, 'Post my blank').click();
   await expect(choices(solo)).toHaveCount(2);
@@ -276,7 +295,7 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await choices(solo).first().click();
   await button(solo, 'Crown a winner').click();
   await expect(solo.getByText(/BOT won!/)).toBeVisible();
-  await button(solo, /Answer Pip/).click();
+  await button(solo, /Play Pip/).click();
   await expect(choices(solo)).toHaveCount(4);
   await choices(solo).last().click();
   await button(solo, 'Send my card').click();
@@ -284,7 +303,7 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await button(solo, /Play Dot/).click();
   await expect(choices(solo)).toHaveCount(4);
   await button(solo, 'Exit practice').click();
-  await expect(solo.getByPlaceholder('Your nickname')).toBeVisible();
+  await expect(solo.getByRole('button', { name: /Play with friends/ })).toBeVisible();
   const friend = await join('Friend');
   const before = await friend.getByText(/^Invite code/).innerText();
   await practice(friend);
@@ -292,4 +311,55 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await button(friend, 'Exit practice').click();
   await expect(friend.getByText(/^Invite code/)).toHaveText(before);
   await expect(friend.getByText(/Friend ★ 0/)).toBeVisible();
+});
+
+test('a horizontal pull previews once, Undo clears the pick, and a failed verdict awards nothing', async (t) => {
+  const { context } = await circle(t);
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 960, height: 900 });
+  await page.goto('https://fillinmyblank.com/');
+  await button(page, /Practice with 2 bots/).click();
+  const first = choices(page).first();
+  await first.click();
+  await button(page, 'Post my blank').click();
+  await expect(page.getByText('2 anonymous replies')).toBeVisible();
+  const moves: unknown[] = [];
+  await page.route('**/v1/moves', async (route) => {
+    moves.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 409,
+      json: { error: 'Round unavailable. Refresh your games.' },
+    });
+  });
+  const crown = button(page, 'Crown a winner');
+  await expect(crown).toBeDisabled();
+  await first.hover();
+  const box = await first.boundingBox();
+  if (!box) throw new Error('Expected an anonymous card');
+  const drag = async (x: number) => {
+    const start = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(start, y);
+    await page.mouse.down();
+    await page.mouse.move(start + x, y, { steps: 12 });
+    await page.mouse.up();
+  };
+  await drag(24);
+  await expect(crown).toBeDisabled();
+  await drag(92);
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await expect(crown).toBeEnabled();
+  await button(page, 'Undo').click();
+  await expect(first).toHaveAttribute('aria-pressed', 'false');
+  await expect(crown).toBeDisabled();
+  await first.focus();
+  await page.keyboard.press('Enter');
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  expect(moves).toHaveLength(0);
+  await crown.click();
+  await expect(page.getByRole('alert')).toContainText('Round unavailable');
+  await expect(page.getByText(/won!/)).toHaveCount(0);
+  await expect(button(page, /Replay reveal/)).toHaveCount(0);
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  expect(moves).toHaveLength(1);
 });

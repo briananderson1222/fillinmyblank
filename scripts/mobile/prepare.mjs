@@ -30,7 +30,7 @@ export function wrapper(source) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   validate(process.env);
-  appConfig({ config: {} });
+  appConfig({ config: JSON.parse(readFileSync('app.json', 'utf8')).expo });
   if (process.argv[2] === 'android') {
     for (const [file, transform] of [
       ['android/app/build.gradle', unsigned],

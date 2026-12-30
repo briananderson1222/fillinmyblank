@@ -16,6 +16,7 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   const errors: Error[] = [];
   page.on('pageerror', (err) => errors.push(err));
   await page.route('**/*', (route) => route.abort());
+  let allowed = true;
   const calls: (HighlightAction | undefined)[] = [];
   const round: Highlight = {
     roundId: 'round',
@@ -43,9 +44,10 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
     if (!action) return { rounds: [round] };
     if (action.kind === 'preview')
       return {
-        preview: action.includeLine
-          ? { redacted: false, prompt: round.prompt, card: round.winner.card }
-          : { redacted: true },
+        preview:
+          allowed && action.includeLine
+            ? { redacted: false, prompt: round.prompt, card: round.winner.card }
+            : { redacted: true },
       };
     if (action.kind === 'favorite') round.favorite = action.saved;
     if (action.kind === 'react') {
@@ -62,6 +64,30 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
       import {Highlights} from './apps/game/src/highlights';
       const root=createRoot(document.getElementById('root'));
       window.show = circleId => root.render(<Highlights playerId="guest" circleId={circleId} request={window.transport}/>);
+    Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+    Object.defineProperty(navigator, 'share', {
+      value: async (data: ShareData) => {
+        const file = data.files?.[0];
+        if (!file) throw new Error();
+        const bytes = await file.arrayBuffer();
+        const png = new DataView(bytes);
+        const kinds = [];
+        for (let i = 8; i < bytes.byteLength; i += png.getUint32(i) + 12) {
+          kinds.push(String.fromCharCode(...new Uint8Array(bytes, i + 4, 4)));
+        }
+        const bitmap = await createImageBitmap(file);
+        document.body.dataset.shared = JSON.stringify({
+          keys: Object.keys(data),
+          files: data.files?.length,
+          name: file.name,
+          type: file.type,
+          width: bitmap.width,
+          height: bitmap.height,
+          metadata: kinds.filter((k) => ['tEXt', 'iTXt', 'zTXt', 'eXIf'].includes(k)),
+        });
+        bitmap.close();
+      },
+    });
       window.show('first');
     `,
       resolveDir: process.cwd(),
@@ -84,19 +110,52 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(button('Replay reveal')).toHaveCount(0);
 
-  await button(/Favorite moment/).click();
-  await expect(button(/Remove favorite/)).toBeVisible();
+  await button('Saved moments · 0').click();
+  await expect(page.getByText(/No saved moments/)).toBeVisible();
+  await button('Show all moments').click();
+  await button(/Save moment/).click();
+  await expect(button(/★ Saved/)).toBeVisible();
+  await button('Saved moments · 1').click();
   await button('Preview share card').click();
   await expect(page.getByText(/stays in the group/)).toBeVisible();
   await expect(page.getByText(/pigeon/)).toHaveCount(0);
+  const image = page.locator('img[src^="blob:"]');
+  await expect(image).toBeVisible();
+  await expect(page.locator('body')).not.toHaveAttribute('data-shared');
+  await button('Share image').click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-shared',
+    JSON.stringify({
+      keys: ['files'],
+      files: 1,
+      name: 'fill-in-my-blank.png',
+      type: 'image/png',
+      width: 1080,
+      height: 1080,
+      metadata: [],
+    }),
+  );
+  await page.evaluate(() => {
+    delete document.body.dataset.shared;
+  });
   await button('Include winning line').click();
   await expect(page.getByText(/pigeon/).first()).toBeVisible();
   await expect(page.getByText(/A really long name/)).toHaveCount(0);
+  await expect(image).toBeVisible();
+  allowed = false;
+  await button('Share image').click();
+  await expect(page.getByRole('alert')).toContainText('Sharing permissions changed');
+  await expect(page.getByText(/pigeon/)).toHaveCount(0);
+  await expect(page.locator('body')).not.toHaveAttribute('data-shared');
+  await expect(image).toBeVisible();
+  await page.evaluate("Object.defineProperty(navigator,'canShare',{value:()=>false})");
+  await button('Share image').click();
+  await expect(page.getByRole('alert')).toContainText('Download PNG');
   await button('Close preview').click();
   await button(/React hilarious/).click();
   await expect(button(/React hilarious/)).toBeDisabled();
   await page.evaluate("window.show('late')");
-  await expect(page.getByText(/appear here after/)).toBeVisible();
+  await expect(page.getByText(/show up here once/)).toBeVisible();
   done();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await expect(page.getByText(/pigeon/)).toHaveCount(0);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Share, Text } from 'react-native';
+import { Linking, Platform, Pressable, Share, StyleSheet, Text } from 'react-native';
 import { Button, s } from '../home/play';
 import { gameOrigin } from './game-origin';
 import { inviteCode, inviteLink } from './invite';
@@ -15,7 +15,11 @@ export function useInvitation(disabled: boolean, top: () => void) {
     function accept(url: string) {
       if (
         !active ||
-        !(url.startsWith('fillinmyblank://join#') || url.startsWith(`${origin}/#join=`))
+        !(
+          url.startsWith('fillinmyblank://join#') ||
+          url.startsWith(`${origin}/#join=`) ||
+          url.startsWith(`${origin}/join#join=`)
+        )
       )
         return;
       if (!disabled) {
@@ -28,7 +32,11 @@ export function useInvitation(disabled: boolean, top: () => void) {
       function read() {
         if (!location.hash.startsWith('#join=')) return;
         const url = location.href;
-        history.replaceState(history.state, '', location.pathname + location.search);
+        history.replaceState(
+          history.state,
+          '',
+          (location.pathname === '/join' ? '/' : location.pathname) + location.search,
+        );
         accept(url);
       }
       read();
@@ -55,27 +63,99 @@ export function useInvitation(disabled: boolean, top: () => void) {
   return { pending, dismiss: () => setPending(undefined) };
 }
 
-export function ShareInvite({ code, busy }: { code: string; busy: boolean }) {
-  const [status, setStatus] = useState('');
+export function ShareInvite({
+  code,
+  busy,
+  showCode = false,
+}: {
+  code: string;
+  busy: boolean;
+  showCode?: boolean;
+}) {
+  const [revealed, reveal] = useState(false);
+  const web = Platform.OS === 'web';
+  const shareable = inviteCode(code, origin) === code.toLowerCase();
   const url = inviteLink(code, origin);
-  if (!url) return null;
-  async function share(link: string) {
+  return (
+    <>
+      {shareable && (
+        <PrivateShare
+          value={url ?? code}
+          label={url ? 'private invite' : 'invite code'}
+          busy={busy}
+        />
+      )}
+      {showCode && !web && (
+        <Pressable
+          accessibilityRole="button"
+          aria-expanded={revealed}
+          style={styles.toggle}
+          onPress={() => reveal(!revealed)}
+        >
+          <Text style={styles.label}>{revealed ? 'Hide invite code' : 'Show invite code'}</Text>
+        </Pressable>
+      )}
+      {showCode && (web || revealed) && (
+        <Text selectable style={styles.code}>
+          Invite code{'\n'}
+          {code}
+        </Text>
+      )}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  toggle: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  label: { color: '#104e55', fontSize: 16, fontWeight: '600' },
+  code: {
+    backgroundColor: '#eee9dd',
+    borderRadius: 10,
+    padding: 10,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#142736',
+    fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
+  },
+});
+
+export function PrivateShare({
+  value,
+  label,
+  busy,
+}: {
+  value: string;
+  label: string;
+  busy: boolean;
+}) {
+  const [status, setStatus] = useState('');
+  const [sharing, setSharing] = useState(false);
+  const copy = Platform.OS === 'web' && typeof navigator.share !== 'function';
+  async function share() {
+    setSharing(true);
     setStatus('');
     try {
-      if (Platform.OS !== 'web') await Share.share({ message: link });
-      else if (navigator.share) await navigator.share({ url: link });
+      if (Platform.OS !== 'web') await Share.share({ message: value });
+      else if (!copy)
+        await navigator.share(value.startsWith('https://') ? { url: value } : { text: value });
       else {
-        await navigator.clipboard.writeText(link);
-        setStatus('Private link copied.');
+        await navigator.clipboard.writeText(value);
+        setStatus('Copied! Send it only to people you want in the group.');
       }
     } catch (e) {
       if (!(e instanceof Error && e.name === 'AbortError'))
-        setStatus('Select and copy the invite code above.');
+        setStatus('Couldn’t open sharing. Select and copy the code instead.');
+    } finally {
+      setSharing(false);
     }
   }
   return (
     <>
-      <Button title="Share private invite" act={() => share(url)} disabled={busy} />
+      <Button
+        title={`${copy ? 'Copy' : 'Share'} ${label}`}
+        act={share}
+        disabled={busy || sharing}
+      />
       {!!status && (
         <Text accessibilityLiveRegion="polite" style={s.body}>
           {status}

@@ -11,6 +11,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Pool, PoolClient } from 'pg';
 import type { GameEvent } from '../events.ts';
+import { SocialError } from '../social/model.ts';
 import { turnEvents } from './events.ts';
 
 type Edit = (state: MatchingState, client?: PoolClient) => Promise<MatchingView>;
@@ -162,9 +163,11 @@ function page(view: MatchingView, cursor?: string) {
   return result;
 }
 
-// Mount on /v1/matching. No public admission path, including when the queue is running.
 export function matchingRouter(options: Options) {
-  const run = matchingService(options);
+  return matchRoutes(matchingService(options));
+}
+
+export function matchRoutes(run: ReturnType<typeof matchingService>) {
   const app = new Hono();
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
@@ -172,9 +175,10 @@ export function matchingRouter(options: Options) {
   });
   app.use('*', bodyLimit({ maxSize: 2048 }));
   app.onError((error, c) => {
-    if (error instanceof Denied) return c.json({ error: error.message }, error.status);
+    if (error instanceof Denied || error instanceof SocialError)
+      return c.json({ error: error.message }, error.status);
     if (error instanceof RuleError) return c.json({ error: error.message }, 409);
-    return c.json({ error: 'Try again later.' }, 500);
+    return c.json({ error: 'Something went wrong on our end. Try again in a moment.' }, 500);
   });
   app.on(['GET', 'POST'], '/', async (c) => {
     const token = /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
@@ -185,7 +189,18 @@ export function matchingRouter(options: Options) {
       if (!parsed.success) return c.json({ error: 'Check the party code or action.' }, 400);
       command = parsed.data;
     }
-    return c.json(page(await run(token, command), c.req.query('cursor')));
+    const view = await run(token, command);
+    return c.json(
+      page(
+        view,
+        c.req.query('cursor') ??
+          (view.access && (command?.kind === 'move' || command?.kind === 'rematch')
+            ? command.circleId
+            : command?.kind === 'startBots' || command?.kind === 'rematchBots'
+              ? view.solo?.circleId
+              : undefined),
+      ),
+    );
   });
   return app;
 }

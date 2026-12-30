@@ -11,13 +11,24 @@ export const page = z.strictObject({
   cursor: identifier.optional(),
   limit: z.coerce.number().int().min(1).max(8).default(4),
 });
+export const avatarId = z.enum(['sprout', 'miso', 'sunny', 'pipkin']);
+export type AvatarId = z.infer<typeof avatarId>;
 export const profileEdit = z
   .strictObject({
     name: nickname.optional(),
     requests: z.boolean().optional(),
+    avatar: avatarId.optional(),
   })
-  .refine((body) => body.name !== undefined || body.requests !== undefined);
+  .refine(
+    (body) => body.name !== undefined || body.requests !== undefined || body.avatar !== undefined,
+  );
 export const groupCreate = z.strictObject({
+  friends: z
+    .array(identifier)
+    .min(1)
+    .max(7)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional(),
   title: z
     .string()
     .trim()
@@ -25,24 +36,38 @@ export const groupCreate = z.strictObject({
     .max(48)
     .regex(/^[\p{L}\p{M}\p{N} .'&!?-]+$/u),
 });
-export const groupJoin = z.strictObject({ invite: identifier, name: nickname.optional() });
+export const groupJoin = z.union([
+  z.strictObject({ invite: identifier, name: nickname.optional() }),
+  z.strictObject({ offer: identifier, name: nickname.optional() }),
+]);
+export const lineSharing = z.strictObject({ allow: z.boolean() });
 export const deleteProfile = z.strictObject({ confirm: z.enum(['DELETE', 'DELETE PRACTICE']) });
 export type DeleteProfile = z.infer<typeof deleteProfile>;
 export const recover = z.strictObject({ code: z.string().length(72) });
-export const friendEdit = z.strictObject({
-  playerId: identifier,
-  action: z.enum(['request', 'accept', 'remove', 'block', 'unblock']),
-});
+export const friendEdit = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('request'), code: z.string().regex(/^[a-f0-9]{20}$/) }),
+  z.strictObject({ action: z.literal('decline'), playerId: identifier, offer: identifier }),
+  z.strictObject({
+    playerId: identifier,
+    action: z.enum(['accept', 'remove', 'block', 'unblock']),
+  }),
+]);
+export interface FriendCode {
+  code: string;
+  expiresAt: number;
+}
 
 export type FriendEdit = z.infer<typeof friendEdit>;
 export type Page = z.infer<typeof page>;
 export type ProfileEdit = z.infer<typeof profileEdit>;
 export interface Profile {
+  avatar?: AvatarId;
   id: string;
   name: string;
   requests: boolean;
 }
 export interface Contact {
+  invitation?: { circleId: string; title: string };
   id: string;
   name: string;
   status: 'incoming' | 'outgoing' | 'friends' | 'blocked';

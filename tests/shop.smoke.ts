@@ -100,4 +100,23 @@ export default function Fixture(){
   fail = false;
   await btn('Refresh').click();
   await expect(btn(/Mint condition, Owned/)).toBeVisible();
+  await service.award(playerId, 10, 'collection');
+  await btn('Refresh').click();
+  for (const [tab, name, slot] of [
+    ['Avatars', 'Sprout', 'avatar'],
+    ['Card backs', 'Pool party', 'card back'],
+  ]) {
+    await btn(tab).click();
+    await btn(`${name}, 5 coins`).click();
+    await btn('Buy for 5 coins').click();
+    await btn(`Equip ${slot}`).click();
+    await expect(btn(`${name}, Equipped`)).toBeVisible();
+  }
+  await page.reload();
+  await btn('Avatars').click();
+  await expect(btn('Sprout, Equipped')).toBeVisible();
+  await btn('Remove').click();
+  await btn('Card backs').click();
+  await expect(btn('Pool party, Equipped')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

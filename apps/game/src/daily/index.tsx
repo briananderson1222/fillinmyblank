@@ -20,7 +20,7 @@ export function dailyClient(
   };
 }
 
-type Props = { sessionId: string; client: DailyClient; onBack: () => void };
+type Props = { sessionId: string; client: DailyClient; onBack?: () => void };
 export function DailyScreen(props: Props) {
   return <DailyPage key={props.sessionId} {...props} />;
 }
@@ -82,9 +82,18 @@ function DailyPage({ client, onBack }: Props) {
   return (
     <View style={s.content}>
       <View style={s.nav}>
-        <Pressable accessibilityRole="button" style={s.link} onPress={onBack}>
-          <Text style={s.linkText}>‹ Home</Text>
-        </Pressable>
+        {onBack ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to rewards"
+            style={s.link}
+            onPress={onBack}
+          >
+            <Text style={s.linkText}>‹ Back to rewards</Text>
+          </Pressable>
+        ) : (
+          <View />
+        )}
         <Pressable
           accessibilityRole="button"
           disabled={busy}
@@ -97,15 +106,19 @@ function DailyPage({ client, onBack }: Props) {
       <Text accessibilityRole="header" style={s.title}>
         Daily Blank
       </Text>
-      <Text style={s.intro}>One entry today. One vote tomorrow. Results the day after.</Text>
+      <Text style={s.intro}>
+        Drop a card today, vote on your favorites tomorrow, and see who won the day after.
+      </Text>
       {error && (
         <Text accessibilityRole="alert" style={s.intro}>
-          We couldn’t confirm your daily status. Refresh to see what went through.
+          Couldn’t load today’s Daily Blank. Hit refresh to check what went through.
         </Text>
       )}
       {feed && (
         <>
-          <Text style={s.intro}>Next round · {new Date(feed.today.closesAt).toLocaleString()}</Text>
+          <Text style={s.intro}>
+            Today’s round closes {new Date(feed.today.closesAt).toLocaleString()}
+          </Text>
           {(['today', 'ballot', 'result'] as const).map((slot) => {
             const round = feed[slot];
             if (!round) return null;
@@ -133,12 +146,13 @@ function DailyPage({ client, onBack }: Props) {
 }
 
 const notes = {
-  entered: 'Entry saved. Come back tomorrow to vote.',
-  voted: 'Vote saved. Results arrive tomorrow.',
-  withdrawn: 'This blank was withdrawn.',
-  missed: 'Only yesterday’s entrants can vote.',
-  full: 'Today’s competition is full.',
-  unranked: 'Too few different answers or votes to rank this blank.',
+  entered: 'You’re in! Come back tomorrow to vote.',
+  voted: 'Vote’s in! Check back tomorrow for the winners.',
+  withdrawn: 'Today’s blank was pulled. Check back tomorrow for a fresh one.',
+  missed:
+    'You missed yesterday’s round, so voting is closed for this one. Jump into today’s blank to vote tomorrow!',
+  full: 'Today’s Daily Blank hit its player limit. Catch tomorrow’s fresh round!',
+  unranked: 'Not enough votes came in to rank this round.',
 };
 
 function Panel({
@@ -175,8 +189,8 @@ function Panel({
           ))}
           {turn.mine && (
             <Text style={s.body}>
-              Your entry · {turn.mine.card}
-              {'\n'}Percentile · {turn.mine.percentile} / 100
+              Your pick · {turn.mine.card}
+              {'\n'}Crowd rank · {turn.mine.percentile} / 100 percentile
             </Text>
           )}
         </>
@@ -187,8 +201,8 @@ function Panel({
             <>
               <Text style={s.body}>
                 {turn.kind === 'enter'
-                  ? 'Try a card in the blank.'
-                  : 'Pick your favorite anonymous reply.'}
+                  ? 'Tap a card to try it out.'
+                  : 'Pick the funniest reply. Names stay hidden.'}
               </Text>
               {cards.map((c, index) => (
                 <Choice
@@ -213,7 +227,7 @@ function Panel({
                 }
               >
                 <Text style={s.label}>
-                  {turn.kind === 'enter' ? 'Submit my entry' : 'Cast my vote'}
+                  {turn.kind === 'enter' ? 'Lock in my pick' : 'Vote for this one'}
                 </Text>
               </Pressable>
             </>

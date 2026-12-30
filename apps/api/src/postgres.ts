@@ -1,4 +1,4 @@
-import type { ContactReport, FriendEdit } from '@fimb/contracts';
+import type { Contact, ContactReport, Provider } from '@fimb/contracts';
 import {
   bucket,
   contactCase,
@@ -10,11 +10,14 @@ import {
 } from './safety/model.ts';
 import { ban, confirmSeat, fileReport, recheck, shared, splitGroups } from './safety/postgres.ts';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { accessiblePacks } from './shop/catalog.ts';
+import { activeProductsSql, productIds } from './shop/postgres.ts';
 import { deleteProfile } from './social/delete.ts';
 import { activityBatch } from './activity/events.ts';
 import type { GameEvent } from './events.ts';
-import type { Store } from './store.ts';
+import type { FriendCommand, Store } from './store.ts';
 import {
+  SocialError,
   type Actor,
   type Clock,
   type Group,
@@ -36,7 +39,7 @@ import {
 export type RecordEvents = (tx: PoolClient, facts: GameEvent[]) => Promise<void>;
 const fields = 'c.id,c.title,c.mode,c.state AS circle,c.invite,c.expires::float8 AS expires';
 const actorSql =
-  'SELECT p.id,p.name,p.requests,p.practice FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1';
+  'SELECT p.id,p.name,p.requests,p.practice,p.avatar FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1';
 
 // All reads use bound values. Keep BEGIN, COMMIT and rollback visible to the query budget.
 export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEvents): Store {
@@ -67,16 +70,27 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       (await query<Actor>(db, actorSql + (lock ? ' FOR NO KEY UPDATE OF p' : ''), [digest]))[0],
     );
   }
-  async function lookup(db: Pool | PoolClient, digest: string, id?: string, lock = false) {
-    const [row] = await query<Membership>(
+  async function lookup(
+    db: Pool | PoolClient,
+    digest: string,
+    id?: string,
+    lock = false,
+    dealAt?: number,
+  ) {
+    // Include the bounded entitlement projection only for new deals. Reads,
+    // answers and passes do not need to consult the purchase ledger.
+    const deals = dealAt !== undefined;
+    const [row] = await query<Membership & { products?: string[] }>(
       db,
       `
-      SELECT ${fields},s.player FROM sessions s
-      JOIN memberships m ON m.player=s.player AND m.circle=${id ? '$2' : 's.home'}
+      SELECT ${fields},s.player
+      ${deals ? `,CASE WHEN c.mode='friends' AND NOT c.state ? 'bots' THEN ARRAY(${activeProductsSql('circle')}) END AS products` : ''}
+      FROM sessions s
+      JOIN memberships m ON m.player=s.player AND m.circle=${deals ? 'coalesce($2::uuid,s.home)' : id ? '$2' : 's.home'}
       JOIN circles c ON c.id=m.circle
       WHERE s.digest=$1 ${id ? "AND NOT c.state ? 'bots'" : ''}
       ${lock ? 'FOR UPDATE OF c' : ''}`,
-      id ? [digest, id] : [digest],
+      deals ? [digest, id, productIds, dealAt] : id ? [digest, id] : [digest],
     );
     // A waiting SELECT can see the old membership alongside the newly locked state.
     if (!row?.circle.players.some((p) => p.id === row.player)) {
@@ -88,21 +102,37 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
   async function relationship(
     tx: PoolClient,
     digest: string,
-    edit: FriendEdit | ContactReport,
+    edit: FriendCommand | ContactReport,
     clock: Clock,
     command?: Moderation,
   ) {
+    const requesting = 'codeHash' in edit;
+    const lookup = requesting ? edit.codeHash : edit.playerId;
     // Lock endpoints in the same order even for simultaneous opposite requests.
-    const rows = await query<Actor & { me: boolean }>(
+    const rows = await query<Actor & { me: boolean; valid: boolean; until: number }>(
       tx,
       `
-          SELECT p.id,p.name,p.practice,p.requests,p.id=s.player AS me FROM sessions s
-          JOIN players p ON p.id IN (s.player,$2) WHERE s.digest=$1 ORDER BY p.id FOR NO KEY UPDATE OF p`,
-      [digest, edit.playerId],
+          SELECT p.id,p.name,p.practice,p.requests,p.id=s.player AS me,p.friend_until::float8 AS until,
+          ${requesting ? 'p.friend_hash=$2' : 'true'} AS valid FROM sessions s
+          JOIN players p ON p.id IN (s.player,${requesting ? '(SELECT id FROM players WHERE friend_hash=$2)' : '$2'}) WHERE s.digest=$1 ORDER BY p.id FOR NO KEY UPDATE OF p`,
+      [digest, lookup],
     );
     const me = human(rows.find((p) => p.me));
     const target = rows.find((p) => !p.me);
-    const ids = [me.id, edit.playerId].sort();
+    if (!target || (requesting && (!target.valid || target.until <= clock()))) return missing();
+    const playerId = target.id;
+    const ids = [me.id, playerId].sort();
+    if ('action' in edit && edit.action === 'decline') {
+      const column = ids[0] === me.id ? 'to_low' : 'to_high';
+      const [cleared] = await query(
+        tx,
+        `UPDATE friendships SET ${column}=NULL
+        WHERE low_id=$1 AND high_id=$2 AND ${column}=(SELECT invite FROM circles WHERE id=$3) RETURNING 1`,
+        [...ids, edit.offer],
+      );
+      if (!cleared) return missing();
+      return;
+    }
     const [current] = await query<Relation>(
       tx,
       'SELECT actor,status FROM friendships WHERE low_id=$1 AND high_id=$2',
@@ -118,22 +148,24 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       const groups = await shared(
         tx,
         me.id,
-        edit.playerId,
+        playerId,
         command?.action === 'remove' ? command.circleId : undefined,
       );
       await recheck(tx, digest, me.id);
       const now = clock();
       if (command) {
-        const group = confirmSeat(groups, me.id, command, edit.playerId);
-        if (command.action === 'remove') return ban(tx, group, edit.playerId, now);
+        const group = confirmSeat(groups, me.id, command, playerId);
+        if (command.action === 'remove') return ban(tx, group, playerId, now);
       }
-      await splitGroups(tx, groups, me.id, edit.playerId, now);
+      await splitGroups(tx, groups, me.id, playerId, now);
     }
     if (next)
       await query(
         tx,
         `INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$3,$4)
-          ON CONFLICT (low_id,high_id) DO UPDATE SET actor=$3,status=$4`,
+          ON CONFLICT (low_id,high_id) DO UPDATE SET actor=$3,status=$4,to_low=NULL,to_high=NULL,
+          anonymous_block=CASE WHEN $4='mutual' OR friendships.anonymous_block=$3 THEN friendships.anonymous_block END,
+          block_ref=CASE WHEN $4='mutual' OR friendships.anonymous_block=$3 THEN friendships.block_ref END`,
         [...ids, next.actor, next.status],
       );
     else await query(tx, 'DELETE FROM friendships WHERE low_id=$1 AND high_id=$2', ids);
@@ -141,10 +173,24 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
   return {
     async enter(entry, clock) {
       return transaction(async (tx) => {
-        const { guest, session, invite } = entry;
+        const { guest, session, offer, friends } = entry;
         const player = guest
           ? { id: random.id(), name: guest.name, requests: true, practice: !!guest.practice }
           : await actor(tx, session, true);
+        // The actor lock serializes removal and blocks. A sender can still
+        // replace an offer, so require successful consumption before commit.
+        let invite = entry.invite;
+        if (offer) {
+          const [pending] = await query<{ invite: string }>(
+            tx,
+            `SELECT c.invite FROM circles c
+            JOIN friendships f ON ((f.low_id=$1 AND f.to_low=c.invite) OR (f.high_id=$1 AND f.to_high=c.invite))
+            WHERE c.id=$2 AND f.status='friends'`,
+            [player.id, offer],
+          );
+          if (!pending) return missing();
+          invite = pending.invite;
+        }
         const existing = invite
           ? (
               await query<Group>(
@@ -166,7 +212,23 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           if (conflict) return missing();
         }
         const now = clock();
-        const row = admit(invite ? existing : newGroup(entry, now), entry, player, now);
+        const members = existing?.circle.players.map((p) => p.id) ?? [];
+        if (!guest) members.push(player.id);
+        const grants =
+          members.length && !player.practice && !existing?.circle.bots
+            ? await query<{ product: string }>(tx, activeProductsSql('list'), [
+                members,
+                productIds,
+                now,
+              ])
+            : [];
+        const row = admit(
+          invite ? existing : newGroup(entry, now),
+          { ...entry, invite },
+          player,
+          now,
+          accessiblePacks(grants.map((g) => g.product)).map((pack) => pack.id),
+        );
         if (invite)
           await query(tx, 'UPDATE circles SET state=$2 WHERE id=$1', [row.id, row.circle]);
         else
@@ -175,6 +237,29 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
             'INSERT INTO circles(id,title,state,invite,expires) VALUES ($1,$2,$3,$4,$5)',
             [row.id, row.title, row.circle, row.invite, row.expires],
           );
+        if (friends) {
+          const offers = await query(
+            tx,
+            `UPDATE friendships SET
+            to_low=CASE WHEN high_id=$1 THEN $3 ELSE to_low END,
+            to_high=CASE WHEN low_id=$1 THEN $3 ELSE to_high END
+            WHERE status='friends' AND ((low_id=$1 AND high_id=ANY($2::uuid[]))
+              OR (high_id=$1 AND low_id=ANY($2::uuid[]))) RETURNING 1`,
+            [player.id, friends, row.invite],
+          );
+          if (offers.length !== friends.length) return missing();
+        }
+        if (invite && !guest) {
+          const consumed = await query(
+            tx,
+            `UPDATE friendships SET
+            to_low=CASE WHEN low_id=$1 THEN NULL ELSE to_low END,
+            to_high=CASE WHEN high_id=$1 THEN NULL ELSE to_high END
+            WHERE (low_id=$1 AND to_low=$2) OR (high_id=$1 AND to_high=$2) RETURNING 1`,
+            [player.id, invite],
+          );
+          if (offer && !consumed.length) return missing();
+        }
         if (guest) {
           await query(tx, 'INSERT INTO players(id,name,practice) VALUES ($1,$2,$3)', [
             player.id,
@@ -198,11 +283,14 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         return info(row, player.id, now);
       });
     },
-    async get(digest, edit, id) {
+    async get(digest, edit, id, dealAt) {
       if (!edit) return lookup(pool, digest, id);
       return transaction(async (tx) => {
-        const row = await lookup(tx, digest, id, true);
-        const { facts, observations, verdict } = edit(row);
+        const { products, ...row } = await lookup(tx, digest, id, true, dealAt);
+        const { facts, observations, verdict } = edit(
+          row,
+          accessiblePacks(products ?? []).map((pack) => pack.id),
+        );
         const batch = record ? observations : [...facts, ...observations];
         if (batch.length || verdict) {
           await query(
@@ -216,11 +304,18 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       });
     },
     async home(digest, page, clock) {
-      const rows = await query<Group & { player: string; name: string; practice: boolean }>(
+      const rows = await query<
+        Group &
+          Pick<Actor, 'name' | 'practice' | 'avatar'> & {
+            player: string;
+            provider: Provider | null;
+          }
+      >(
         pool,
         `
-        SELECT p.id AS player,p.name,p.practice,${fields}
+        SELECT p.id AS player,p.name,p.practice,p.avatar,i.provider,${fields}
         FROM sessions s JOIN players p ON p.id=s.player
+        LEFT JOIN identities i ON i.player=p.id
         LEFT JOIN LATERAL (
           SELECT circle FROM memberships WHERE player=s.player AND circle > $2
           ORDER BY circle LIMIT $3
@@ -230,7 +325,12 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       );
       const player = human(rows[0]);
       return feed(
-        { id: player.player, name: player.name },
+        {
+          id: player.player,
+          name: player.name,
+          avatar: player.avatar,
+          ...(player.provider ? { provider: player.provider } : {}),
+        },
         rows.filter((r) => r.id),
         page.limit,
         clock(),
@@ -278,29 +378,51 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         const [updated] = await query<Actor>(
           pool,
           `
-          UPDATE players p SET name=coalesce($2,p.name),requests=coalesce($3,p.requests)
+          UPDATE players p SET name=coalesce($2,p.name),requests=coalesce($3,p.requests),
+          avatar=coalesce($4,p.avatar),
+          friend_hash=CASE WHEN $3=false THEN NULL ELSE p.friend_hash END,
+          friend_until=CASE WHEN $3=false THEN NULL ELSE p.friend_until END
           FROM sessions s WHERE s.digest=$1 AND s.player=p.id AND NOT p.practice
-          RETURNING p.id,p.name,p.requests`,
-          [digest, patch.name, patch.requests],
+          RETURNING p.id,p.name,p.requests,p.avatar`,
+          [digest, patch.name, patch.requests, patch.avatar],
         );
-        if (updated) return updated;
+        if (updated) {
+          const { id, name, requests, avatar } = updated;
+          return { id, name, requests, ...(avatar && { avatar }) };
+        }
       }
-      const { id, name, requests } = await actor(pool, digest);
-      return { id, name, requests };
+      const { id, name, requests, avatar } = await actor(pool, digest);
+      return { id, name, requests, ...(avatar && { avatar }) };
     },
-    async friends(digest, page) {
+    async friendCode(digest, code) {
+      const [row] = await query(
+        pool,
+        `UPDATE players p SET friend_hash=$2, friend_until=$3
+        FROM sessions s WHERE s.digest=$1 AND p.id=s.player AND NOT p.practice AND ($2::text IS NULL OR p.requests)
+        RETURNING 1`,
+        [digest, code?.hash, code?.expiresAt],
+      );
+      if (!row) {
+        await actor(pool, digest);
+        return missing();
+      }
+    },
+    async friends(digest, page, now) {
       const { id } = await actor(pool, digest);
-      const rows = await query<Relation & { id: string; name: string }>(
+      const rows = await query<
+        Relation & { id: string; name: string; invitation?: Contact['invitation'] }
+      >(
         pool,
         `
-        SELECT f.actor,f.status,p.id,p.name FROM (
-          (SELECT actor,status,high_id AS peer FROM friendships WHERE low_id=$1 AND high_id>$2
-            AND (status <> 'blocked' OR actor=$1) ORDER BY high_id LIMIT $3)
+        SELECT f.actor,f.status,p.id,p.name,
+          CASE WHEN c.id IS NOT NULL THEN json_build_object('circleId',c.id,'title',c.title) END AS invitation FROM (
+          (SELECT actor,status,high_id AS peer,to_low AS offer FROM friendships WHERE low_id=$1 AND high_id>$2
+            AND anonymous_block IS DISTINCT FROM $1 AND (status <> 'blocked' OR actor=$1) ORDER BY high_id LIMIT $3)
           UNION ALL
-          (SELECT actor,status,low_id AS peer FROM friendships WHERE high_id=$1 AND low_id>$2
-            AND (status <> 'blocked' OR actor=$1) ORDER BY low_id LIMIT $3)
-        ) f JOIN players p ON p.id=f.peer ORDER BY p.id LIMIT $3`,
-        [id, page.cursor ?? zero, page.limit + 1],
+          (SELECT actor,status,low_id AS peer,to_high AS offer FROM friendships WHERE high_id=$1 AND low_id>$2
+            AND anonymous_block IS DISTINCT FROM $1 AND (status <> 'blocked' OR actor=$1) ORDER BY low_id LIMIT $3)
+        ) f JOIN players p ON p.id=f.peer LEFT JOIN circles c ON c.invite=f.offer AND c.expires>$4 ORDER BY p.id LIMIT $3`,
+        [id, page.cursor ?? zero, page.limit + 1, now],
       );
       return contacts(id, rows, page);
     },
@@ -350,17 +472,20 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       const [row] = await query(
         pool,
         `UPDATE sessions s SET recovery=$2 FROM players p
-        WHERE s.digest=$1 AND p.id=s.player AND NOT p.practice RETURNING p.id`,
+        WHERE s.digest=$1 AND p.id=s.player AND NOT p.practice AND NOT EXISTS (SELECT FROM identities WHERE player=p.id) RETURNING p.id`,
         [digest, hash],
       );
-      if (!row) await actor(pool, digest);
+      if (!row) {
+        await actor(pool, digest);
+        throw new SocialError(403, 'Use your linked sign-in to recover this profile.');
+      }
     },
     async recover(hash, digest) {
       const [row] = await query(
         pool,
         `
         UPDATE sessions SET digest=$2, recovery=NULL
-        WHERE recovery=$1 RETURNING player`,
+        WHERE recovery=$1 AND NOT EXISTS (SELECT FROM identities WHERE player=sessions.player) RETURNING player`,
         [hash, digest],
       );
       authenticated(row);

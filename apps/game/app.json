@@ -4,11 +4,13 @@
     "slug": "fillinmyblank",
     "scheme": "fillinmyblank",
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.fillinmyblank.game",
+      "usesAppleSignIn": true,
       "supportsTablet": false,
+      "associatedDomains": ["applinks:fillinmyblank.com"],
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
@@ -16,6 +18,14 @@
         "NSPrivacyTracking": false,
         "NSPrivacyTrackingDomains": [],
         "NSPrivacyCollectedDataTypes": [
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePurchaseHistory",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
           {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
             "NSPrivacyCollectedDataTypeLinked": true,
@@ -106,6 +116,14 @@
     "android": {
       "package": "com.fillinmyblank.game",
       "allowBackup": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "category": ["BROWSABLE", "DEFAULT"],
+          "data": [{ "scheme": "https", "host": "fillinmyblank.com", "path": "/join" }]
+        }
+      ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
@@ -125,6 +143,7 @@
       }
     },
     "plugins": [
+      "expo-apple-authentication",
       [
         "expo-notifications",
         {

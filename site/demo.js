@@ -43,7 +43,7 @@ function preview(index) {
   prompt.replaceChildren(before, word, '\u2060' + after);
   choices.forEach((button, i) => button.setAttribute('aria-pressed', String(i === pick)));
   help.textContent =
-    pick === -1 ? 'Pick a reply to preview it.' : 'Switch replies or crown your pick.';
+    pick === -1 ? 'Tap a card to try it out.' : 'Switch replies or crown your pick.';
   if (pick === -1) label('New prompt', '↻');
   else label('Crown it', '★');
   status.textContent = prompt.textContent + ' ' + help.textContent;

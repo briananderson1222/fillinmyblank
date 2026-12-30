@@ -1,25 +1,31 @@
 import { useState } from 'react';
-import { Linking, Platform, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, Text, TextInput, View } from 'react-native';
+import { gameOrigin } from './game-origin';
+import { linked, Pending } from '../identity';
 import { paper } from '../card-motion';
 import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
 
-export function PrivacyLink() {
+export function PrivacyLink({ compact = false }: { compact?: boolean }) {
   const [failed, setFailed] = useState(false);
-  const origin =
-    Platform.OS === 'web'
-      ? window.location.origin
-      : (process.env.EXPO_PUBLIC_API_URL ?? 'https://fillinmyblank.com');
+  const origin = gameOrigin(process.env.EXPO_PUBLIC_API_URL);
   const policy = `${origin.replace(/\/$/, '')}/privacy.html`;
+  const open = () => {
+    Linking.openURL(policy).catch(() => setFailed(true));
+  };
   return (
     <>
-      <Button
-        title="Privacy policy"
-        color={paper}
-        act={() => {
-          Linking.openURL(policy).catch(() => setFailed(true));
-        }}
-      />
+      {compact ? (
+        <Pressable
+          accessibilityRole="link"
+          onPress={open}
+          style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
+        >
+          <Text style={[s.light, { color: '#c4dadb', fontSize: 14 }]}>Privacy policy</Text>
+        </Pressable>
+      ) : (
+        <Button title="Privacy policy" color={paper} act={open} />
+      )}
       {failed && (
         <Text selectable style={s.light}>
           Open {policy} in your browser.
@@ -39,6 +45,7 @@ export function DeleteAccount({
   cancel: () => void;
 }) {
   const [confirmation, setConfirmation] = useState('');
+  const provider = linked(session);
   const sending = session.operation === 'delete';
   return (
     <>
@@ -47,13 +54,19 @@ export function DeleteAccount({
           Delete {name}’s account?
         </Text>
         <Text style={s.body}>
-          This permanently removes your profile, friendships, group seats, daily entries, activity
-          and rewards. You’ll lose coins and badges. All sessions and recovery codes stop working.
+          This permanently deletes your profile, friendships, group memberships, Daily Blank
+          entries, activity and rewards, including your Laugh Coins and badges. All active sessions
+          and recovery codes will stop working.
         </Text>
         <Text style={s.body}>
-          Friends can finish rounds with anonymous cards. Aggregate results and transaction records
-          can remain. You can’t undo this.
+          Friends can still finish rounds already in progress (your cards stay anonymous), and
+          aggregate results or purchase records may remain. This can’t be undone.
         </Text>
+        {provider && (
+          <Text style={s.body}>
+            Verify your connected account to revoke access and delete your profile.
+          </Text>
+        )}
         <Text style={s.body}>Type DELETE to confirm.</Text>
         <TextInput
           style={[s.field, { backgroundColor: '#fff' }]}
@@ -66,13 +79,20 @@ export function DeleteAccount({
         />
         <Button title="Keep my account" act={cancel} disabled={session.busy} />
         <Button
-          title={sending ? 'Deleting…' : 'Permanently delete account'}
+          title={
+            sending
+              ? 'Deleting…'
+              : provider
+                ? 'Verify and permanently delete account'
+                : 'Permanently delete account'
+          }
           color="#ffac97"
-          act={session.deleteAccount}
+          act={provider ? () => session.identity(provider, 'erase') : session.deleteAccount}
           sending={sending}
           disabled={session.busy || confirmation !== 'DELETE'}
         />
       </View>
+      <Pending session={session} />
       <PrivacyLink />
     </>
   );

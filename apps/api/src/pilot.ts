@@ -9,17 +9,21 @@ import { dailyPostgres, dailyRouter } from './daily/index.ts';
 import { friendsAccess } from './highlights/friends.ts';
 import { highlightsRouter } from './highlights/index.ts';
 import { postgresHighlights } from './highlights/postgres.ts';
+import { identityRouter } from './identity/index.ts';
+import { httpsOrigin, type IdentitySettings } from './identity/providers.ts';
 import { api } from './http.ts';
 import { matchingRouter, postgresMatching } from './matching/index.ts';
+import { productionMatches, rollout } from './matching/production.ts';
 import { postgres } from './postgres.ts';
 import { progression, rewardsApi } from './progression/index.ts';
 import { postgresShop, shopRouter, shopService } from './shop/index.ts';
 import { hash, sessionDigest } from './social/router.ts';
 
-export type PilotSettings = PushSettings & {
-  MATCHING_PLAYERS?: string;
-  MATCHING_QUEUE?: string;
-};
+export type PilotSettings = IdentitySettings &
+  PushSettings & {
+    MATCHING_PLAYERS?: string;
+    MATCHING_QUEUE?: string;
+  };
 
 export function pilotServices(pool: Pool, clock = Date.now) {
   async function members(player: string, circle: string) {
@@ -69,7 +73,9 @@ export function pilotServices(pool: Pool, clock = Date.now) {
 export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, clock = Date.now) {
   const ids = settings.MATCHING_PLAYERS?.split(',').map((s) => s.trim().toLowerCase()) ?? [];
   const invited =
-    ids.length <= 32 && ids.every((id) => identifier.safeParse(id).success)
+    ['available', 'paused', 'closed', ''].includes(settings.MATCHING_QUEUE ?? '') &&
+    ids.length <= 32 &&
+    ids.every((id) => identifier.safeParse(id).success)
       ? [...new Set(ids)]
       : [];
   const queue =
@@ -79,7 +85,16 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
         ? 'paused'
         : undefined;
   const store = postgres(pool);
-  const app = api(store, local, clock, invited);
+  const gate = rollout(settings.MATCHING_PLAYERS, settings.MATCHING_QUEUE);
+  const app = api(
+    store,
+    local,
+    clock,
+    gate ? [gate.owner ?? '*'] : invited,
+    httpsOrigin(settings.IDENTITY_WEB_ORIGIN),
+    gate?.access === 'bots',
+  );
+  app.route('/v1/identity', identityRouter(pool, settings, clock));
   // The client signals a genuine foreground visit. Recompute availability
   // from the authorized page. Ignore ambiguous empty pages and all client text.
   app.post('/v1/activity/visit', async (c) => {
@@ -156,7 +171,8 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
       clock,
     }),
   );
-  if (invited.length)
+  if (gate) app.route('/v1/matching', productionMatches(pool, gate, clock));
+  else if (invited.length)
     app.route(
       '/v1/matching',
       matchingRouter({

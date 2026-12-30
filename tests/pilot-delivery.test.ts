@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { runBatch } from '../apps/api/src/drain.ts';
 import { test } from 'node:test';
-import type { HomeFeed, MatchingView, Session, GroupPacks, ProfileRewards } from '@fimb/contracts';
+import type {
+  ActivityFeed,
+  Inbox,
+  HomeFeed,
+  MatchingView,
+  Session,
+  GroupPacks,
+  ProfileRewards,
+} from '@fimb/contracts';
 import { pilot, pilotServices } from '../apps/api/src/pilot.ts';
 import { drainActivity, TestSink } from '../apps/api/src/activity/worker.ts';
 import { socialCheck } from '../apps/api/src/activity/social.ts';
@@ -121,3 +131,116 @@ test(
     assert.equal((await call<MatchingView>('matching', b.token))?.party, undefined);
   },
 );
+
+for (const early of [true, false])
+  test(
+    `private human turn and verdict pipeline, ${early ? 'accelerated' : 'timed'} ballot`,
+    { skip: !process.env.TEST_DATABASE_URL },
+    async (t) => {
+      const pool = await pilotDatabase(t);
+      const start = Date.UTC(2026, 6, 1);
+      let now = start;
+      const clock = () => now;
+      const settings = {
+        ACTIVITY_DELIVERY: 'expo-production',
+        ACTIVITY_DEVICE_CAP: '5',
+        PUSH_PROJECT_ID: randomUUID(),
+        PUSH_APP_ID: 'com.example.test',
+        PUSH_STORAGE_KEY: randomBytes(32).toString('hex'),
+        EXPO_ACCESS_TOKEN: randomUUID(),
+      };
+      const app = pilot(pool, settings, false, clock);
+      async function call<T>(path: string, token: string, body?: unknown, status = 200) {
+        const response = await app.request('/v1/' + path, {
+          method: body ? 'POST' : 'GET',
+          headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        assert.equal(response.status, status, path);
+        return (await response.json()) as T;
+      }
+      async function join(name: string, invite?: string) {
+        const { token } = await call<Session>('sessions', '', { name, invite }, 201);
+        const address = 'ExpoPushToken[' + randomUUID() + ']';
+        await call('activity/preferences', token, {
+          revision: 0,
+          turns: true,
+          verdicts: true,
+          reminders: false,
+          digest: false,
+          muted: false,
+          timeZone: 'UTC',
+          quietStart: 0,
+          quietEnd: 0,
+        });
+        await call('activity/device', token, {
+          token: address,
+          projectId: settings.PUSH_PROJECT_ID,
+          appId: settings.PUSH_APP_ID,
+          platform: 'android',
+          permission: 'granted',
+          revision: 1,
+        });
+        return { token, address };
+      }
+      const host = await join('Host');
+      const { invite, seats } = await call<Inbox>('inbox', host.token);
+      const first = await join('Blue', invite),
+        second = await join('Green', invite),
+        away = await join('Gold', invite);
+      const seat = seats[0].id;
+      const delivered: string[] = [];
+      async function deliver() {
+        await runBatch(pool, 'deliver', settings, clock, async (url, init) => {
+          if (url.endsWith('getReceipts')) return Response.json({ data: {} });
+          const [{ to, ...payload }] = JSON.parse(String(init.body));
+          assert.deepEqual(payload, {
+            title: 'Fill in my Blank',
+            body: 'Something’s waiting for you in the game.',
+            data: { screen: 'activity' },
+            ttl: 900,
+            channelId: 'activity',
+          });
+          delivered.push(to);
+          return Response.json({ data: [{ status: 'ok', id: randomUUID() }] });
+        });
+        return delivered.splice(0).sort();
+      }
+      await call('moves', host.token, { kind: 'post', seat, index: 0 });
+      const late = await join('Late', invite);
+      const play = { kind: 'play', seat, index: 0 };
+      await call('moves', first.token, play);
+      assert.deepEqual(await deliver(), [second.address, away.address].sort());
+      await call('moves', second.token, play);
+      assert.deepEqual(await deliver(), []);
+      const activity = (token: string) => call<ActivityFeed>('activity', token);
+      assert.deepEqual((await activity(host.token)).items, []);
+      now += early ? 3600000 : 86400000;
+      if (early) await call('moves', away.token, { kind: 'pass', seat });
+      assert.deepEqual(await deliver(), [host.address]);
+      const ballot = (await call<Inbox>('inbox', host.token)).seats[0].turn;
+      assert.ok(ballot.kind === 'judge');
+      const pick = { kind: 'crown', seat, answer: ballot.answers[0].id };
+      await call('moves', host.token, pick);
+      await call('moves', host.token, pick, 409);
+      assert.deepEqual(await deliver(), [first.address, second.address].sort());
+      const items = [
+        ...(await activity(first.token)).items,
+        ...(await activity(second.token)).items,
+      ];
+      assert.deepEqual(
+        items
+          .map((i) => i.kind)
+          .filter((k) => k === 'won' || k === 'verdict')
+          .sort(),
+        ['verdict', 'won'],
+      );
+      assert.deepEqual((await activity(late.token)).items, []);
+      now += 86400000;
+      assert.deepEqual(await deliver(), []);
+      assert.equal(
+        (await activity(host.token)).items.filter((i) => i.kind === 'turn_ready').length,
+        2,
+      );
+    },
+  );

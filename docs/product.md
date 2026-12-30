@@ -6,7 +6,7 @@ A friend should be able to contribute in a spare minute. Give them a new prompt 
 
 Each player chooses from three prompts. Others receive four distinct answers each. A shuffled, anonymous ballot opens after everyone responds or passes, with at least two answers. A verdict adds one star and immediately replenishes the judge's choices. The latest winning sentence remains visible. Membership freezes per posted blank. New guests join the next one.
 
-The [visual prototype](design/prototype.html) includes a demo clock, sample friends, highlights, original crown art and animated feedback. The actual Expo app uses real server turns, 24 evergreen prompts, 64 answer cards, reversible picks and an animated crown reveal with reduced-motion support. The prototype remains an independent reference.
+The [visual prototype](design/prototype.html) includes a demo clock, sample friends, highlights, original crown art and animated feedback. The actual Expo app uses real server turns, [878 free prompts and 3,508 free answers](daily.md#evergreen-catalog), reversible picks and an animated crown reveal with reduced-motion support. The prototype remains an independent reference.
 
 ## Taking turns
 

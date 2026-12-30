@@ -3,25 +3,25 @@ import { feedback } from './feedback';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { origin } from './origin';
+import { protect, restoreSession } from './identity/web-session';
 import { report } from './diagnostics';
 const key = 'fimb.guest.v1';
 const practiceKey = 'fimb.practice.v1';
 export const readGuest = (practice = false) => {
   const slot = practice ? practiceKey : key;
-  return Platform.OS === 'web'
-    ? window.sessionStorage.getItem(slot)
-    : SecureStore.getItemAsync(slot);
+  return Platform.OS === 'web' ? restoreSession(slot) : SecureStore.getItemAsync(slot);
 };
 export async function saveGuest(token: string | null, practice = false) {
   const slot = practice ? practiceKey : key;
   if (Platform.OS === 'web') {
-    if (token) window.sessionStorage.setItem(slot, token);
+    if (token)
+      window.sessionStorage.setItem(slot, token.startsWith('id1.') ? await protect(token) : token);
     else window.sessionStorage.removeItem(slot);
   } else if (token) await SecureStore.setItemAsync(slot, token);
   else await SecureStore.deleteItemAsync(slot);
 }
 export class Expired extends Error {}
-class MissingRoute extends Error {}
+export class MissingRoute extends Error {}
 // Feature panels handle their own request feedback. Still invalidate the
 // owning guest when another device recovers it, even if a panel is open.
 const expiredListeners = new Set<(token: string) => void>();
@@ -43,12 +43,19 @@ export async function request<T>(
   const unavailable = () =>
     new Error(
       method === 'GET'
-        ? 'Can’t reach the game. Check your connection and refresh.'
-        : 'Couldn’t confirm that change. Check your connection and refresh before trying again.',
+        ? 'Can’t reach the game right now. Check your connection and refresh.'
+        : 'Couldn’t confirm that went through. Check your connection and refresh before trying again.',
     );
   try {
     const response = await fetch(`${origin}/v1/${path}`, {
       method,
+      ...(path.startsWith('identity')
+        ? {
+            credentials: 'omit' as const,
+            referrerPolicy: 'no-referrer' as const,
+            redirect: 'error' as const,
+          }
+        : {}),
       signal: controller.signal,
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -61,13 +68,18 @@ export async function request<T>(
     });
     if (response.status >= 500) report('server');
     if (response.status === 401) {
-      if (!token) throw new Error('Invalid or already used recovery code.');
+      if (!token)
+        throw new Error(
+          path === 'sessions/recover'
+            ? 'That recovery code isn’t valid or was already used.'
+            : 'Couldn’t sign you in. Try again.',
+        );
       for (const listener of expiredListeners) listener(token);
-      throw new Expired('This guest session ended.');
+      throw new Expired('You’ve been signed out. Sign in or use a recovery code to continue.');
     }
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      const message = body?.error ?? 'Unable to play. Try refreshing.';
+      const message = body?.error ?? 'Couldn’t reach that round. Try refreshing.';
       if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
       throw new Error(message);
     }

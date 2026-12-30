@@ -26,6 +26,7 @@ export interface Feedback {
   favorites: string[];
 }
 export interface HighlightViewer {
+  myConsent?: boolean;
   playerId: string;
   // Current members, excluding either direction of a block with the viewer.
   visible: ReadonlyMap<string, { name: string; automated: boolean }>;

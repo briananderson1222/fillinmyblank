@@ -1,8 +1,9 @@
+import { checkLines } from './quality.ts';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { dailyCalendar, type DailyPack } from '@fimb/contracts';
-import { cardKey, dayMs, previewPack } from '@fimb/engine';
-import { answers, prompts } from '../../packages/engine/src/evergreen.ts';
+import { cardKey, dayMs, previewPack, dailyChallenge, dailyStart, safeLabel } from '@fimb/engine';
+import { packs } from '../../packages/engine/src/evergreen.ts';
 import {
   DuplicateContent,
   editCalendar,
@@ -10,12 +11,13 @@ import {
   validatePacks,
 } from '../../apps/api/src/daily/calendar.ts';
 
-const evergreen = new Set([...prompts, ...answers].map(cardKey));
+const evergreen = new Set(packs.flatMap((p) => [...p.prompts, ...p.answers]).map(cardKey));
 const end = (pack: DailyPack) => Math.min(pack.expiresAt, pack.endsAt);
 
 function checkCopy(pack: DailyPack) {
   if ([...pack.prompts, ...pack.answers].some((text) => evergreen.has(cardKey(text))))
     throw new DuplicateContent('Duplicate evergreen card');
+  checkLines(pack);
 }
 
 // An expired entry can remain in the file. A new one must still be usable.
@@ -79,8 +81,20 @@ export function preview(input: unknown, id: string, current: DailyPack[], now: n
     )
       sentences.push(...pair(pack, draft), ...pair(draft, pack));
   }
-  const digest = createHash('sha256').update(JSON.stringify({ draft, sentences })).digest('hex');
-  return { draft, sentences, digest };
+  // Preview the actual fallback pool on every UTC day the release touches.
+  const daily: string[] = [];
+  for (let day = dailyStart(draft.startsAt); day < end(draft); day += dayMs) {
+    const challenge = dailyChallenge(day);
+    for (const prompt of draft.prompts)
+      for (const answer of challenge.answers) daily.push(prompt.replace('____', answer));
+    for (const answer of draft.answers) daily.push(challenge.prompt.replace('____', answer));
+  }
+  if ([...daily, ...sentences].some((s) => !safeLabel(s)))
+    throw new Error('Flagged pairing requires revision');
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ draft, sentences, daily }))
+    .digest('hex');
+  return { draft, sentences, daily, digest };
 }
 
 export function approve(

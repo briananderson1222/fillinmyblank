@@ -1,0 +1,396 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { test, type TestContext } from 'node:test';
+import type { Challenge, IdentityStart, HomeFeed, Session, Provider } from '@fimb/contracts';
+import { enabled, verifyCode } from '../apps/api/src/identity/providers.ts';
+import { handoff } from '../apps/game/src/identity/flow.ts';
+import { hash } from '../apps/api/src/social/router.ts';
+import { identityFixture, signedProviders } from './identity-fixture.ts';
+
+test('pinned issuers, audience, authorized party, signature, age, subject and nonce are required', async () => {
+  const { settings, transport, fixture } = await signedProviders();
+  assert.deepEqual(enabled({}), []);
+  assert.deepEqual(enabled({ ...settings, IDENTITY_WEB_ORIGIN: 'http://example.invalid' }), []);
+  assert.deepEqual(enabled({ ...settings, APPLE_KEY_ID: '' }), ['google']);
+  const action = { intent: 'signIn', provider: 'google', platform: 'android' } as const;
+  fixture.nonce = 'expected';
+  const run = () =>
+    verifyCode(
+      settings,
+      action,
+      { nonce: fixture.nonce, verifier: 'test' },
+      'synthetic code',
+      () => fixture.now,
+      transport,
+    );
+  const verified = await run();
+  assert.match(verified.subject, /^[0-9a-f]{64}$/);
+  for (const claims of [
+    { iss: 'https://example.invalid' },
+    { aud: 'another' },
+    { aud: [settings.GOOGLE_CLIENT_ID, 'another'] },
+    { azp: 'other' },
+    { nonce: 'other' },
+    { exp: 0 },
+    { iat: 0 },
+    { sub: '' },
+  ]) {
+    fixture.claims = claims;
+    await assert.rejects(run, { status: 403 });
+  }
+  fixture.claims = {};
+  fixture.swapSignature = true;
+  await assert.rejects(run, { status: 403 });
+});
+
+const db = { skip: !process.env.TEST_DATABASE_URL };
+async function setup(t: TestContext) {
+  const { app, pool, fixture, settings } = await identityFixture(t);
+  async function call(
+    path: string,
+    token?: string,
+    body?: unknown,
+    method = body ? 'POST' : 'GET',
+  ) {
+    const result = await app.request(`/v1/${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    return result;
+  }
+  async function read<T>(path: string, token?: string, body?: unknown) {
+    const r = await call(path, token, body);
+    assert.ok(r.ok, `${path} returned ${r.status}`);
+    return (await r.json()) as T;
+  }
+  const guest = () => read<Session>('sessions', undefined, { name: 'Guest' });
+  const home = (token: string) => read<HomeFeed>('home', token);
+  const start = (
+    intent: IdentityStart['intent'],
+    provider: Provider,
+    platform: IdentityStart['platform'],
+    token?: string,
+  ) => read<Challenge>('identity/start', token, { intent, provider, platform });
+  async function callback(state: string, provider: Provider) {
+    const params = new URLSearchParams({ state, code: 'synthetic code' });
+    return provider === 'apple'
+      ? app.request('/v1/identity/callback/apple', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: params.toString(),
+        })
+      : call(`identity/callback/google?${params}`);
+  }
+  async function proof(
+    intent: IdentityStart['intent'],
+    provider: Provider,
+    platform: IdentityStart['platform'],
+    token?: string,
+  ) {
+    const flow = await start(intent, provider, platform, token);
+    fixture.nonce = flow.nonce;
+    const extra =
+      intent === 'create' ? { name: 'Sky' } : intent === 'erase' ? { confirm: 'DELETE' } : {};
+    if (platform === 'ios' && provider === 'apple') {
+      assert.equal(flow.url, undefined);
+      return { state: flow.state, verifier: flow.verifier, code: 'synthetic code', ...extra };
+    }
+    const params = new URL(flow.url ?? '').searchParams;
+    assert.equal(
+      params.get('redirect_uri'),
+      `${settings.IDENTITY_API_ORIGIN}/v1/identity/callback/${provider}`,
+    );
+    assert.equal(params.get('state'), flow.state);
+    assert.equal(params.get('nonce'), flow.nonce);
+    if (provider === 'google') {
+      assert.equal(params.get('scope'), 'openid');
+      assert.equal(
+        params.get('code_challenge'),
+        createHash('sha256').update(flow.verifier).digest('base64url'),
+      );
+    } else assert.equal(params.get('response_mode'), 'form_post');
+    const result = await callback(flow.state, provider);
+    assert.equal(result.status, 303);
+    const location = result.headers.get('location') ?? '';
+    assert.equal(
+      location.split('#')[0],
+      platform === 'web'
+        ? `${settings.IDENTITY_WEB_ORIGIN}/identity.html`
+        : 'fillinmyblank://identity',
+    );
+    assert.ok(!location.includes('synthetic') && !location.includes(flow.verifier));
+    assert.throws(() => handoff(flow, `wrong.${'a'.repeat(43)}`));
+    return { ...handoff(flow, location.split('#')[1]), ...extra };
+  }
+  const finish = (body: unknown, token?: string) => read<Session>('identity/finish', token, body);
+  return { pool, fixture, call, read, guest, home, start, proof, callback, finish };
+}
+
+test(
+  'guest links, returns on another device and signs out, with no email merging or reusable proof',
+  db,
+  async (t) => {
+    const { guest, home, read, proof, finish, call, callback, pool, fixture } = await setup(t);
+    const a = await guest(),
+      b = await guest();
+    const original = await home(a.token);
+    const recovery = await read<{ code: string }>('profile/recovery', a.token, {});
+    assert.equal((await call('identity/sign-out', b.token, {})).status, 403);
+    const link = await proof('link', 'google', 'web', a.token);
+    const stored = JSON.stringify((await pool.query('SELECT * FROM identity_attempts')).rows);
+    for (const value of [link.state, link.verifier, a.token, 'synthetic code'])
+      assert.ok(!stored.includes(value));
+    assert.equal((await callback(link.state, 'google')).status, 403);
+    assert.equal((await call('identity/finish', b.token, link)).status, 403);
+    assert.equal(
+      (await call('identity/finish', a.token, { ...link, verifier: 'a'.repeat(43) })).status,
+      403,
+    );
+    const races = await Promise.all([
+      call('identity/finish', a.token, link),
+      call('identity/finish', a.token, link),
+    ]);
+    assert.deepEqual(races.map((r) => r.status).sort(), [201, 403]);
+    assert.equal(fixture.exchanges.length, 1);
+    assert.equal(fixture.exchanges[0].get('code_verifier'), link.verifier);
+    const linked = (await races.find((r) => r.ok)?.json()) as Session;
+    const updated = await home(linked.token);
+    assert.equal(updated.profile.provider, 'google');
+    assert.equal(updated.profile.id, original.profile.id);
+    assert.deepEqual(updated.games, original.games);
+    assert.equal((await call('home', a.token)).status, 401);
+    assert.equal((await call('sessions/recover', undefined, recovery)).status, 401);
+    assert.equal((await call('profile/recovery', linked.token, {})).status, 403);
+    assert.equal(
+      (await call('profile', linked.token, { confirm: 'DELETE' }, 'DELETE')).status,
+      403,
+    );
+    assert.equal(
+      (await call('identity/finish', b.token, await proof('link', 'google', 'web', b.token)))
+        .status,
+      403,
+    );
+    const bProfile = (await home(b.token)).profile;
+    assert.equal(bProfile.provider, undefined);
+    const bCode = await read<{ code: string }>('profile/recovery', b.token, {});
+    assert.equal((await call('identity/sign-out', b.token, {})).status, 204);
+    assert.equal((await call('home', b.token)).status, 401);
+    const recovered = await read<Session>('sessions/recover', undefined, bCode);
+    assert.deepEqual((await home(recovered.token)).profile, bProfile);
+    await pool.query(
+      `INSERT INTO push_devices(player,registration,project,app,platform,fingerprint,encrypted,consented)
+       VALUES ($1,gen_random_uuid(),gen_random_uuid(),'fixture','ios','fixture',decode('00','hex'),0)`,
+      [original.profile.id],
+    );
+    const returned = await finish(await proof('signIn', 'google', 'ios'));
+    assert.equal((await pool.query('SELECT FROM push_devices')).rowCount, 0);
+    assert.equal((await call('home', linked.token)).status, 401);
+    assert.deepEqual(await home(returned.token), updated);
+    fixture.subject = 'someone else';
+    const another = await finish(await proof('create', 'google', 'web'));
+    assert.notEqual((await home(another.token)).profile.id, updated.profile.id);
+    const saved = JSON.stringify(
+      (await pool.query('SELECT * FROM identities JOIN sessions USING(player)')).rows,
+    );
+    for (const value of [
+      returned.token,
+      another.token,
+      fixture.subject,
+      'synthetic',
+      'example.invalid',
+    ])
+      assert.ok(!saved.includes(value));
+    assert.equal((await call('identity/sign-out', returned.token, {})).status, 204);
+    assert.equal((await call('home', returned.token)).status, 401);
+    fixture.now += 31 * 86400000;
+    assert.equal((await call('home', another.token)).status, 401);
+    assert.equal(
+      (await call('home', another.token.replace(/\d{13}/, String(fixture.now + 10000)))).status,
+      401,
+    );
+  },
+);
+
+test(
+  'Apple native and web share a subject, revocation requires a fresh matching grant, erase cascades',
+  db,
+  async (t) => {
+    const { proof, finish, home, fixture, call, pool } = await setup(t);
+    const native = await finish(await proof('create', 'apple', 'ios'));
+    const id = (await home(native.token)).profile.id;
+    assert.equal(fixture.exchanges[0].get('client_id'), 'com.fillinmyblank.game');
+    assert.equal(fixture.exchanges[0].has('redirect_uri'), false);
+    const web = await finish(await proof('signIn', 'apple', 'web'));
+    assert.equal((await home(web.token)).profile.id, id);
+    assert.equal(fixture.exchanges[1].get('client_id'), 'com.example.game');
+    fixture.subject = 'different';
+    assert.equal(
+      (await call('identity/finish', web.token, await proof('erase', 'apple', 'web', web.token)))
+        .status,
+      403,
+    );
+    assert.deepEqual(fixture.revoked, []);
+    fixture.subject = 'synthetic subject';
+    fixture.failRevoke = true;
+    assert.equal(
+      (
+        await call(
+          'identity/finish',
+          web.token,
+          await proof('disconnect', 'apple', 'android', web.token),
+        )
+      ).status,
+      403,
+    );
+    assert.equal((await home(web.token)).profile.provider, 'apple');
+    fixture.failRevoke = false;
+    const guest = await finish(await proof('disconnect', 'apple', 'android', web.token), web.token);
+    assert.equal((await home(guest.token)).profile.provider, undefined);
+    assert.equal(
+      (await call('identity/finish', undefined, await proof('signIn', 'apple', 'ios'))).status,
+      403,
+    );
+    const linked = await finish(await proof('link', 'google', 'android', guest.token), guest.token);
+    await proof('disconnect', 'google', 'web', linked.token);
+    const erase = await proof('erase', 'google', 'web', linked.token);
+    assert.equal((await call('identity/finish', linked.token, erase)).status, 204);
+    assert.deepEqual(fixture.revoked, [
+      'https://appleid.apple.com/auth/revoke',
+      'https://oauth2.googleapis.com/revoke',
+    ]);
+    assert.equal((await call('home', linked.token)).status, 401);
+    assert.equal((await pool.query('SELECT FROM players')).rowCount, 0);
+    assert.equal((await pool.query('SELECT FROM identities')).rowCount, 0);
+    assert.equal(
+      (await pool.query('SELECT FROM identity_attempts WHERE player=$1', [id])).rowCount,
+      0,
+    );
+  },
+);
+
+test(
+  'rejects practice, client identity claims, callback mix-up, expired and stale-session attempts',
+  db,
+  async (t) => {
+    const { guest, read, call, proof, start, callback, fixture, pool } = await setup(t);
+    const solo = await read<Session>('sessions', undefined, { name: 'Test', practice: true });
+    const action = { provider: 'apple', platform: 'web', intent: 'link' };
+    assert.equal((await call('identity/start', solo.token, action)).status, 403);
+    const user = await guest();
+    assert.equal(
+      (await call('identity/start', user.token, { ...action, client_id: 'another' })).status,
+      400,
+    );
+    const flow = await start('link', 'apple', 'web', user.token);
+    assert.equal((await callback(flow.state, 'google')).status, 403);
+    fixture.now += 300001;
+    assert.equal((await callback(flow.state, 'apple')).status, 403);
+    const old = await proof('link', 'google', 'android', user.token);
+    const recovery = await read<{ code: string }>('profile/recovery', user.token, {});
+    await read('sessions/recover', undefined, recovery);
+    assert.equal((await call('identity/finish', user.token, old)).status, 401);
+    assert.equal((await pool.query('SELECT FROM identities')).rowCount, 0);
+    const attempt = await proof('create', 'google', 'web');
+    await pool.query("UPDATE identity_attempts SET sealed=decode($2,'hex') WHERE state=$1", [
+      await hash(attempt.state),
+      '00',
+    ]);
+    assert.equal((await call('identity/finish', undefined, attempt)).status, 403);
+  },
+);
+
+test(
+  'bundled Worker exchanges a native Apple grant using only intercepted provider HTTP',
+  db,
+  async (t) => {
+    const { fixture, settings, transport } = await signedProviders();
+    fixture.subject = crypto.randomUUID();
+    const { Miniflare, Response: LocalResponse } = await import('miniflare');
+    const { readFileSync } = await import('node:fs');
+    const { connect } = await import('../apps/api/src/pool.ts');
+    const { migrate } = await import('../apps/api/src/migrate.ts');
+    const connectionString = process.env.TEST_DATABASE_URL;
+    assert.ok(connectionString);
+    const pool = connect(connectionString, 1);
+    t.after(() => pool.end());
+    await migrate(pool);
+    const worker = new Miniflare({
+      workers: [
+        {
+          config: {
+            name: 'fimb-identity',
+            compatibilityDate: '2026-06-01',
+            compatibilityFlags: ['nodejs_compat'],
+            manifest: {
+              mainModule: 'worker.js',
+              modules: {
+                'worker.js': {
+                  type: 'esm',
+                  contents: readFileSync('apps/api/dist/worker.js', 'utf8'),
+                },
+              },
+            },
+            env: {
+              ...Object.fromEntries(
+                Object.entries(settings).map(([name, value]) => [
+                  name,
+                  { type: 'text' as const, value },
+                ]),
+              ),
+              HYPERDRIVE: { type: 'hyperdrive', id: 'HYPERDRIVE', dev: { connectionString } },
+            },
+          },
+          dev: {
+            outboundService: {
+              type: 'fetcher',
+              handler: async (req) => {
+                const result = await transport(req.url, {
+                  body: await req.text(),
+                  redirect: 'manual',
+                });
+                return new LocalResponse(await result.text(), { status: result.status });
+              },
+            },
+          },
+        },
+      ],
+    });
+    t.after(() => worker.dispose());
+    async function post(path: string, body: unknown, token?: string) {
+      return worker.dispatchFetch(`https://api.example.invalid/v1/identity/${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    }
+    async function apple(intent: 'create' | 'erase', token?: string) {
+      const start = await post('start', { intent, provider: 'apple', platform: 'ios' }, token);
+      assert.equal(start.status, 200);
+      const { nonce, state, verifier } = (await start.json()) as Challenge;
+      fixture.nonce = nonce;
+      return post(
+        'finish',
+        {
+          state,
+          verifier,
+          code: 'synthetic code',
+          ...(token ? { confirm: 'DELETE' } : { name: 'Cloud' }),
+        },
+        token,
+      );
+    }
+    const login = await apple('create');
+    assert.equal(login.status, 201);
+    const { token } = (await login.json()) as Session;
+    assert.equal((await apple('erase', token)).status, 204);
+    assert.deepEqual(fixture.revoked, ['https://appleid.apple.com/auth/revoke']);
+  },
+);

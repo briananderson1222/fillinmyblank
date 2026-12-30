@@ -1,0 +1,28 @@
+import { z } from 'zod';
+import { nickname } from './social.ts';
+
+export const provider = z.enum(['apple', 'google']);
+export type Provider = z.infer<typeof provider>;
+export const identityStart = z.strictObject({
+  provider,
+  intent: z.enum(['signIn', 'create', 'link', 'disconnect', 'erase']),
+  platform: z.enum(['ios', 'android', 'web']),
+});
+export type IdentityStart = z.infer<typeof identityStart>;
+const proof = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const identityFinish = z.strictObject({
+  state: proof,
+  verifier: proof,
+  ticket: proof.optional(),
+  code: z.string().min(1).max(1024).optional(),
+  name: nickname.optional(),
+  confirm: z.literal('DELETE').optional(),
+});
+export type IdentityFinish = z.infer<typeof identityFinish>;
+export type Challenge = {
+  state: string;
+  verifier: string;
+  nonce: string;
+  url?: string;
+};
+export type IdentityOptions = { providers: Provider[] };

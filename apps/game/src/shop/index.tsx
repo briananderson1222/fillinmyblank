@@ -8,13 +8,15 @@ import { Crown } from '../crown';
 import { useDismissOnBack } from '../feedback/back';
 import { ProfileBadge } from './badge';
 
+import { Swatch } from './skins';
+export { CardBack, ShopAvatar } from './skins';
 export { ProfileBadge };
 
 interface Props {
   playerId: string;
   token?: string;
   request: (command?: ShopCommand) => Promise<ShopView>;
-  onClose: () => void;
+  onClose?: () => void;
 }
 
 function Action({
@@ -46,6 +48,7 @@ export function ShopScreen(props: Props) {
 
 function Counter({ request, onClose, token }: Props) {
   const [view, setView] = useState<ShopView>();
+  const [tab, setTab] = useState<'equipped' | 'avatar' | 'cardBack'>('equipped');
   const [selected, setSelected] = useState<string>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -75,10 +78,16 @@ function Counter({ request, onClose, token }: Props) {
         if (feedback) setMessage(feedback);
         if (command) {
           const name = next.badges.find((b) => b.id === command.itemId)?.name;
-          if (command.kind === 'buy') setMessage(`${name} unlocked. Ready to equip!`);
+          if (command.kind === 'buy') setMessage(`Unlocked ${name}! Ready to equip.`);
           else {
             setSelected(undefined);
-            setMessage(command.itemId ? `${name} equipped.` : 'Badge removed.');
+            setMessage(
+              command.itemId
+                ? `${name} equipped.`
+                : !command.slot || command.slot === 'equipped'
+                  ? 'Badge removed.'
+                  : 'Style removed.',
+            );
           }
         }
       } catch {
@@ -87,7 +96,7 @@ function Counter({ request, onClose, token }: Props) {
         setView(undefined);
         setMessage(
           command
-            ? 'Couldn’t confirm that change. Refresh to check your badges.'
+            ? 'Couldn’t confirm that change. Refresh to check your collection.'
             : 'Couldn’t load the shop. Try refreshing.',
         );
       } finally {
@@ -112,17 +121,19 @@ function Counter({ request, onClose, token }: Props) {
     };
   }, [send]);
 
-  const wearing = view?.badges.find((b) => b.id === view.equipped);
+  const items = view?.badges.filter((b) => (b.slot ?? 'equipped') === tab) ?? [];
+  const wearing = items.find((b) => b.id.replace(/^avatar-/, '') === view?.[tab]);
+  const mode = process.env.EXPO_PUBLIC_BILLING_MODE;
   return (
     <View style={s.page}>
       <View style={s.row}>
-        <Action quiet label="‹ Back" act={onClose} />
+        {onClose ? <Action quiet label="‹ Back" act={onClose} /> : <View />}
         <Action quiet label="Refresh" disabled={busy} act={() => send()} />
       </View>
       <View style={[s.hero, s.row]}>
         <View style={s.copy}>
           <Text accessibilityRole="header" style={s.title}>
-            Badge shop
+            Shop
           </Text>
           <Text style={s.balance}>
             {view ? `${view.balance} Laugh Coin${view.balance === 1 ? '' : 's'}` : 'Laugh Coins'}
@@ -131,12 +142,32 @@ function Counter({ request, onClose, token }: Props) {
         <Crown width={78} />
       </View>
       <Text style={s.light}>
-        Finish challenges with friends to earn Laugh Coins. Your pin appears in Rewards and stays
-        off anonymous cards.
+        Spend Laugh Coins on pins, avatars and card backs for your Rewards page. These won’t change
+        your profile picture or the cards in your hand.
       </Text>
+      <View style={s.row}>
+        {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
+          <Pressable
+            key={slot}
+            accessibilityRole="button"
+            accessibilityState={{ selected: slot === tab }}
+            disabled={busy}
+            onPress={() => {
+              setTab(slot);
+              setMessage('');
+              setSelected(undefined);
+            }}
+            style={[s.tab, slot === tab && { backgroundColor: mint }]}
+          >
+            <Text style={[s.label, slot !== tab && s.light]}>
+              {['Pins', 'Avatars', 'Card backs'][i]}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
       {wearing && (
         <View style={[s.row, s.wearing]}>
-          <ProfileBadge compact badge={wearing} />
+          <Swatch item={wearing} />
           <View style={s.copy}>
             <Text style={s.kicker}>EQUIPPED</Text>
             <Text style={s.name}>{wearing.name}</Text>
@@ -144,7 +175,7 @@ function Counter({ request, onClose, token }: Props) {
           <Pressable
             accessibilityRole="button"
             disabled={busy}
-            onPress={() => send({ kind: 'equip', itemId: null })}
+            onPress={() => send({ kind: 'equip', slot: tab, itemId: null })}
             style={s.remove}
           >
             <Text style={s.label}>Remove</Text>
@@ -161,9 +192,9 @@ function Counter({ request, onClose, token }: Props) {
           <Text style={s.section}>
             YOUR COLLECTION · {view.owned.length} / {view.badges.length}
           </Text>
-          {view.badges.map((badge) => {
+          {items.map((badge) => {
             const owned = view.owned.includes(badge.id);
-            const equipped = badge.id === view.equipped;
+            const equipped = badge.id === wearing?.id;
             const open = selected === badge.id;
             const short = badge.price - view.balance;
             const label = equipped ? 'Equipped' : owned ? 'Owned' : `${badge.price} coins`;
@@ -180,7 +211,7 @@ function Counter({ request, onClose, token }: Props) {
                   }}
                   style={({ pressed }) => [s.row, s.option, pressed && s.dim]}
                 >
-                  <ProfileBadge compact badge={badge} />
+                  <Swatch item={badge} />
                   <View style={s.copy}>
                     <Text style={s.name}>{badge.name}</Text>
                     <Text style={s.kicker}>{label}</Text>
@@ -192,7 +223,13 @@ function Counter({ request, onClose, token }: Props) {
                     {owned ? (
                       <Action
                         disabled={busy}
-                        label="Equip badge"
+                        label={
+                          tab === 'avatar'
+                            ? 'Equip avatar'
+                            : tab === 'cardBack'
+                              ? 'Equip card back'
+                              : 'Equip badge'
+                        }
                         act={() => send({ kind: 'equip', itemId: badge.id })}
                       />
                     ) : short > 0 ? (
@@ -213,12 +250,18 @@ function Counter({ request, onClose, token }: Props) {
               </View>
             );
           })}
-          {token && process.env.EXPO_PUBLIC_BILLING_MODE === 'sandbox' && (
-            <Billing token={token} disabled={busy} run={(action) => send(undefined, action)} />
+          {token && (mode === 'sandbox' || mode === 'live') && (
+            <Billing
+              mode={mode}
+              owned={view.products ?? []}
+              token={token}
+              disabled={busy}
+              run={(action) => send(undefined, action)}
+            />
           )}
           {view.packs.length > 0 && (
             <>
-              <Text style={s.section}>PACKS YOU SHARE WITH FRIENDS</Text>
+              <Text style={s.section}>YOUR CARD PACKS (SHARED WITH GROUPS)</Text>
               {view.packs.map((pack) => (
                 <Text key={pack.id} style={s.light}>
                   {pack.name}
@@ -268,6 +311,15 @@ const s = StyleSheet.create({
   },
   copy: { flexGrow: 1, flexBasis: 110, gap: 5 },
   light: { color: paper, fontSize: 16 },
+  tab: {
+    flexGrow: 1,
+    minHeight: 48,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+    borderRadius: 13,
+    borderWidth: 2,
+    borderColor: mint,
+  },
   section: { color: mint, fontWeight: '900', fontSize: 13, letterSpacing: 1, marginTop: 6 },
   status: { color: gold, fontSize: 16, fontWeight: '700' },
   wearing: { padding: 12, borderRadius: 16, backgroundColor: mint },

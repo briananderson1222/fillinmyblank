@@ -13,30 +13,30 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Text, View } from 'react-native';
 import { request } from '../client';
 import { paper, gold } from '../card-motion';
-import { ShopScreen, ProfileBadge } from '../shop';
+import { ShopScreen, ProfileBadge, ShopAvatar, CardBack } from '../shop';
 import { ActivityScreen } from '../activity/ActivityScreen';
 import { DailyScreen, dailyClient } from '../daily';
 import { Highlights } from '../highlights';
 import { ProfileAwards } from '../progression/ProfileAwards';
-import { MatchingLobby, MatchSafety } from '../matching';
+import { BotSeats, MatchingLobby, MatchSafety } from '../matching';
 import type { HomeFeatureProps } from './features';
 import { Button, SeatPanel, s } from './play';
 
 type Props = HomeFeatureProps;
 
-export function Daily({ feed, token, back }: Props) {
+export function Daily({ feed, token, returnToRewards }: Props & { returnToRewards?: () => void }) {
   const client = useMemo(
     () => dailyClient((path, body) => request(path.slice('/v1/'.length), token, body)),
     [token],
   );
-  return <DailyScreen sessionId={feed.profile.id} client={client} onBack={back} />;
+  return <DailyScreen sessionId={feed.profile.id} client={client} onBack={returnToRewards} />;
 }
-export function Shop({ feed, token, back }: Props) {
+export function Shop({ feed, token }: Props) {
   const send = useCallback(
     (command?: ShopCommand) => request<ShopView>('shop', token, command),
     [token],
   );
-  return <ShopScreen token={token} playerId={feed.profile.id} request={send} onClose={back} />;
+  return <ShopScreen token={token} playerId={feed.profile.id} request={send} />;
 }
 export function Activity({ feed, token, openGame, refresh }: Props) {
   return (
@@ -71,7 +71,12 @@ export function History({ feed, token, initialCircle }: Props) {
         />
       ))}
       {selected && feed.games.some((g) => g.circleId === selected) && (
-        <Highlights circleId={selected} playerId={feed.profile.id} request={send} />
+        <Highlights
+          circleId={selected}
+          playerId={feed.profile.id}
+          request={send}
+          setSharing={(allow) => request<void>(`groups/${selected}/sharing`, token, { allow })}
+        />
       )}
     </>
   );
@@ -82,8 +87,7 @@ export function Awards(props: Props) {
   if (dailyPlayer === props.feed.profile.id)
     return (
       <>
-        <Daily {...props} />
-        <Button title="Back to rewards" act={() => setDailyPlayer(undefined)} />
+        <Daily {...props} returnToRewards={() => setDailyPlayer(undefined)} />
       </>
     );
   return (
@@ -132,8 +136,8 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
           if (!change) setProfile(undefined);
           setError(
             change
-              ? 'Couldn’t confirm your change. Refresh rewards to check.'
-              : 'Could not load rewards. Refresh to try again.',
+              ? 'Couldn’t save that change. Refresh rewards to check.'
+              : 'Couldn’t load your rewards. Refresh to try again.',
           );
         }
       } finally {
@@ -189,7 +193,7 @@ function AwardsPage({ token, feed, reduce, openGame, daily }: Props & { daily: (
           {error}
         </Text>
       ) : (
-        <Text style={s.light}>Checking earned rewards…</Text>
+        <Text style={s.light}>Loading your rewards…</Text>
       )}
       <Button title="Refresh rewards" disabled={pending} act={() => run()} />
     </>
@@ -215,12 +219,20 @@ function Wallet({ token }: { token: string }) {
   const badge = shop?.badges.find((b) => b.id === shop.equipped);
   return shop ? (
     <>
+      {(shop.avatar || shop.cardBack) && (
+        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
+          <ShopAvatar id={shop.avatar} />
+          <CardBack id={shop.cardBack} />
+        </View>
+      )}
       {badge && <ProfileBadge badge={badge} />}
       <Text style={s.label}>{shop.balance} Laugh Coins</Text>
     </>
   ) : (
     <Text style={s.body}>
-      {shop === null ? 'Balance unavailable. Refresh to try again.' : 'Checking balance…'}
+      {shop === null
+        ? 'Couldn’t load your coin balance. Refresh to try again.'
+        : 'Loading balance…'}
     </Text>
   );
 }
@@ -237,7 +249,7 @@ function Standings({
   const [scope, select] = useState('friends');
   const scopes = [
     { id: 'friends', title: 'Friends' },
-    { id: '', title: 'Anonymous top 20' },
+    { id: '', title: 'Global top 20 (anonymous)' },
     ...games.map((g) => ({ id: g.circleId, title: g.title })),
   ];
   const current = scopes.some((entry) => entry.id === scope) ? scope : 'friends';
@@ -279,10 +291,10 @@ function RankingRows({ token, current }: { token: string; current: string }) {
     <>
       {board === null ? (
         <Text accessibilityRole="alert" style={s.body}>
-          Couldn’t load standings. Refresh rewards or choose another board.
+          Couldn’t load standings right now. Refresh rewards or pick another board.
         </Text>
       ) : !board ? (
-        <Text style={s.body}>Checking scores…</Text>
+        <Text style={s.body}>Loading scores…</Text>
       ) : (
         <>
           <Text style={s.label}>
@@ -299,8 +311,9 @@ function RankingRows({ token, current }: { token: string; current: string }) {
             </Text>
           ))}
           <Text style={s.body}>
-            Win +50, judge +15, receive a reaction +5 per round. Answers stay private. Scores reset
-            on the first of the month at midnight UTC.
+            How points work: +50 for a win, +15 for judging, and +5 when someone reacts to your card
+            (once per round). Answers stay private, and boards reset on the 1st of each month at
+            midnight UTC.
           </Text>
         </>
       )}
@@ -308,7 +321,17 @@ function RankingRows({ token, current }: { token: string; current: string }) {
   );
 }
 
-export function Matches({ token, reduce }: Props) {
+export function Matches(props: Props) {
+  return <SessionMatches key={props.feed.profile.id} {...props} />;
+}
+function SessionMatches({ token, reduce, refresh }: Props) {
+  const refreshGroups = useRef(refresh);
+  useEffect(() => {
+    refreshGroups.current = refresh;
+  }, [refresh]);
+  const [botSeat, choose] = useState(0);
+  const [repeat, setRepeat] = useState<string>();
+  const [reset, setReset] = useState(false);
   const [view, setView] = useState<MatchingView>();
   const [selected, setSelected] = useState<string>();
   const [feedback, setFeedback] = useState('');
@@ -318,7 +341,13 @@ export function Matches({ token, reduce }: Props) {
     async (command?: MatchingCommand, cursor?: string) => {
       if (busy.current) return;
       busy.current = true;
-      setPending(command?.kind === 'move' ? command.move.seat : 'request');
+      setPending(
+        command?.kind === 'move'
+          ? command.move.seat
+          : command?.kind === 'rematch'
+            ? command.seat
+            : 'request',
+      );
       setFeedback('');
       try {
         const next = await request<MatchingView>(
@@ -327,7 +356,23 @@ export function Matches({ token, reduce }: Props) {
           command,
         );
         setView(next);
-        setSelected((id) => (next.games.some((g) => g.circleId === id) ? id : undefined));
+        setReset(false);
+        if (
+          command?.kind === 'startBots' ||
+          command?.kind === 'rematchBots' ||
+          (cursor && cursor === next.solo?.circleId)
+        ) {
+          setSelected(next.solo?.circleId);
+          if (command) choose(0);
+        } else setSelected((id) => (next.games.some((g) => g.circleId === id) ? id : undefined));
+        if (command?.kind === 'block') {
+          setFeedback('Player blocked.');
+          if (next.access === 'members')
+            void refreshGroups
+              .current()
+              .catch(() => setFeedback('Player blocked. Refresh your groups.'));
+        }
+        if (command?.kind === 'unblock') setFeedback('Block removed.');
         if (command?.kind === 'report') setFeedback('Report saved.');
       } catch (e) {
         setFeedback(e instanceof Error ? e.message : 'Please refresh.');
@@ -351,20 +396,36 @@ export function Matches({ token, reduce }: Props) {
     );
   if (!game)
     return (
-      <View style={[s.seat, { backgroundColor: paper }]}>
+      <View style={[s.seat, { backgroundColor: paper, padding: 8 }]}>
         <MatchingLobby
           view={view}
           busy={!!pending}
           feedback={feedback}
           refresh={(cursor) => send(undefined, cursor)}
           send={(c) => send(c)}
-          open={(g) => setSelected(g.circleId)}
+          open={(g) => {
+            setSelected(g.circleId);
+            setRepeat(undefined);
+          }}
         />
       </View>
     );
   return (
     <>
-      <Button title="← Lobby" act={() => setSelected(undefined)} />
+      <Button
+        title="← Lobby"
+        disabled={!!pending}
+        act={() => {
+          setSelected(undefined);
+          setReset(false);
+          if (
+            [view.party, view.quick].some(
+              (room) => room && !view.games.some((g) => g.circleId === room.circleId),
+            )
+          )
+            void send();
+        }}
+      />
       <Text style={s.light}>
         {game.title} · {game.people} human player{game.people === 1 ? '' : 's'}
         {game.bots.length ? ` + ${game.bots.join(', ')} · Unranked` : ''}
@@ -374,26 +435,99 @@ export function Matches({ token, reduce }: Props) {
           {feedback}
         </Text>
       )}
+      {game.solo && (
+        <>
+          <Text accessibilityLiveRegion="polite" style={s.light}>
+            Bot Level {view.solo?.level} · {view.solo?.wins} wins · {view.solo?.rounds} rounds
+          </Text>
+          <BotSeats game={game} selected={botSeat} choose={choose} busy={!!pending} />
+        </>
+      )}
+      {game.rematch && (
+        <Button
+          title={
+            repeat === game.inbox.seats[0].id
+              ? 'Rematch on · Use regular queue'
+              : 'Rematch the same pair'
+          }
+          disabled={!!pending}
+          act={() =>
+            setRepeat(repeat === game.inbox.seats[0].id ? undefined : game.inbox.seats[0].id)
+          }
+        />
+      )}
       {game.waiting ? (
         <Text style={s.light}>Your blank is waiting for a match.</Text>
       ) : (
-        game.inbox.seats.map((seat) => (
-          <SeatPanel
-            key={seat.id}
-            seat={seat}
-            ready={game.mode === 'quick' || game.people >= 3}
-            reduce={reduce}
-            pending={pending}
-            play={(move) => send({ kind: 'move', circleId: game.circleId, move })}
-          />
-        ))
+        game.inbox.seats
+          .filter((_, i) => !game.solo || i === botSeat)
+          .map((seat) =>
+            !game.solo &&
+            view.access === 'members' &&
+            view.queue === 'paused' &&
+            seat.turn.kind === 'choose' ? (
+              <Text style={s.light} key={seat.id}>
+                New blanks are paused.
+              </Text>
+            ) : (
+              <SeatPanel
+                key={seat.id}
+                seat={seat}
+                ready={game.mode === 'quick' || game.people >= 3}
+                players={game.people}
+                reduce={reduce}
+                pending={pending}
+                play={(move) =>
+                  send(
+                    game.rematch && move.kind === 'post' && move.seat === repeat
+                      ? {
+                          kind: 'rematch',
+                          circleId: game.circleId,
+                          seat: move.seat,
+                          index: move.index,
+                        }
+                      : { kind: 'move', circleId: game.circleId, move },
+                  )
+                }
+              />
+            ),
+          )
       )}
       <Button
         title="Refresh match"
         disabled={!!pending}
         act={() => send(undefined, game.circleId)}
       />
-      <MatchSafety game={game} send={(c) => send(c)} busy={!!pending} />
+      {game.solo &&
+        (reset ? (
+          <>
+            <Text style={s.light}>
+              Deal 3 fresh blanks and reset table scores? Your overall bot stats stay.
+            </Text>
+            <Button
+              title="Deal rematch"
+              disabled={!!pending}
+              act={() => send({ kind: 'rematchBots', circleId: game.circleId })}
+            />
+            <Button title="Keep playing" disabled={!!pending} act={() => setReset(false)} />
+          </>
+        ) : (
+          <>
+            <Button title="Rematch bots" disabled={!!pending} act={() => setReset(true)} />
+            <Button
+              title="End bot table"
+              color={paper}
+              disabled={!!pending}
+              act={() => send({ kind: 'leave', circleId: game.circleId })}
+            />
+          </>
+        ))}
+      <MatchSafety
+        shared={view.access === 'members'}
+        game={game}
+        send={(c) => send(c)}
+        busy={!!pending}
+      />
     </>
   );
 }

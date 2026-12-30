@@ -5,6 +5,7 @@ import { safeLabel } from '@fimb/engine';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
+import { operators } from './operator-fixture.ts';
 import { review } from '../apps/api/src/safety/review.ts';
 import { connect } from '../apps/api/src/pool.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
@@ -42,7 +43,8 @@ function client(send: Dispatch) {
     } = await home(token);
     const own = game.inbox.seats.find((s) => s.mine);
     assert.ok(own);
-    return { token, id: profile.id, seat: own.id, game };
+    const { code } = await read<{ code: string }>('friends/code', token, {});
+    return { token, id: profile.id, seat: own.id, game, code };
   }
   return { call, read, home, create };
 }
@@ -154,7 +156,7 @@ async function journey(send: Dispatch) {
   );
   assert.equal((await read<Inbox>('inbox', c.token)).invite, second.invite);
   await call('groups/join', a.token, { invite: second.invite }, 404);
-  await call('friends', c.token, { action: 'request', playerId: a.id }, 404);
+  await call('friends', c.token, { action: 'request', code: a.code }, 404);
   await call('friends', d.token, { action: 'block', playerId: a.id });
   assert.deepEqual(
     (await home(d.token)).games.map((g) => g.circleId),
@@ -184,7 +186,8 @@ test(
   pg,
   async (t) => {
     const pool = await pilotDatabase(t);
-    let now = 3600000;
+    const ops = await operators(t, pool);
+    let now = Date.now() - 7200000;
     const app = api(postgres(pool), false, () => now);
     const { call, create, home } = client(async (req) => app.request(req));
     const a = await create('Ash', undefined, 'Hidden title');
@@ -192,13 +195,13 @@ test(
     const path = `groups/${a.game.circleId}/safety`;
     const report = { playerId: b.id, reason: 'spam' };
     await call('friends/report', a.token, report, 404);
-    await call('friends', b.token, { action: 'request', playerId: a.id });
+    await call('friends', b.token, { action: 'request', code: a.code });
     await Promise.all(Array.from({ length: 9 }, () => call('friends/report', a.token, report)));
     await call('friends/report', a.token, report, 429);
     now += 3600000;
     await call(path, a.token, { action: 'report', seat: b.seat, reason: 'unsafe' });
     await call(path, b.token, { action: 'reportTitle' });
-    const cases = await review(pool, ['list']);
+    const cases = await review(ops.triage, ['list']);
     assert.ok(Array.isArray(cases));
     assert.equal(cases.length, 3);
     assert.doesNotMatch(
@@ -208,21 +211,23 @@ test(
     const profile = cases.find((r) => r.kind === 'profile').id;
     const member = cases.find((r) => r.kind === 'member').id;
     const title = cases.find((r) => r.kind === 'title').id;
-    assert.deepEqual(await review(pool, ['show', profile]), [{ ...cases[0], evidence: 'Bee' }]);
-    await assert.rejects(review(pool, ['reset-title', member]));
-    await assert.rejects(review(pool, ['remove', crypto.randomUUID()]));
-    await review(pool, ['reset-title', title]);
+    assert.deepEqual(await review(ops.reviewer, ['show', profile]), [
+      { ...cases[0], evidence: 'Bee', reporters: 1, remedies: 0 },
+    ]);
+    await assert.rejects(review(ops.remedies, ['reset-title', member, '--apply']));
+    await assert.rejects(review(ops.remedies, ['remove', crypto.randomUUID(), '--apply']));
+    await review(ops.remedies, ['reset-title', title, '--apply']);
     assert.equal((await home(a.token)).games[0].title, 'Friends');
     assert.equal((await home(a.token)).games[0].inbox.invite, '');
-    await review(pool, ['reset-profile', profile]);
+    await review(ops.remedies, ['reset-profile', profile, '--apply']);
     assert.equal((await home(b.token)).profile.name, 'Player');
     const decisions = await Promise.allSettled([
-      review(pool, ['remove', member]),
-      review(pool, ['remove', member]),
+      review(ops.remedies, ['remove', member, '--apply']),
+      review(ops.remedies, ['remove', member, '--apply']),
     ]);
     assert.equal(decisions.filter((x) => x.status === 'fulfilled').length, 1);
     assert.deepEqual((await home(b.token)).games, []);
-    assert.deepEqual(await review(pool, ['list']), []);
+    assert.deepEqual(await review(ops.triage, ['list']), []);
     assert.equal((await pool.query('SELECT FROM safety_removals')).rowCount, 1);
     await call('profile', b.token, { confirm: 'DELETE' }, 204, 'DELETE');
     for (const table of ['safety_reports', 'safety_removals'])
@@ -233,9 +238,9 @@ test(
     );
     assert.equal(
       (
-        await pool.query(
-          'SELECT FROM safety_reviews WHERE reviewer=session_user AND report IS NULL',
-        )
+        await pool.query('SELECT FROM safety_reviews WHERE reviewer=$1 AND report IS NULL', [
+          ops.roles.remedies,
+        ])
       ).rowCount,
       3,
     );
@@ -251,6 +256,7 @@ test(
   pg,
   async (t) => {
     const pool = await pilotDatabase(t);
+    const ops = await operators(t, pool);
     const app = api(postgres(pool));
     const { create, call, home } = client(async (req) => app.request(req));
     const a = await create('A');
@@ -260,8 +266,8 @@ test(
       "INSERT INTO friendships(low_id,high_id,actor,status) VALUES(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'blocked')",
       [a.id, b.id],
     );
-    assert.deepEqual(await review(pool, ['reconcile']), { pairs: 1 });
-    assert.deepEqual(await review(pool, ['reconcile']), { pairs: 0 });
+    assert.deepEqual(await review(ops.upgrade, ['reconcile', '--apply']), { pairs: 1 });
+    assert.deepEqual(await review(ops.upgrade, ['reconcile', '--apply']), { pairs: 0 });
     assert.deepEqual((await home(b.token)).games, []);
     assert.equal((await home(a.token)).games[0].inbox.invite, '');
     const join = app.request('/v1/groups/join', {
@@ -278,7 +284,7 @@ test(
     assert.deepEqual((await home(b.token)).games, []);
     assert.equal((await home(c.token)).games[0].inbox.seats.length, 1);
     await call('friends', b.token, { action: 'unblock', playerId: c.id });
-    await call('friends', b.token, { action: 'request', playerId: c.id }, 404);
+    await call('friends', b.token, { action: 'request', code: c.code }, 404);
   },
 );
 
@@ -287,7 +293,8 @@ test(
   pg,
   async (t) => {
     const pool = await pilotDatabase(t);
-    const app = api(postgres(pool), false, () => 1000);
+    const ops = await operators(t, pool);
+    const app = api(postgres(pool));
     const { create, call, home } = client(async (req) => app.request(req));
     const a = await create('A', undefined, 'Legacy');
     const b = await create('B', a.game.inbox.invite);
@@ -296,18 +303,25 @@ test(
     await call(path, a.token, undefined, 204, 'DELETE');
     assert.equal((await home(b.token)).games[0].canReportTitle, true);
     await call(`${path}/safety`, b.token, { action: 'reportTitle' });
-    await call('friends', a.token, { action: 'request', playerId: b.id });
+    await call('friends', a.token, { action: 'request', code: b.code });
     await call('friends/report', b.token, { playerId: a.id, reason: 'name' });
     await call('profile', a.token, { name: 'New' }, 200, 'PATCH');
-    const cases = await review(pool, ['list']);
+    const cases = await review(ops.triage, ['list']);
     assert.ok(Array.isArray(cases));
     const profile = cases.find((r) => r.kind === 'profile').id;
-    await assert.rejects(review(pool, ['reset-profile', profile]));
+    await assert.rejects(review(ops.remedies, ['reset-profile', profile, '--apply']));
     assert.equal((await home(a.token)).profile.name, 'New');
-    await review(pool, ['dismiss', profile]);
-    await assert.rejects(review(pool, ['dismiss', profile]));
-    assert.deepEqual(await review(pool, ['prune']), { deleted: 2 });
-    assert.deepEqual(await review(pool, ['prune']), { deleted: 0 });
+    await review(ops.remedies, ['dismiss', profile, '--apply']);
+    await assert.rejects(review(ops.remedies, ['dismiss', profile, '--apply']));
+    await pool.query('UPDATE safety_reports SET filed=1000');
+    assert.deepEqual(await review(ops.retention, ['prune', '--apply']), {
+      deleted: 2,
+      unresolved: 1,
+    });
+    assert.deepEqual(await review(ops.retention, ['prune', '--apply']), {
+      deleted: 0,
+      unresolved: 0,
+    });
     assert.equal((await pool.query('SELECT FROM safety_reviews WHERE report IS NULL')).rowCount, 1);
   },
 );

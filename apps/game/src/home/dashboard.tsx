@@ -14,19 +14,30 @@ import {
 } from 'react-native';
 import type { HomeFeed, HomeGame } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
-import { DeleteAccount, PrivacyLink } from '../social/Privacy';
+import { DeleteAccount } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
 import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
-import { Crown } from '../crown';
+import { SymbolIcon } from './system';
+import { Navigation } from './navigation';
+import { Avatar, AvatarPicker, Bounce, type useAvatar } from './avatar';
+import { Cast } from './welcome';
+import { CardFace, Crown } from '../crown';
+import { Extras, QuickPlay } from './shortcuts';
 import { Guide } from '../guide';
 import { Button, SeatPanel, s } from './play';
 import { features, type Feature } from './features';
-import { type Seat, type Target, turns } from './feed';
+import { type Seat, type Target, turns, nextTurn, waitingOn } from './feed';
 import type { useSession } from './use-session';
 
+const shortcuts = ['social', 'daily', 'rewards'] as const;
+
 type Place =
-  'home' | 'profile' | 'delete' | Feature | { circleId: string; seatId?: string; safety?: true };
+  | 'home'
+  | 'profile'
+  | 'delete'
+  | Feature
+  | { circleId: string; seatId?: string; safety?: true; invites?: true };
 
 function Section({ title }: { title: string }) {
   return (
@@ -36,16 +47,51 @@ function Section({ title }: { title: string }) {
   );
 }
 
+// Keep the next turn visible without mounting dozens of offscreen cards.
+function Stack<T>({
+  items,
+  limit,
+  label,
+  children,
+}: {
+  items: readonly T[];
+  limit: number;
+  label: string;
+  children: (item: T) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  if (!items.length) return null;
+  return (
+    <>
+      {(all ? items : items.slice(0, limit)).map(children)}
+      {items.length > limit && (
+        <Pressable
+          accessibilityRole="button"
+          aria-expanded={all}
+          onPress={() => setAll(!all)}
+          style={({ pressed }) => [styles.expand, pressed && styles.pressed]}
+        >
+          <Text style={styles.link}>
+            {all ? `Show fewer ${label} ↑` : `Show all ${items.length} ${label} ↓`}
+          </Text>
+        </Pressable>
+      )}
+    </>
+  );
+}
+
 function Row({
   title,
   detail,
   act,
   quiet = false,
+  art,
 }: {
   title: string;
   detail: string;
   act: () => void;
   quiet?: boolean;
+  art?: ReactNode;
 }) {
   return (
     <Pressable
@@ -57,6 +103,7 @@ function Row({
         pressed && styles.pressed,
       ]}
     >
+      {art}
       <View style={styles.copy}>
         <Text style={[styles.title, quiet && { color: paper }]}>{title}</Text>
         <Text style={quiet ? s.light : s.body}>{detail}</Text>
@@ -75,13 +122,13 @@ function summary(seat: Seat, game: HomeGame) {
     case 'judge':
       return 'Pick a winner';
     case 'choose':
-      return game.inbox.seats.length >= 3 ? 'Pick your next blank' : 'Invite friends';
+      return game.inbox.seats.length >= 3 ? 'Pick your next blank' : 'Waiting for friends';
     case 'expired':
       return 'Deal fresh blanks';
     case 'collect':
       return `${turn.count} of ${turn.total} replies in`;
     case 'sent':
-      return 'Waiting for the verdict';
+      return 'Waiting on the judge';
     case 'passed':
       return 'You passed';
     case 'answer':
@@ -91,8 +138,9 @@ function summary(seat: Seat, game: HomeGame) {
   }
 }
 
-function Spotlight({ target, act }: { target: Target; act: () => void }) {
+function Spotlight({ target, act, reduce }: { target: Target; act: () => void; reduce: boolean }) {
   const { game, seat } = target;
+  const answering = seat.turn.kind === 'answer';
   return (
     <Pressable
       accessibilityRole="button"
@@ -100,14 +148,16 @@ function Spotlight({ target, act }: { target: Target; act: () => void }) {
       style={({ pressed }) => [styles.row, styles.spotlight, pressed && styles.pressed]}
     >
       <View style={styles.copy}>
-        <Text style={s.kicker}>YOU’RE THE JUDGE</Text>
-        <Text style={s.h2}>{summary(seat, game)} →</Text>
+        <Text style={styles.badge}>{answering ? 'YOUR TURN' : 'YOU’RE THE JUDGE'}</Text>
+        <Text style={s.h2}>{answering ? 'Play a card' : summary(seat, game)} →</Text>
         <Text style={s.body}>
-          {game.title}
+          {answering ? `${seat.owner} · ${game.title}` : game.title}
           {seat.turn.kind === 'judge' && ` · ${seat.turn.answers.length} answers`}
         </Text>
       </View>
-      <Crown width={80} />
+      <Bounce reduce={reduce}>
+        {answering ? <CardFace laughing={false} width={80} /> : <Crown width={92} />}
+      </Bounce>
     </Pressable>
   );
 }
@@ -122,11 +172,18 @@ function Arrival({
   onBack?: () => void;
 }) {
   const [drag] = useState(() => new Animated.Value(0));
+  useEffect(() => () => drag.stopAnimation(), [drag]);
   function reset() {
-    Animated.spring(drag, { toValue: 0, speed: 24, bounciness: 0, useNativeDriver: true }).start();
+    if (reduce) drag.setValue(0);
+    else
+      Animated.spring(drag, {
+        toValue: 0,
+        speed: 24,
+        bounciness: 0,
+        useNativeDriver: true,
+      }).start();
   }
-  // Keep the system's left-edge convention. Never intercept vertical scrolling
-  // or commit the action under the finger when a page is dismissed.
+  // Reserve the left edge for iOS back. Swipes only navigate, never send a card.
   const edge =
     Platform.OS === 'ios' && onBack
       ? PanResponder.create({
@@ -155,6 +212,67 @@ function Arrival({
   );
 }
 
+// The table owns horizontal drags on cards. Only the navigation bar
+// may recognize a swipe to the next seat.
+function TurnBar({ advance }: { advance: () => void }) {
+  const swipe =
+    Platform.OS === 'web'
+      ? undefined
+      : PanResponder.create({
+          onMoveShouldSetPanResponderCapture: (_, g) =>
+            g.numberActiveTouches === 1 && g.dx < -16 && -g.dx > Math.abs(g.dy) * 2,
+          onPanResponderRelease: (_, g) => {
+            if (-g.dx > Math.abs(g.dy) * 2 && (g.dx <= -96 || (g.dx < -36 && g.vx < -0.55)))
+              advance();
+          },
+        });
+  return (
+    <View style={styles.bar} {...swipe?.panHandlers}>
+      <View style={styles.dock}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Next turn"
+          onPress={advance}
+          style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
+        >
+          <Text style={styles.link}>Next turn</Text>
+          <SymbolIcon name="arrow.right.circle.fill">
+            <Text style={styles.link}>→</Text>
+          </SymbolIcon>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function Tool({
+  label,
+  symbol,
+  fallback,
+  act,
+}: {
+  label: string;
+  symbol: string;
+  fallback: string;
+  act: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={act}
+      style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
+    >
+      <SymbolIcon name={symbol} size={18}>
+        <Text aria-hidden style={styles.link}>
+          {fallback}
+        </Text>
+      </SymbolIcon>
+      <Text style={styles.link}>{label}</Text>
+    </Pressable>
+  );
+}
+
 function JoinGroup({
   session,
   joined,
@@ -168,6 +286,7 @@ function JoinGroup({
       <TextInput
         style={s.field}
         placeholder="Paste an invite code"
+        editable={!session.busy}
         placeholderTextColor="#54636c"
         accessibilityLabel="Invite code"
         autoCapitalize="none"
@@ -175,8 +294,13 @@ function JoinGroup({
         value={invite}
         onChangeText={setInvite}
       />
+      {!!invite.trim() && !pastedInvite(invite) && (
+        <Text accessibilityLiveRegion="polite" style={s.light}>
+          That doesn’t look like a valid invite link or code.
+        </Text>
+      )}
       <Button
-        title={session.operation === 'join' ? 'Joining…' : 'Join another group →'}
+        title={session.operation === 'join' ? 'Joining…' : 'Join group →'}
         disabled={session.busy || !pastedInvite(invite)}
         act={() => session.join(pastedInvite(invite), joined)}
       />
@@ -190,13 +314,28 @@ export function Dashboard({
   session,
   reduce,
   top,
+  frame,
+  wide,
+  rail,
+  avatar,
 }: {
   feed: HomeFeed;
   token: string;
   session: ReturnType<typeof useSession>;
   reduce: boolean;
   top: () => void;
+  wide: boolean;
+  rail: boolean;
+  frame: (
+    content: ReactNode,
+    dock?: ReactNode,
+    expand?: boolean,
+    header?: ReactNode,
+    side?: boolean,
+  ) => ReactNode;
+  avatar: ReturnType<typeof useAvatar>;
 }) {
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [historyGroup, setHistoryGroup] = useState<string>();
   const [place, setPlace] = useState<Place>('home');
   // Only keep reversible picks for the rounds still present on this page.
@@ -231,7 +370,13 @@ export function Dashboard({
   }, [place, top]);
 
   const { judging, hands, results } = turns(feed.games);
-  const needsFriends = feed.games.some((g) => g.inbox.invite && g.inbox.seats.length < 3);
+  const waiting = waitingOn(feed.games);
+  const ready = [...judging, ...hands];
+  const [first, ...remaining] = ready.filter(({ game }) => !pending.has(game.circleId));
+  const short = feed.games.find(
+    (g) => g.mode === 'friends' && g.inbox.seats.length < 3 && g.inbox.seats[0]?.mine,
+  );
+  const setup = feed.games.find((g) => g.mode === 'friends' && g.inbox.seats.length < 3);
   const game =
     typeof place === 'object' ? feed.games.find((g) => g.circleId === place.circleId) : undefined;
   const seat =
@@ -242,18 +387,84 @@ export function Dashboard({
     typeof place === 'string' && place !== 'home' && place !== 'profile' && place !== 'delete'
       ? features[place]?.Screen
       : undefined;
+  const invites = typeof place === 'object' && place.invites;
   const safety = typeof place === 'object' && place.safety;
   const key =
-    typeof place === 'string' ? place : JSON.stringify([place.circleId, safety || seat?.id]);
+    typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();
   }, [round, top]);
-  return (
+  const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
+  const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
+  const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
+  const dock =
+    place === 'home' ? (
+      <View style={rail ? styles.rail : styles.bar}>
+        <View style={[styles.dock, rail && styles.vertical]}>
+          <Pressable
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              styles.tab,
+              styles.go,
+              rail && styles.sideTab,
+              pressed && styles.pressed,
+            ]}
+            disabled={!!operation}
+            accessibilityLabel={next ? 'Play next' : 'Groups'}
+            onPress={advance ?? (() => navigate('profile'))}
+          >
+            <SymbolIcon name={next ? 'play.fill' : 'person.2.badge.plus.fill'} color={ink}>
+              <Text style={[styles.glyph, { color: ink }]}>{next ? '→' : '+'}</Text>
+            </SymbolIcon>
+            <Text style={styles.tabText}>{next ? 'Play next' : 'Groups'}</Text>
+          </Pressable>
+          {shortcuts.map((id) => {
+            if (!feed.pilot && id !== 'social') return null;
+            const item = features[id];
+            if (!item) return null;
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                accessibilityLabel={item.title}
+                onPress={() => navigate(id)}
+                style={({ pressed }) => [
+                  styles.tab,
+                  rail && styles.sideTab,
+                  pressed && styles.pressed,
+                ]}
+              >
+                {id === 'social' ? (
+                  <View style={{ flexDirection: 'row' }}>
+                    <Avatar id="miso" size={28} />
+                    <View style={{ marginLeft: -5 }}>
+                      <Avatar id="sprout" size={28} />
+                    </View>
+                  </View>
+                ) : (
+                  <SymbolIcon
+                    name={id === 'daily' ? 'sun.max.fill' : 'trophy.fill'}
+                    color={id === 'daily' ? mint : gold}
+                  >
+                    <Text style={[styles.glyph, { color: id === 'daily' ? mint : gold }]}>
+                      {id === 'daily' ? '☀︎' : '★'}
+                    </Text>
+                  </SymbolIcon>
+                )}
+                <Text style={[styles.tabText, { color: paper }]}>
+                  {id === 'social' ? 'Friends' : id === 'daily' ? 'Daily' : 'Rewards'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    ) : game && seat && !safety && !invites && advance ? (
+      <TurnBar advance={advance} />
+    ) : undefined;
+  return frame(
     <Arrival key={key} reduce={reduce} onBack={place !== 'home' && !busy ? back : undefined}>
-      {place !== 'home' && place !== 'daily' && place !== 'shop' && (
-        <Button title="← All games" color={paper} act={back} />
-      )}
       {Screen && (
         <Screen
           initialCircle={historyGroup}
@@ -266,14 +477,30 @@ export function Dashboard({
         />
       )}
       {typeof place === 'object' &&
-        (game && safety ? (
+        (game && invites ? (
+          <View style={[s.seat, { backgroundColor: paper }]}>
+            <Text style={s.h2}>{game.title}</Text>
+            <Text style={s.body}>
+              Share privately with friends. Anyone who joins jumps in on the next blank.
+            </Text>
+            <GroupEditor
+              showCode
+              session={session}
+              id={game.circleId}
+              owner={game.inbox.seats[0]?.mine}
+              invite={game.inbox.invite}
+              back={back}
+            />
+          </View>
+        ) : game && safety ? (
           <GroupControls game={game} session={session} back={back} />
         ) : game && seat ? (
           <>
-            <Section title={`${game.title} · ★ ${game.inbox.stars}`} />
             <SeatPanel
               seat={seat}
               ready={game.inbox.seats.length >= 3}
+              players={game.inbox.seats.length}
+              stars={game.inbox.stars}
               reduce={reduce}
               draft={{
                 pick: drafts.get(draftKey(game, seat)),
@@ -285,9 +512,16 @@ export function Dashboard({
               pending={operation ?? pending.get(game.circleId)}
               play={(move) => play(move, game.circleId)}
             />
-            {game.inbox.seats
-              .filter((s) => s.id !== seat.id)
-              .map((other) => (
+            <Stack
+              items={game.inbox.seats
+                .filter((s) => s.id !== seat.id)
+                .sort(
+                  (a, b) => Number(b.turn.kind === 'answer') - Number(a.turn.kind === 'answer'),
+                )}
+              limit={2}
+              label="turns"
+            >
+              {(other) => (
                 <Row
                   key={other.id}
                   title={other.mine ? 'Your blank' : other.owner}
@@ -295,30 +529,41 @@ export function Dashboard({
                   act={() => openSeat(game, other)}
                   quiet={other.turn.kind !== 'answer' && !other.mine}
                 />
-              ))}
-            {feed.pilot && seat.last && (
-              <Button
-                title="See winning moments"
-                act={() => {
-                  setHistoryGroup(game.circleId);
-                  navigate('highlights');
-                }}
-              />
-            )}
-            {game.mode === 'friends' && (
-              <Button
-                title="Group safety"
-                color={paper}
-                act={() => navigate({ circleId: game.circleId, safety: true })}
-              />
-            )}
-            {!!game.inbox.invite && (
-              <Button title="Profile & invitations" act={() => navigate('profile')} />
-            )}
+              )}
+            </Stack>
+            <View style={styles.tools}>
+              {feed.pilot && seat.last && (
+                <Tool
+                  label="See winning moments"
+                  symbol="crown.fill"
+                  fallback="★"
+                  act={() => {
+                    setHistoryGroup(game.circleId);
+                    navigate('highlights');
+                  }}
+                />
+              )}
+              {game.mode === 'friends' && (
+                <Tool
+                  label="Group safety"
+                  symbol="shield.lefthalf.filled"
+                  fallback="◇"
+                  act={() => navigate({ circleId: game.circleId, safety: true })}
+                />
+              )}
+              {game.mode === 'friends' && game.inbox.seats[0]?.mine && (
+                <Tool
+                  label="Invite friends"
+                  symbol="person.badge.plus"
+                  fallback="+"
+                  act={() => navigate({ circleId: game.circleId, invites: true })}
+                />
+              )}
+            </View>
           </>
         ) : (
           <Text accessibilityLiveRegion="polite" style={s.light}>
-            This round is no longer available. Choose another game.
+            This round wrapped up. Pick another game from your list.
           </Text>
         ))}
       {place === 'delete' && (
@@ -330,218 +575,317 @@ export function Dashboard({
       )}
       {place === 'profile' && (
         <>
-          <Text style={[s.h2, { color: paper }]}>{feed.profile.name}</Text>
-          <Button title="Friends & requests" act={() => navigate('social')} />
-          {feed.pilot && <Button title="Rewards & standings" act={() => navigate('rewards')} />}
-          <JoinGroup session={session} joined={back} />
+          <View style={styles.identity}>
+            <Avatar id={avatar.value} size={58} />
+            <Text accessibilityRole="header" style={[s.h2, { color: paper, flexShrink: 1 }]}>
+              {feed.profile.name}
+            </Text>
+          </View>
+          <AvatarPicker
+            value={avatar.value}
+            choose={avatar.choose}
+            reduce={reduce}
+            disabled={busy}
+          />
+          <Text style={s.light} accessibilityLiveRegion="polite">
+            {avatar.failed
+              ? 'Couldn’t save your avatar. You’ll still see it this visit.'
+              : avatar.serverId === avatar.value
+                ? 'Avatar saved!'
+                : 'Tap save to keep this avatar across your devices.'}
+          </Text>
+          <Button
+            title={savingAvatar ? 'Saving avatar…' : 'Save avatar'}
+            disabled={busy || avatar.serverId === avatar.value}
+            act={async () => {
+              setSavingAvatar(true);
+              try {
+                await session.edit('profile', { avatar: avatar.value }, 'PATCH');
+              } finally {
+                setSavingAvatar(false);
+              }
+            }}
+          />
           <ProfileEditor
-            key={feed.profile.name}
             session={session}
             token={token}
-            name={feed.profile.name}
+            feed={feed}
             back={back}
+            join={<JoinGroup session={session} joined={back} />}
+            openGame={openGame}
+            safety={(circleId) => navigate({ circleId, safety: true })}
+            remove={() => navigate('delete')}
           />
-          <PrivacyLink />
-          <Button
-            title="Delete account"
-            color={paper}
-            disabled={busy}
-            act={() => navigate('delete')}
-          />
-          {!!feed.games.length && <Section title="GROUPS & INVITATIONS" />}
-          {feed.games.map(({ circleId, title, inbox, mode }) => (
-            <View style={[s.seat, { backgroundColor: paper }]} key={circleId}>
-              <Text style={s.h2}>{title}</Text>
-              <Text style={s.body}>
-                {inbox.name} ★ {inbox.stars} · {inbox.seats.length}{' '}
-                {inbox.seats.length === 1 ? 'player' : 'players'}
-              </Text>
-              {!!inbox.invite && (
-                <Text selectable style={s.body}>
-                  Invite code{'\n'}
-                  {inbox.invite}
-                </Text>
-              )}
-              <Button title="Open group →" act={() => openGame(circleId)} />
-              {mode === 'friends' && (
-                <Button
-                  title="Group safety"
-                  color={paper}
-                  act={() => navigate({ circleId, safety: true })}
-                />
-              )}
-              <GroupEditor
-                session={session}
-                id={circleId}
-                owner={inbox.seats[0]?.mine}
-                invite={inbox.invite}
-                back={back}
-              />
-            </View>
-          ))}
-          {feed.games.some((g) => g.inbox.invite) && (
-            <Text style={s.light}>
-              Share invite codes privately. New friends play the next blank.
+        </>
+      )}
+      {place === 'home' && (
+        <>
+          {avatar.failed && (
+            <Text accessibilityRole="alert" style={s.light}>
+              Couldn’t save your avatar. You’ll still see it this visit.
             </Text>
           )}
-        </>
-      )}
-      {place === 'home' && (
-        <>
-          <View style={styles.row}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigate('profile')}
-              style={styles.profile}
-            >
-              <Text style={[styles.title, { color: paper }]}>{feed.profile.name}</Text>
-              <Text style={styles.link}>Profile & invites →</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Refresh games"
-              disabled={busy}
-              onPress={() => refresh(true)}
-              style={styles.row}
-            >
-              <Text style={[styles.link, busy && { opacity: 0.65 }]}>
-                {operation === 'refresh' ? 'Refreshing…' : '↻ Refresh'}
-              </Text>
-            </Pressable>
-          </View>
-          {judging.map(({ game, seat }, index) =>
-            index === 0 ? (
-              <Spotlight
-                key={game.circleId}
-                target={{ game, seat }}
-                act={() => openSeat(game, seat)}
-              />
-            ) : (
-              <Row
-                key={game.circleId}
-                title={summary(seat, game)}
-                detail={game.title}
-                act={() => openSeat(game, seat)}
-              />
-            ),
-          )}
-          {hands.length > 0 && <Section title={`PLAY A CARD · ${hands.length}`} />}
-          {hands.map(({ game, seat }) => (
-            <Row
-              key={JSON.stringify([game.circleId, seat.id])}
-              title={`${seat.owner} · ${game.title}`}
-              detail={summary(seat, game)}
-              act={() => openSeat(game, seat)}
-            />
-          ))}
-          {needsFriends && <Button title="Invite friends →" act={() => navigate('profile')} />}
-          {!judging.length && !hands.length && !needsFriends && (
-            <View style={[s.seat, { backgroundColor: mint }]}>
-              <Text style={s.h2}>{!feed.games.length ? 'No groups yet' : 'All caught up.'}</Text>
-              <Text style={s.body}>
-                {!feed.games.length
-                  ? 'Have a code? Open Profile & invites to join a group.'
-                  : 'Come back when your friends have played.'}
-              </Text>
-            </View>
-          )}
-          {results.length > 0 && <Section title="LAST ROUND" />}
-          {results.map(
-            ({ game, seat }) =>
-              seat.last && (
-                <Row
-                  key={JSON.stringify([game.circleId, seat.id])}
-                  title={`★ ${seat.last.winner} won · ${game.title}`}
-                  detail={seat.last.prompt.replace('____', seat.last.card)}
-                  act={() => openSeat(game, seat)}
+          <View style={wide ? styles.columns : styles.stack}>
+            <View style={[styles.stack, wide && { flex: 1.2 }]}>
+              {first && (
+                <Spotlight
+                  key={draftKey(first.game, first.seat)}
+                  target={first}
+                  reduce={reduce}
+                  act={() => openSeat(first.game, first.seat)}
                 />
-              ),
-          )}
-          {feed.games.length > 0 && <Section title="YOUR GROUPS" />}
-          {feed.games.map((game) => {
-            const mine = game.inbox.seats.find((s) => s.mine);
-            return (
-              <Row
-                quiet
-                key={game.circleId}
-                title={game.title}
-                detail={
-                  pending.has(game.circleId)
-                    ? 'Sending…'
-                    : mine?.turn.kind === 'collect'
-                      ? summary(mine, game)
-                      : `${game.inbox.seats.length} ${game.inbox.seats.length === 1 ? 'player' : 'players'} · ★ ${game.inbox.stars}`
+              )}
+              {remaining.length > 0 && <Section title={`UP NEXT · ${remaining.length}`} />}
+              <Stack items={remaining} limit={3} label="turns">
+                {({ game, seat }) => (
+                  <Row
+                    key={draftKey(game, seat)}
+                    art={
+                      seat.mine ? <Crown width={36} /> : <CardFace laughing={false} width={36} />
+                    }
+                    title={seat.mine ? summary(seat, game) : `${seat.owner} · ${game.title}`}
+                    detail={seat.mine ? game.title : summary(seat, game)}
+                    act={() => openSeat(game, seat)}
+                  />
+                )}
+              </Stack>
+              {!first && pending.size > 0 && (
+                <Text accessibilityLiveRegion="polite" style={s.light}>
+                  Sending…
+                </Text>
+              )}
+              {!first && !pending.size && (
+                <View style={[s.seat, { backgroundColor: mint }]}>
+                  <Cast reduce={reduce} />
+                  <Text style={s.h2}>
+                    {!feed.games.length
+                      ? 'No groups yet'
+                      : short
+                        ? 'Save them a seat'
+                        : setup
+                          ? 'Almost ready'
+                          : 'All caught up'}
+                  </Text>
+                  <Text style={s.body}>
+                    {!feed.games.length
+                      ? 'Start a group with friends or paste an invite code.'
+                      : short
+                        ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}.`
+                        : setup
+                          ? 'Ask the host to invite friends. Play starts with 3 people.'
+                          : 'You’re caught up. Refresh when you come back.'}
+                  </Text>
+                  {!feed.games.length && (
+                    <Button
+                      title="Create or join a group →"
+                      act={() => navigate('profile')}
+                      color={gold}
+                    />
+                  )}
+                  {short && (
+                    <Button
+                      title="Invite friends →"
+                      color={gold}
+                      act={() => navigate({ circleId: short.circleId, invites: true })}
+                    />
+                  )}
+                </View>
+              )}
+              {feed.pilot?.matching && (
+                <QuickPlay bots={!!feed.pilot.bots} open={() => navigate('matching')} />
+              )}
+              {results.length > 0 && <Section title="WINNING LINES" />}
+              <Stack items={results} limit={1} label="wins">
+                {({ game, seat }) =>
+                  seat.last && (
+                    <Row
+                      key={JSON.stringify([game.circleId, seat.id])}
+                      art={<CardFace laughing width={36} />}
+                      title={`★ ${seat.last.winner} won · ${game.title}`}
+                      detail={seat.last.prompt.replace('____', seat.last.card)}
+                      act={() => openSeat(game, seat)}
+                    />
+                  )
                 }
-                act={() => openGame(game.circleId)}
-              />
-            );
-          })}
-          {session.previous && (
-            <Button
-              title="Previous groups"
-              disabled={busy}
-              act={() => {
-                session.page();
-                top();
-              }}
-            />
-          )}
-          {!!feed.nextCursor && (
-            <Button
-              title="More groups →"
-              disabled={busy}
-              act={() => {
-                session.page(feed.nextCursor);
-                top();
-              }}
-            />
-          )}
-          <Section title="MORE TO PLAY & EXPLORE" />
-          {Object.entries(features)
-            .filter(
-              ([id]) =>
-                id === 'social' || (feed.pilot && (id !== 'matching' || feed.pilot.matching)),
-            )
-            .map(
-              ([id, entry]) =>
-                entry && (
-                  <Button key={id} title={entry.title} act={() => navigate(id as Feature)} />
-                ),
-            )}
+              </Stack>
+              {waiting.length > 0 && <Section title="WAITING ON FRIENDS" />}
+              <Stack items={waiting} limit={2} label="updates">
+                {({ game, seat }) => (
+                  <Row
+                    key={draftKey(game, seat)}
+                    quiet
+                    title={`${seat.mine ? 'Your blank' : `${seat.owner}’s blank`} · ${game.title}`}
+                    detail={summary(seat, game)}
+                    act={() => openSeat(game, seat)}
+                  />
+                )}
+              </Stack>
+            </View>
+            <View style={[styles.stack, wide && { flex: 1 }]}>
+              {feed.pilot && <Extras open={navigate} />}
+              {!!feed.games.length && <Section title="YOUR GROUPS" />}
+              {short && !!first && (
+                <Button
+                  title="Invite friends →"
+                  color={gold}
+                  act={() => navigate({ circleId: short.circleId, invites: true })}
+                />
+              )}
+              <Stack items={feed.games} limit={3} label="groups">
+                {(game) => (
+                  <Row
+                    quiet
+                    key={game.circleId}
+                    title={game.title}
+                    detail={
+                      pending.has(game.circleId)
+                        ? 'Sending…'
+                        : `${game.inbox.seats.length} ${game.inbox.seats.length === 1 ? 'player' : 'players'} · ★ ${game.inbox.stars}`
+                    }
+                    act={() => openGame(game.circleId)}
+                  />
+                )}
+              </Stack>
+              {session.previous && (
+                <Button
+                  title="Previous groups"
+                  disabled={busy}
+                  act={() => {
+                    session.page();
+                    top();
+                  }}
+                />
+              )}
+              {!!feed.nextCursor && (
+                <Button
+                  title="More groups →"
+                  disabled={busy}
+                  act={() => {
+                    session.page(feed.nextCursor);
+                    top();
+                  }}
+                />
+              )}
+              {!!feed.games.length && (
+                <Button
+                  title="Create or join a group"
+                  color={paper}
+                  act={() => navigate('profile')}
+                />
+              )}
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={session.soloGame}
+                style={({ pressed }) => [styles.expand, (pressed || busy) && styles.pressed]}
+              >
+                <Text style={styles.link}>
+                  {operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
+                </Text>
+              </Pressable>
+              <Guide />
+            </View>
+          </View>
         </>
       )}
-      {place !== 'home' && place !== 'delete' && !Screen && (
-        <Button
-          title={operation === 'refresh' ? 'Refreshing…' : 'Refresh games'}
-          disabled={busy}
-          act={() => refresh(true)}
-        />
-      )}
-      {place === 'home' && (
-        <>
-          <Button
-            title={operation === 'practice' ? 'Dealing…' : 'Practice with 2 bots →'}
-            act={session.soloGame}
-            disabled={busy}
-            color={gold}
-          />
-          <Guide />
-        </>
-      )}
-    </Arrival>
+    </Arrival>,
+    dock,
+    expand,
+    <Navigation
+      profile={place === 'home' ? { name: feed.profile.name, avatar: avatar.value } : undefined}
+      action={place === 'home' ? () => navigate('profile') : back}
+      title={
+        place === 'profile'
+          ? 'Profile & invites'
+          : game && seat && !invites && !safety
+            ? `${game.title} · ★ ${game.inbox.stars}`
+            : undefined
+      }
+      refresh={!Screen && place !== 'delete' ? () => refresh(true) : undefined}
+      busy={!Screen && place !== 'delete' && busy}
+      refreshing={operation === 'refresh'}
+      wide={wide && expand}
+    />,
+    rail && place === 'home',
   );
 }
 
 const styles = StyleSheet.create({
   stack: { gap: 12 },
-  profile: { flex: 1, minHeight: 48, justifyContent: 'center', gap: 4 },
+  tools: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: 20,
+    justifyContent: 'center',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: '#476070',
+  },
+  tool: {
+    minHeight: 46,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
+    flexGrow: 1,
+  },
+  columns: { flexDirection: 'row', gap: 34 },
+  expand: { minHeight: 46, alignItems: 'center', justifyContent: 'center' },
+  badge: {
+    ...s.kicker,
+    fontSize: 11,
+    borderRadius: 7,
+    color: paper,
+    backgroundColor: ink,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    overflow: 'hidden',
+    alignSelf: 'flex-start',
+  },
+  bar: { backgroundColor: '#203746', borderTopColor: '#476070', borderTopWidth: 1 },
+  dock: {
+    flexDirection: 'row',
+    gap: 4,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 510,
+    alignSelf: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  tab: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  go: { backgroundColor: mint, borderRadius: 16, flex: 1.25 },
+  glyph: { fontSize: 23, fontWeight: '900', lineHeight: 28 },
+  tabText: { fontSize: 13, fontWeight: '900', textAlign: 'center', color: ink },
+  identity: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+  rail: {
+    alignSelf: 'center',
+    width: 78,
+    backgroundColor: '#203746',
+    borderRadius: 26,
+    marginRight: 4,
+    overflow: 'hidden',
+  },
+  vertical: { flexDirection: 'column', paddingHorizontal: 6, gap: 4 },
+  sideTab: { flex: 0, minHeight: 62, width: '100%' },
   section: { color: gold, marginTop: 10 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 10 },
-  spotlight: { backgroundColor: mint, borderRadius: 20, padding: 18 },
+  spotlight: {
+    backgroundColor: mint,
+    borderRadius: 20,
+    padding: 16,
+    borderBottomWidth: 5,
+    borderBottomColor: '#229e81',
+  },
   copy: { flex: 1, gap: 5 },
   title: { fontWeight: '900', color: ink, fontSize: 17 },
   link: { fontWeight: '800', color: mint, fontSize: 15 },
   quiet: { borderBottomColor: '#476070', borderBottomWidth: 1, paddingVertical: 10 },
-  card: { backgroundColor: paper, borderRadius: 16, padding: 14 },
+  card: {
+    backgroundColor: paper,
+    borderRadius: 16,
+    padding: 14,
+    borderBottomWidth: 4,
+    borderBottomColor: '#d9ceba',
+  },
   pressed: { opacity: 0.82, transform: [{ translateY: 2 }] },
 });

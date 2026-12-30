@@ -48,7 +48,7 @@ export function dailyRouter({
     const user = token ? await authenticate(token) : undefined;
     if (!user?.playerId) return c.json({ error: 'Session not found' }, 401);
     if (user.automated !== false || user.practice !== false)
-      return c.json({ error: 'Daily requires a player session' }, 403);
+      return c.json({ error: 'Exit practice to play the Daily Blank.' }, 403);
     c.set('actor', user.playerId);
     await next();
   });

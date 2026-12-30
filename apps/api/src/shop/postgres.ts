@@ -2,6 +2,25 @@ import type { Pool } from 'pg';
 import { products } from './catalog.ts';
 import type { ShopStore, Wallet } from './store.ts';
 
+// One indexed lookup per member and catalog product. Only these two static
+// sources are allowed. No client values become SQL or select their own pack.
+export const productIds = products.map((p) => p.id);
+export function activeProductsSql(source: 'list' | 'circle') {
+  const members =
+    source === 'list'
+      ? 'unnest($1::uuid[])'
+      : "unnest(ARRAY(SELECT (member->>'id')::uuid FROM jsonb_array_elements(c.state->'players') member))";
+  const ids = source === 'list' ? '$2' : '$3';
+  const now = source === 'list' ? '$3' : '$4';
+  return `SELECT DISTINCT product FROM ${members} AS m(player_id)
+         CROSS JOIN unnest(${ids}::text[]) AS p(product)
+         CROSS JOIN LATERAL (
+           SELECT expires_at FROM shop_receipt r WHERE NOT r.refunded
+             AND r.player_id=m.player_id AND r.product=p.product
+           ORDER BY expires_at DESC NULLS FIRST LIMIT 1
+         ) latest WHERE expires_at IS NULL OR expires_at > ${now}`;
+}
+
 export function postgresShop(pool: Pool): ShopStore {
   return {
     async award(playerId, amount, sourceId) {
@@ -31,24 +50,27 @@ export function postgresShop(pool: Pool): ShopStore {
         [playerId, itemId, price],
       );
     },
-    async equip(playerId, itemId) {
+    async equip(playerId, itemId, slot) {
+      const column = { equipped: 'equipped', avatar: 'avatar', cardBack: 'card_back' }[slot];
       const result = await pool.query(
-        `UPDATE shop_wallet SET equipped=$2 WHERE player_id=$1 AND
+        `UPDATE shop_wallet SET ${column}=$3 WHERE player_id=$1 AND
           ($2::text IS NULL OR EXISTS (
             SELECT FROM shop_ledger WHERE player_id=$1 AND kind='purchase' AND source_id=$2
           ))`,
-        [playerId, itemId],
+        [playerId, itemId, itemId?.replace(/^avatar-/, '') ?? null],
       );
       return itemId === null || result.rowCount === 1;
     },
     async wallet(playerId) {
       const result = await pool.query<Wallet>(
-        `SELECT balance, equipped, ARRAY(
+        `SELECT balance, equipped, avatar, card_back AS "cardBack", ARRAY(
            SELECT source_id FROM shop_ledger WHERE player_id=$1 AND kind='purchase' ORDER BY source_id
          ) AS owned FROM shop_wallet WHERE player_id=$1`,
         [playerId],
       );
-      return result.rows[0] ?? { balance: 0, equipped: null, owned: [] };
+      return (
+        result.rows[0] ?? { balance: 0, equipped: null, avatar: null, cardBack: null, owned: [] }
+      );
     },
     async record(provider, r) {
       // Refunded is terminal for this transaction, including out-of-order restores.
@@ -58,23 +80,18 @@ export function postgresShop(pool: Pool): ShopStore {
          ON CONFLICT (provider, transaction_id) DO UPDATE
            SET refunded=shop_receipt.refunded OR excluded.refunded
          WHERE excluded.player_id=shop_receipt.player_id AND excluded.product=shop_receipt.product
-           AND (excluded.refunded OR excluded.expires_at IS NOT DISTINCT FROM shop_receipt.expires_at)`,
+           AND (excluded.refunded OR excluded.expires_at IS NOT DISTINCT FROM shop_receipt.expires_at) RETURNING refunded`,
         [provider, r.transactionId, r.playerId, r.product, r.expiresAt, r.refunded],
       );
-      return result.rowCount === 1;
+      return result.rowCount !== 1 ? 'conflict' : result.rows[0].refunded ? 'revoked' : 'active';
     },
     async activeProducts(players, now) {
       // One index probe per member and product, independent of past renewal count.
-      const result = await pool.query<{ product: string }>(
-        `SELECT DISTINCT product FROM unnest($1::uuid[]) AS m(player_id)
-         CROSS JOIN unnest($2::text[]) AS p(product)
-         CROSS JOIN LATERAL (
-           SELECT expires_at FROM shop_receipt r WHERE NOT r.refunded
-             AND r.player_id=m.player_id AND r.product=p.product
-           ORDER BY expires_at DESC NULLS FIRST LIMIT 1
-         ) latest WHERE expires_at IS NULL OR expires_at > $3`,
-        [players, products.map((p) => p.id), now],
-      );
+      const result = await pool.query<{ product: string }>(activeProductsSql('list'), [
+        players,
+        productIds,
+        now,
+      ]);
       return result.rows.map((r) => r.product);
     },
   };

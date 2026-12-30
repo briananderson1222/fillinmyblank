@@ -35,22 +35,28 @@ for (const name of ['share.png', 'icon.png', 'touch.png'])
   write(name, readFileSync(join(root, name)));
 write('_headers', read('_headers'));
 
-// Keep the private game's disclosures in sync. This site cannot accept recovery codes.
+// Keep the game’s disclosures in sync. This site cannot accept recovery codes.
 const policy = read('../apps/game/public/privacy.html').match(/<h1>[\s\S]*?(?=<\/main>)/)?.[0];
 const deletion = /<a class="action" href="\/\?delete=1">Delete my account<\/a>/;
-const instruction = / Or use the link above in the web tab where you play\./;
+const instruction =
+  /\s+Or\s+use\s+the\s+link\s+above\s+in\s+the\s+web\s+tab\s+where\s+you\s+play\./;
 if (!deletion.test(policy) || !instruction.test(policy)) {
   throw new Error('Review the updated game policy and its deletion flow for this static site.');
 }
 const privacy = policy
-  .replace(deletion, '')
-  .replace(instruction, '')
-  .replace(' or use the developer contact in your app store listing', '')
+  .replace(
+    deletion,
+    '<a class="action" href="https://fillinmyblank.com/?delete=1">Delete my account</a>',
+  )
+  .replace(
+    instruction,
+    ' The link above opens the game. You may need your recovery code in a new tab.',
+  )
   .replace(
     '</h1>',
     `</h1>
     <p>This website has no accounts, cookies or analytics. Demo picks stay in this page and disappear on reload. Hosting services process network requests to deliver the site.</p>
-    <p>The following policy covers the private game. Open your playtest copy of the game to manage your account.</p>`,
+    <p>The following policy covers the game at fillinmyblank.com.</p>`,
   );
 
 const urls = [];
@@ -93,7 +99,7 @@ function page(path, title, description, content) {
 <body>
   <header><div class="wrap"><div>
     <a class="brand" aria-label="Fill in my Blank" href="/">FILL <i>in my</i> BLANK</a>
-    <span class="trial">Private playtest</span>
+    <a class="play" href="https://fillinmyblank.com/">Play now <span aria-hidden="true">→</span></a>
   </div></div></header>
   <main>${content}</main>
   <footer><nav aria-label="Site">
@@ -111,26 +117,26 @@ function page(path, title, description, content) {
 page(
   '/',
   'Fill in my Blank · Play now. Laugh later.',
-  'Try a party card game for friends on different schedules. Pick the funniest reply in a quick demo and learn how the private playtest works.',
+  'A fill-in-the-blank party game for friends on different schedules. Try a round here, then start a game with friends.',
   read('index.html').replace('{{crown}}', read('../docs/design/crown.svg')),
 );
 page(
   '/support/',
-  'Playtest support · Fill in my Blank',
-  'Help for private playtesters with group invites, waiting for replies, guest profile recovery and privacy.',
+  'Game help · Fill in my Blank',
+  'Get help with group invites, waiting for replies, guest profile recovery and privacy.',
   read('support.html'),
 );
 page(
   '/privacy/',
   'Privacy and account deletion · Fill in my Blank',
-  'Learn what the private game saves, what friends can see and how to delete a guest profile or practice game.',
+  'Learn what the game saves, what friends can see and how to delete a guest profile or practice game.',
   `<article>${privacy}</article>`,
 );
 page(
   '/404.html',
   'Page missing · Fill in my Blank',
   'Page missing.',
-  '<article><h1>We drew a blank.</h1><p>This page is missing. <a href="/">Back to the demo</a></p></article>',
+  '<article><h1>We drew a blank.</h1><p>We couldn’t find that page. <a href="/">Back to the demo</a></p></article>',
 );
 write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 write(

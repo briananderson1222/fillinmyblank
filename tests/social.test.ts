@@ -140,6 +140,15 @@ async function journey(dispatch: Dispatch) {
   assert.equal((await send(info, a)).status, 404);
   assert.equal((await read<GroupInfo>(info, c)).owner, true);
   assert.equal((await read<Inbox>('inbox', a)).invite, second.invite);
+  for (const avatar of ['other', '', null, { name: 'sunny' }])
+    assert.equal((await send('profile', a, { avatar }, 'PATCH')).status, 400);
+  assert.equal((await send('profile', solo, { avatar: 'miso' }, 'PATCH')).status, 403);
+  const saved = await read<Profile>('profile', a, { avatar: 'miso' }, 200, 'PATCH');
+  assert.deepEqual(saved, { ...first.profile, requests: true, avatar: 'miso' });
+  await read('profile', a, { requests: false }, 200, 'PATCH');
+  assert.equal((await read<Profile>('profile', a)).avatar, 'miso');
+  assert.equal((await home(a)).profile.avatar, 'miso');
+  assert.equal(JSON.stringify(await home(b)).includes('"avatar"'), false);
   const code = await read<{ code: string }>('profile/recovery', a, {}, 201);
   const attempts = await Promise.all([
     send('sessions/recover', '', code),
@@ -148,7 +157,7 @@ async function journey(dispatch: Dispatch) {
   assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 401]);
   const recovered = (await attempts.find((r) => r.ok)?.json()) as Session;
   assert.equal((await send('home', a)).status, 401);
-  assert.deepEqual((await home(recovered.token)).profile, first.profile);
+  assert.deepEqual((await home(recovered.token)).profile, { ...first.profile, avatar: 'miso' });
   assert.equal((await home(recovered.token)).games[0].circleId, second.circleId);
   assert.equal(
     (await send(`groups/${second.circleId}`, recovered.token, undefined, 'DELETE')).status,
@@ -243,8 +252,23 @@ async function relationships(dispatch: Dispatch) {
   const b = await create('Bee');
   const owner = await home(a);
   const peer = await home(b);
+  const code = async (token: string) =>
+    (await read<{ code: string }>('friends/code', token, {})).code;
+  const aCode = await code(a);
+  const attempt = (code: string) => send('friends', b, { action: 'request', code });
+  assert.equal((await send('friends', a, { action: 'request', code: aCode })).status, 404);
+  const old = await code(b);
+  assert.equal((await send('friends/code', b, undefined, 'DELETE')).status, 204);
+  assert.equal((await send('friends', a, { action: 'request', code: old })).status, 404);
+  assert.equal((await attempt('f'.repeat(20))).status, 404);
+  let bCode = await code(b);
   const act = (token: string, action: string) =>
-    send('friends', token, { action, playerId: token === a ? peer.profile.id : owner.profile.id });
+    action === 'request'
+      ? send('friends', token, { action, code: token === a ? bCode : aCode })
+      : send('friends', token, {
+          action,
+          playerId: token === a ? peer.profile.id : owner.profile.id,
+        });
   const list = async (token: string) => (await read<Contacts>('friends', token)).contacts;
   const profile = await read<Profile>(
     'profile',
@@ -256,12 +280,58 @@ async function relationships(dispatch: Dispatch) {
   assert.deepEqual(profile, { id: peer.profile.id, name: 'Blue', requests: false });
   assert.equal((await act(a, 'request')).status, 404);
   await read('profile', b, { requests: true }, 200, 'PATCH');
+  assert.equal((await act(a, 'request')).status, 404);
+  assert.equal(
+    (await send('friends', a, { action: 'request', playerId: peer.profile.id })).status,
+    400,
+  );
+  bCode = await code(b);
   assert.equal((await act(a, 'request')).status, 204);
   assert.equal((await act(a, 'accept')).status, 409);
   assert.deepEqual(await list(b), [{ ...owner.profile, status: 'incoming' }]);
   assert.equal((await act(b, 'accept')).status, 204);
   assert.deepEqual(await list(a), [{ id: peer.profile.id, name: 'Blue', status: 'friends' }]);
+  const third = await create('New');
+  const erased = await create('Erased');
+  const expired = await code(erased);
+  assert.equal((await send('profile', erased, { confirm: 'DELETE' }, 'DELETE')).status, 204);
+  assert.equal((await attempt(expired)).status, 404);
+  const make = () => read<GroupInfo>('groups', a, { title: 'Rematch', friends: [peer.profile.id] });
+  const invalid = await send('groups', a, {
+    title: 'Invalid',
+    friends: [peer.profile.id, (await home(third)).profile.id],
+  });
+  assert.equal(invalid.status, 404);
+  assert.equal((await home(a)).games.length, 1);
+  const first = await make();
+  const accept = (token: string, offer: string) => send('groups/join', token, { offer });
+  assert.deepEqual((await list(b))[0].invitation, { title: 'Rematch', circleId: first.circleId });
+  assert.equal((await home(b)).games.length, 1);
+  assert.equal((await accept(third, first.circleId)).status, 404);
+  assert.equal(
+    (
+      await send('friends', b, {
+        action: 'decline',
+        playerId: owner.profile.id,
+        offer: first.circleId,
+      })
+    ).status,
+    204,
+  );
+  assert.equal((await accept(b, first.circleId)).status, 404);
+  const second = await make();
+  await read(`groups/${second.circleId}/invite`, a, {}, 200);
+  assert.equal((await accept(b, second.circleId)).status, 404);
+  const thirdGame = await make();
+  const fourth = await make();
+  assert.equal((await accept(b, thirdGame.circleId)).status, 404);
+  const race = await Promise.all([accept(b, fourth.circleId), accept(b, fourth.circleId)]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [201, 404]);
+  assert.equal((await list(b))[0].invitation, undefined);
+  assert.equal((await home(b)).games.find((g) => g.circleId === fourth.circleId)?.inbox.invite, '');
+  const pending = await make();
   assert.equal((await act(a, 'block')).status, 204);
+  assert.equal((await accept(b, pending.circleId)).status, 404);
   assert.deepEqual(await list(a), [{ id: peer.profile.id, name: '', status: 'blocked' }]);
   assert.deepEqual(await list(b), []);
   assert.equal((await act(b, 'request')).status, 404);

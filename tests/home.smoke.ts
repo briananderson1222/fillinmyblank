@@ -52,6 +52,7 @@ async function browserFixture(
   t: TestContext,
   handle: (route: Route, url: URL) => Promise<void>,
   guestToken = 'local',
+  gameOrigin = 'https://fillinmyblank.com',
 ) {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
@@ -73,18 +74,18 @@ async function browserFixture(
           headers: {
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Headers': 'authorization, content-type',
-            'Access-Control-Allow-Methods': 'GET, POST, DELETE',
+            'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE',
           },
         });
       return handle(route, url);
     }
     const path = resolve(root, url.pathname.slice(1) || 'index.html');
-    if (url.origin !== 'https://fillinmyblank.com' || !path.startsWith(root + sep))
-      return route.abort();
+    if (url.origin !== gameOrigin || !path.startsWith(root + sep)) return route.abort();
     return route.fulfill({ path });
   });
-  await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), guestToken);
-  await page.goto('https://fillinmyblank.com/');
+  if (guestToken)
+    await page.addInitScript((token) => sessionStorage.setItem('fimb.guest.v1', token), guestToken);
+  await page.goto(gameOrigin + '/');
   return page;
 }
 
@@ -130,6 +131,8 @@ test('independent circles accept a verdict and a delayed play in reverse order',
   await expect(button(page, /Pick a winner/)).toContainText('Weekend');
   await expect(page.getByText(/private-/)).toHaveCount(0);
   await button(page, /Profile & invites/).click();
+  await expect(page.getByText(/private-one/)).toHaveCount(0);
+  await button(page, /^Manage Book club/).click();
   await expect(page.getByText(/private-one/)).toBeVisible();
   await button(page, /All games/).click();
   await button(page, /Bea · Book club/).click();
@@ -175,6 +178,10 @@ test('paged groups, conflict recovery and session expiry never replay on legacy 
   let ended = false;
   const page = await browserFixture(t, async (route, url) => {
     paths.push(url.pathname);
+    if (url.pathname === '/v1/identity') {
+      expect(route.request().headers().authorization).toBeUndefined();
+      return reply(route, { providers: [] });
+    }
     if (url.pathname === '/v1/home') {
       if (ended) return reply(route, {}, 401);
       if (url.searchParams.get('cursor') === 'next +/=')
@@ -191,22 +198,25 @@ test('paged groups, conflict recovery and session expiry never replay on legacy 
   await button(page, /Send my card/).click();
   await expect(page.getByRole('alert')).toContainText('Round ended');
   await button(page, 'Refresh games').click();
-  await expect(page.getByText(/no longer available/)).toBeVisible();
+  await expect(page.getByText(/wrapped up/)).toBeVisible();
   await button(page, /All games/).click();
   await button(page, /Previous groups/).click();
   await expect(button(page, /Bea · First/)).toBeVisible();
   ended = true;
   await button(page, 'Refresh games').click();
-  await expect(page.getByPlaceholder('Your nickname')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Play with friends/ })).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
-  expect(paths).toEqual([
-    '/v1/home',
-    '/v1/home',
-    '/v1/games/two/moves',
-    '/v1/home',
-    '/v1/home',
-    '/v1/home',
-  ]);
+  await expect
+    .poll(() => paths)
+    .toEqual([
+      '/v1/home',
+      '/v1/home',
+      '/v1/games/two/moves',
+      '/v1/home',
+      '/v1/home',
+      '/v1/home',
+      '/v1/identity',
+    ]);
 });
 
 test('an invitation adds a group to the same profile, without a new session', async (t) => {
@@ -225,13 +235,15 @@ test('an invitation adds a group to the same profile, without a new session', as
     return reply(route, { circleId: second.circleId }, 201);
   });
   await button(page, /Profile & invites/).click();
+  await button(page, 'Join with code').click();
   await page
     .getByPlaceholder('Paste an invite code')
     .fill(' 9188c2ba-79ae-4cf2-8a45-d0dede59f035 ');
-  await button(page, /Join another group/).click();
+  await button(page, /Join group/).click();
   await expect(button(page, /Bea · Second/)).toBeVisible();
   await expect(button(page, /Bea · First/)).toBeVisible();
   await button(page, /Profile & invites/).click();
+  await button(page, /^Manage First/).click();
   await expect(page.getByText(/^Invite code/)).toHaveCount(1);
   expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBe('local');
 });
@@ -287,15 +299,16 @@ test('a real guest judges, plays available groups and returns from practice', as
     const second = await call<Inbox>('inbox', secondToken);
     await create('Eli', second.invite);
     await button(page, /Profile & invites/).click();
+    await button(page, 'Join with code').click();
     await page.getByPlaceholder('Paste an invite code').fill(second.invite);
-    await button(page, /Join another group/).click();
+    await button(page, /Join group/).click();
     await expect(button(page, /Second 3 players/)).toBeVisible();
     await call('moves', secondToken, { kind: 'post', seat: second.seats[0].id, index: 0 });
     await button(page, 'Refresh games').click();
     await button(page, /Dot · Second/).click();
     await page.locator('[aria-pressed]').first().click();
     await button(page, 'Send my card').click();
-    await expect(page.getByText(/Waiting for the verdict/)).toBeVisible();
+    await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
     await button(page, /All games/).click();
     await button(page, /Pick a winner/).click();
   } else {
@@ -363,7 +376,7 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await button(page, /Pick a winner/).click();
   await button(page, 'a marching band').click();
   await button(page, /All games/).click();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await expect(setting('Card sounds')).not.toBeChecked();
   await expect(setting('Haptic taps')).not.toBeChecked();
   expect(effects).toEqual([]);
@@ -374,7 +387,7 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await setting('Always reduce motion').click();
   await page.reload();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   for (const label of ['Card sounds', 'Haptic taps', 'Always reduce motion'])
     await expect(setting(label)).toBeChecked();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
@@ -400,12 +413,12 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   await expect.poll(() => effects.slice(4)).toEqual(['tap 22', 'stamp']);
   await expect(button(page, /Replay reveal/)).toHaveCount(0);
   await button(page, /All games/).click();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await setting('Always reduce motion').click();
   await button(page, /Cal won/).click();
   await button(page, /Replay reveal/).click();
   await button(page, /All games/).click();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await setting('Card sounds').click();
   await setting('Haptic taps').click();
   await button(page, /Cal won/).click();
@@ -447,14 +460,14 @@ test('earned pins stay on the player’s own Rewards page and off anonymous ball
         return route.abort();
     }
   });
-  await button(page, 'Badge shop').click();
+  await button(page, 'Shop').click();
   for (const name of ['Night owl', 'Double take', 'Sunny side up'])
     await expect(button(page, name)).toBeVisible();
   await button(page, 'Sunny side up').click();
   await button(page, 'Buy for 5 coins').click();
   await button(page, 'Equip badge').click();
   await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
-  await button(page, /Back/).click();
+  await button(page, /All games/).click();
   await button(page, 'Rewards & standings').click();
   await expect(page.getByLabel('Equipped badge, Sunny side up')).toBeVisible();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
@@ -477,7 +490,7 @@ test('diagnostics require consent and omit account data, error text and referrer
     sent.push(req.postDataJSON());
     return reply(route, {});
   });
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   const opt = page.getByRole('switch', { name: 'Share app diagnostics' });
   await expect(opt).not.toBeChecked();
   const fault = () =>
@@ -493,10 +506,262 @@ test('diagnostics require consent and omit account data, error text and referrer
   await opt.click();
   await page.evaluate(() => window.dispatchEvent(new Event('unhandledrejection')));
   await page.reload();
-  await button(page, /Game feedback/).click();
+  await button(page, /Settings/).click();
   await expect(opt).not.toBeChecked();
   expect(sent).toEqual([
     { kind: 'started', platform: 'web', build: 0 },
     { kind: 'unhandled', platform: 'web', build: 0 },
   ]);
+});
+
+test('sample is reversible and offline, avatar stays local until an explicit save', async (t) => {
+  const calls: string[] = [];
+  let account: { id: string; name: string; avatar?: string } = { ...profile };
+  let reject = true;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      const req = route.request();
+      calls.push(`${req.method()} ${url.pathname}`);
+      if (url.pathname === '/v1/identity') {
+        expect(req.headers().authorization).toBeUndefined();
+        expect(req.postData()).toBeNull();
+        return route.abort('internetdisconnected');
+      }
+      if (url.pathname === '/v1/sessions') {
+        expect(req.postDataJSON()).toEqual({ name: 'Ari' });
+        return reply(route, { token: 'local' }, 201);
+      }
+      if (url.pathname === '/v1/profile') {
+        expect(req.postDataJSON()).toEqual({ avatar: 'sunny' });
+        if (reject) return reply(route, { error: 'Character not supported.' }, 400);
+        account.avatar = 'sunny';
+        return reply(route, {});
+      }
+      return reply(route, { profile: account, games: [] });
+    },
+    '',
+  );
+  const sample = page.getByText(/^My plus-one is/);
+  await button(page, 'a tiny lawyer').click();
+  await expect(sample).toContainText('a tiny lawyer');
+  await expect(sample.locator('..')).toHaveCSS('transform', 'none');
+  await button(page, 'three raccoons').click();
+  await expect(sample).toContainText('three raccoons');
+  await button(page, 'three raccoons').click();
+  await expect(sample).toContainText('____');
+  await expect(page.getByPlaceholder('Your nickname')).toHaveCount(0);
+  await expect(page.getByPlaceholder('One-time recovery code')).toHaveCount(0);
+  await expect(button(page, 'Retry sign-in options')).toBeVisible();
+  await button(page, /Play with friends/).click();
+  await button(page, 'Miso avatar').click();
+  await page.getByPlaceholder('Your nickname').fill('Ari');
+  await page.getByPlaceholder('Invite code (optional)').fill('invalid');
+  await expect(button(page, /Start a game/)).toBeDisabled();
+  await page.getByPlaceholder('Invite code (optional)').fill('');
+  await expect(button(page, 'Retry sign-in options')).toBeVisible();
+  expect(calls).toEqual(['GET /v1/identity']);
+  await button(page, /Start a game/).click();
+  await expect(page.getByText('No groups yet')).toBeVisible();
+  await page.reload();
+  await button(page, /Profile & invites/).click();
+  await expect(page.getByText('Your avatar · Miso')).toBeVisible();
+  await button(page, 'Sunny avatar').click();
+  expect(calls).toEqual(['GET /v1/identity', 'POST /v1/sessions', 'GET /v1/home', 'GET /v1/home']);
+  await button(page, 'Save avatar').click();
+  await expect(page.getByRole('alert')).toHaveText('Character not supported.');
+  await expect(page.getByText('Your avatar · Sunny')).toBeVisible();
+  reject = false;
+  await button(page, 'Save avatar').click();
+  await expect(page.getByText('Avatar saved!')).toBeVisible();
+  await expect(button(page, 'Save avatar')).toBeDisabled();
+  // A saved profile beats a stale fallback and a new account inherits neither.
+  await page.evaluate(() => sessionStorage.setItem('fimb.avatar.v1.player', 'miso'));
+  await page.reload();
+  await button(page, /Profile & invites/).click();
+  await expect(page.getByText('Your avatar · Sunny')).toBeVisible();
+  account = { id: 'two', name: 'Bea', avatar: 'unknown' };
+  await button(page, 'Refresh games').click();
+  await button(page, /Bea Profile/).click();
+  await expect(page.getByText('Your avatar · Sprout')).toBeVisible();
+  expect(calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(2);
+});
+
+test('one-handed navigation preserves drafts and never submits, even across matching seat ids', async (t) => {
+  const a = game('one', 'Book club', true);
+  const b = game('two', 'Weekend', false);
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    return reply(route, { profile, games: [a, b] });
+  });
+  await expect(page.getByText('1 of 2 replies in')).toBeVisible();
+  await expect(button(page, 'Play next')).toBeInViewport();
+  await button(page, 'Play next').click();
+  await button(page, 'a marching band').click();
+  // Resize a live hand without navigating away, reloading it or submitting it.
+  const back = button(page, 'All games');
+  const pick = button(page, 'a marching band');
+  const title = page.getByRole('heading', { name: 'Pick a winner' });
+  for (const [width, height] of [
+    [466, 678],
+    [951, 669],
+    [669, 951],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(pick).toHaveAttribute('aria-pressed', 'true');
+    await expect(back).toHaveCount(1);
+    const box = await back.boundingBox();
+    expect(box && box.width >= 44 && box.width <= 60 && box.height >= 44).toBe(true);
+    await expect
+      .poll(async () => {
+        const left = await title.boundingBox();
+        const right = await pick.boundingBox();
+        return left && right && left.x + left.width < right.x;
+      })
+      .toBe(width >= 660);
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
+  }
+  await button(page, /Next turn/).click();
+  await expect(page.getByText(/Book club · ★/)).toBeVisible();
+  await button(page, card).click();
+  await button(page, /Next turn/).click();
+  await expect(page.getByText(/Weekend · ★/)).toBeVisible();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'false');
+  await button(page, /Next turn/).click();
+  await expect(button(page, 'a marching band')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, /All games/).click();
+  await page.setViewportSize({ width: 1100, height: 820 });
+  await expect
+    .poll(async () => {
+      const hand = await button(page, /Bea · Book club/).boundingBox();
+      const group = await button(page, /Book club 3 players/).boundingBox();
+      return hand && group && hand.x + hand.width < group.x;
+    })
+    .toBe(true);
+  expect(calls).toEqual(['/v1/home']);
+});
+
+test('a short group can create an invite and a failed device save is visible', async (t) => {
+  const target = game('one', 'Book club', false);
+  target.inbox.invite = '';
+  target.inbox.seats = [
+    { id: 'me', owner: 'Ari', mine: true, turn: { kind: 'choose', prompts: [] } },
+  ];
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/groups/one/invite') {
+      target.inbox.invite = 'new-private-invite';
+      return reply(route, {});
+    }
+    return reply(route, { profile, games: [target] });
+  });
+  await expect(page.getByText(/needs two more players/)).toBeVisible();
+  await button(page, /Invite friends/).click();
+  await button(page, 'Create invite').click();
+  await expect(page.getByText(/new-private-invite/)).toBeVisible();
+  await button(page, /All games/).click();
+  await expect(page.getByText(/new-private-invite/)).toHaveCount(0);
+  await button(page, /Profile & invites/).click();
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('fimb.avatar.')) throw new Error('blocked');
+      set.call(this, key, value);
+    };
+  });
+  await button(page, 'Pipkin avatar').click();
+  await expect(page.getByText(/Couldn’t save your avatar/)).toBeVisible();
+  await expect(page.getByText('Your avatar · Pipkin')).toBeVisible();
+});
+
+test('a practice verdict offers a deliberate path into profile setup after reload', async (t) => {
+  const app = api(new Memory());
+  const page = await browserFixture(
+    t,
+    async (route) => {
+      const req = route.request();
+      const response = await app.request(req.url(), {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() ?? undefined,
+      });
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    },
+    '',
+  );
+  await button(page, /Practice with/).click();
+  const cta = button(page, /Start a group with friends/);
+  await expect(cta).toHaveCount(0);
+  await page.locator('[aria-pressed]').first().click();
+  await button(page, 'Post my blank').click();
+  await page.locator('[aria-pressed]').first().click();
+  await button(page, 'Crown a winner').click();
+  await expect(cta).toBeVisible();
+  await page.reload();
+  await cta.click();
+  await expect(page.getByPlaceholder('Your nickname')).toBeFocused();
+  await expect(page.getByPlaceholder('Your nickname')).toBeInViewport();
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.practice.v1'))).toBeNull();
+});
+
+test('a busy inbox opens more turns without another request', async (t) => {
+  const games = Array.from({ length: 5 }, (_, i) => game(String(i), 'Club ' + i, false));
+  let calls = 0;
+  const page = await browserFixture(t, async (route, url) => {
+    expect(url.pathname).toBe('/v1/home');
+    calls++;
+    return reply(route, { profile, games });
+  });
+  await expect(button(page, /Show all 4 turns/)).toBeVisible();
+  await expect(button(page, /Bea · Club 4/)).toHaveCount(0);
+  await button(page, /Show all 4 turns/).click();
+  await expect(button(page, /Bea · Club 4/)).toBeVisible();
+  await button(page, /Show fewer turns/).click();
+  await expect(button(page, /Bea · Club 4/)).toHaveCount(0);
+  expect(calls).toBe(1);
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+});
+
+test('private game shares and copies just the invite code without its host', async (t) => {
+  const group = game('one', 'Book club', false);
+  const code = '9188c2ba-79ae-4cf2-8a45-d0dede59f035';
+  group.inbox.invite = code;
+  const page = await browserFixture(
+    t,
+    (route) => reply(route, { profile, games: [group] }),
+    'local',
+    'https://pilot.example.org:1234',
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      async value(data: ShareData) {
+        document.body.dataset.shared = JSON.stringify(data);
+      },
+    });
+  });
+  await button(page, /Profile & invites/).click();
+  await button(page, /^Manage Book club/).click();
+  await button(page, 'Share invite code').click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared', JSON.stringify({ text: code }));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', { value: undefined });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        async writeText(value: string) {
+          document.body.dataset.copied = value;
+        },
+      },
+    });
+  });
+  await button(page, /All games/).click();
+  await button(page, /Profile & invites/).click();
+  await button(page, /^Manage Book club/).click();
+  await button(page, 'Copy invite code').click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied', code);
 });

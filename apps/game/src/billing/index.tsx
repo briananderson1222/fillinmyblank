@@ -1,74 +1,110 @@
 import type { BillingAction, BillingOptions, BillingProduct, BillingResult } from '@fimb/contracts';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { ink, mint, paper } from '../card-motion';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { gold, ink, mint, paper } from '../card-motion';
 import { request } from '../client';
-import { native, store } from './store';
+import { gameOrigin } from '../social/game-origin';
+import { CardBack } from '../shop/skins';
+import { hosted, manage, native, prices, store } from './store';
 
 type Props = {
   token: string;
+  mode: 'live' | 'sandbox';
+  owned: string[];
   disabled: boolean;
   run: (action: (current: () => boolean) => Promise<string>) => void;
 };
+const names = {
+  'detour-pack': 'Scenic Detour pack',
+  'winter-pass': 'Winter Pass',
+  club: 'Club membership',
+};
 
-export function Billing({ token, disabled, run }: Props) {
-  const [options, set] = useState<BillingOptions>();
+export function Billing({ token, mode, owned, disabled, run }: Props) {
+  const [settings, set] = useState<{
+    options: BillingOptions;
+    labels: Record<string, string>;
+    controller: AbortController;
+  }>();
   const path = `billing/${store}`;
+  const test = mode === 'sandbox';
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     set(undefined);
     request<BillingOptions>(path, token)
-      .then((value) => {
-        if (active) set(value);
+      .then(async (options) => {
+        if (controller.signal.aborted || (options.mode ?? 'sandbox') !== mode) return;
+        const labels = store === 'play' && test ? {} : await prices(options).catch(() => ({}));
+        if (!controller.signal.aborted) set({ options, labels, controller });
       })
       .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [path, token]);
-  if (!options) return null;
+    return () => controller.abort();
+  }, [path, token, mode, test]);
+  if (!settings) return null;
+  const { options, labels, controller } = settings;
   const send = (action: BillingAction) => request<BillingResult>(path, token, action);
-  function start(product?: BillingProduct) {
-    if (!options) return;
-    const settings = options;
+  function start(product?: BillingProduct | 'manage') {
     run(async (current) => {
-      if (store === 'stripe' && product === 'detour-pack') {
-        const result = await send({ kind: 'checkout', product });
-        if (!('url' in result) || new URL(result.url).origin !== 'https://checkout.stripe.com')
-          throw new Error();
-        if (current()) window.location.assign(result.url);
-        return 'Opening Stripe sandbox…';
+      if (!current() || controller.signal.aborted) return '';
+      // Recheck identity, mode and catalog before presenting a payment sheet after a long visit.
+      if (product && product !== 'manage') {
+        const latest = await request<BillingOptions>(path, token);
+        const before = options.offers.find((o) => o.product === product);
+        const after = latest.offers.find((o) => o.product === product);
+        if (!current() || controller.signal.aborted) return '';
+        if (
+          latest.binding !== options.binding ||
+          latest.appId !== options.appId ||
+          (latest.mode ?? 'sandbox') !== mode ||
+          !before ||
+          !after ||
+          before.sku !== after.sku ||
+          before.endsAt !== after.endsAt
+        )
+          return 'Store details changed. Reopen the shop before you buy.';
+      }
+      if (store === 'stripe' && product) {
+        await hosted(product, send, current);
+        return 'Opening secure checkout…';
+      }
+      if (product === 'manage') {
+        await manage();
+        return 'Manage your membership in your app store settings.';
       }
       let failed = false;
       if (!product) {
-        let cursor: string | undefined;
-        do {
-          const page: BillingResult = await send({ kind: 'restore', cursor });
-          if ('url' in page) throw new Error();
-          if (page.failed) failed = true;
-          cursor = page.next;
-        } while (cursor && current());
+        try {
+          let cursor: string | undefined;
+          do {
+            const page: BillingResult = await send({ kind: 'restore', cursor });
+            if ('url' in page) throw new Error();
+            if (page.failed) failed = true;
+            cursor = page.next;
+          } while (cursor && current());
+        } catch {
+          failed = true;
+        }
       }
       if (store !== 'stripe' && current()) {
         await native(
-          settings,
+          options,
           product,
           async (reference, subscription) => {
             const result = await send({ kind: 'verify', reference, subscription });
             if (!('checked' in result) || !result.checked) throw new Error();
           },
           current,
+          controller.signal,
         );
       }
       return failed
-        ? 'Some purchases couldn’t be checked. Try restoring again.'
-        : 'Checked purchases. Active packs are shown below.';
+        ? 'Couldn’t verify every purchase. Try tapping Restore again.'
+        : 'All caught up! Any active packs are shown below.';
     });
   }
-  function button(label: string, product?: BillingProduct) {
+  function button(label: string, product?: BillingProduct | 'manage') {
     return (
       <Pressable
-        key={label}
         accessibilityRole="button"
         disabled={disabled}
         onPress={() => start(product)}
@@ -78,33 +114,103 @@ export function Billing({ token, disabled, run }: Props) {
       </Pressable>
     );
   }
+  function link(label: string, url: string) {
+    return (
+      <Pressable
+        accessibilityRole="link"
+        style={s.link}
+        onPress={() =>
+          run(async () => {
+            await Linking.openURL(url);
+            return '';
+          })
+        }
+      >
+        <Text style={s.copy}>{label}</Text>
+      </Pressable>
+    );
+  }
   return (
     <View style={s.box}>
       <Text accessibilityRole="header" style={s.title}>
-        Test store · Sandbox only
+        {test ? 'Test store · Sandbox only' : 'Packs for the whole table'}
       </Text>
       <Text style={s.copy}>
-        {store === 'play'
-          ? 'Restore existing Google Play test purchases.'
-          : store === 'stripe'
-            ? 'Use Stripe test cards only. Return to the shop and restore to check your packs.'
-            : 'Use your Apple sandbox account only. Confirm the test price in StoreKit.'}
+        {test
+          ? store === 'play'
+            ? 'Restore existing Google Play test purchases.'
+            : 'Use test payments only.'
+          : 'If anyone in a group owns a pack, everyone at the table gets to play it. The base game stays free, and packs never affect scores.'}
       </Text>
-      {store !== 'play' &&
-        options.offers.map((o) =>
-          button(
-            o.product === 'club' ? 'Test Club subscription' : 'Test Scenic detour pack',
-            o.product,
-          ),
-        )}
-      {button('Restore test purchases')}
+      {!(store === 'play' && test) &&
+        options.offers.map(({ product, sku, endsAt }) => {
+          const price = labels[sku];
+          const active = owned.includes(product);
+          const club = product === 'club';
+          return (
+            <View style={s.card} key={product}>
+              <View style={s.row}>
+                <CardBack id={club ? 'sundae' : endsAt ? 'eclipse' : 'ripple'} />
+                <View style={s.description}>
+                  <Text style={s.name}>{names[product]}</Text>
+                  <Text style={s.detail}>
+                    {club
+                      ? 'Includes Scenic Detour & Snow Day packs. Renews monthly until you cancel in the store where you subscribed.'
+                      : endsAt
+                        ? `Play Snow Day through ${new Date(endsAt).toLocaleString()}. One-time purchase. Doesn’t renew.`
+                        : 'Road trip mishaps and roadside oddities. One-time purchase, yours to keep.'}
+                  </Text>
+                </View>
+              </View>
+              {active ? (
+                <Text style={s.label}>Active ✓</Text>
+              ) : !club && owned.includes('club') ? (
+                <Text style={s.label}>Included with Club</Text>
+              ) : store !== 'stripe' && !price ? (
+                <Text style={s.detail}>Couldn’t load the price. Reopen the shop to try again.</Text>
+              ) : (
+                button(
+                  `${test ? 'Test' : 'Get'} ${names[product]}${price ? ` · ${price}${club ? ' / month' : ''}` : ''}`,
+                  product,
+                )
+              )}
+            </View>
+          );
+        })}
+      {button(test ? 'Restore test purchases' : 'Restore purchases')}
+      {options.offers.some((o) => o.product === 'club') &&
+        (store !== 'stripe' || options.canManage) &&
+        button('Manage membership', 'manage')}
+      {!test && (
+        <View style={s.row}>
+          {link('Privacy policy', `${gameOrigin(process.env.EXPO_PUBLIC_API_URL)}/privacy.html`)}
+          {store === 'apple' &&
+            link(
+              'Terms of use',
+              'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/',
+            )}
+        </View>
+      )}
     </View>
   );
 }
 const s = StyleSheet.create({
   box: { gap: 10, paddingVertical: 12 },
-  title: { fontFamily: 'Slab', fontSize: 18, color: mint },
+  title: { fontFamily: 'Slab', fontSize: 20, color: gold },
   copy: { fontSize: 16, color: paper },
+  card: {
+    gap: 12,
+    backgroundColor: paper,
+    borderRadius: 16,
+    padding: 14,
+    borderBottomWidth: 5,
+    borderColor: '#c8bdab',
+  },
+  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+  description: { flexBasis: 130, flexGrow: 1, gap: 6 },
+  name: { fontFamily: 'Slab', fontSize: 17, color: ink },
+  detail: { color: ink, fontSize: 15 },
+  link: { minHeight: 48, justifyContent: 'center', padding: 5 },
   button: {
     minHeight: 48,
     justifyContent: 'center',

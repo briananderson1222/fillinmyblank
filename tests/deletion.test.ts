@@ -30,7 +30,8 @@ async function fixture(t: TestContext) {
       profile,
       games: [game],
     } = await read<HomeFeed>(token, 'home');
-    return { token, id: profile.id, game };
+    const { code } = await read<{ code: string }>(token, 'friends/code', {});
+    return { token, id: profile.id, game, code };
   }
   function enable(ids: string[]) {
     app = pilot(
@@ -150,7 +151,7 @@ test(
     assert.equal((await call(a.token, 'profile', { name: 'Renamed' }, 'PATCH')).status, 200);
     assert.equal((await call(c.token, 'friends', { action: 'block', playerId: b.id })).status, 204);
     assert.equal(
-      (await call(a.token, 'friends', { action: 'request', playerId: judge.id })).status,
+      (await call(a.token, 'friends', { action: 'request', code: judge.code })).status,
       204,
     );
     enable([a.id, b.id, judge.id]);
@@ -239,10 +240,7 @@ test(
     );
     await assert.rejects(shop.award(a.id, 5, 'late'), { status: 403 });
     assert.deepEqual(await rewards.profile(b.id, clock()), peerBefore);
-    assert.equal(
-      (await call(b.token, 'friends', { action: 'request', playerId: c.id })).status,
-      404,
-    );
+    assert.equal((await call(b.token, 'friends', { action: 'request', code: c.code })).status, 404);
     const after = await read<Inbox>(judge.token, 'inbox');
     assert.equal(after.seats[0].last?.winner, 'Deleted player');
     const { rounds } = await read<{ rounds: Highlight[] }>(judge.token, history);
