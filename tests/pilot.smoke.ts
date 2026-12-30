@@ -167,7 +167,9 @@ test(
     await button(guest, 'Create recovery code').click();
     const code = await guest.getByText(/^[a-f0-9-]{72}$/).innerText();
     const restored = await open();
-    await button(restored, 'Have a recovery code?').click();
+    await expect(button(restored, 'Recover guest profile')).toHaveCount(0);
+    await button(restored, 'Settings').click();
+    await button(restored, 'Recover guest profile').click();
     await restored.getByPlaceholder('One-time recovery code').fill(code);
     await button(restored, 'Recover profile').click();
     await expect(button(restored, /Cloud Profile/)).toBeVisible();

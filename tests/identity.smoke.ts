@@ -72,13 +72,22 @@ for (const blocked of [true, false])
         const button = (name: string | RegExp) =>
           page.getByRole('button', { name, exact: typeof name === 'string' });
         await page.goto(settings.IDENTITY_WEB_ORIGIN);
+        await expect(button(/recover/i)).toHaveCount(0);
         const signIn = button('Sign in with ' + provider);
         for (const width of [320, 800]) {
           await page.setViewportSize({ width, height: 700 });
+          const apple = button('Sign in with Apple');
+          const google = button('Sign in with Google');
+          await expect(google).toBeVisible();
+          const a = await apple.boundingBox();
+          const g = await google.boundingBox();
+          expect(a && g && a.x + a.width + 6 <= g.x && a.y === g.y).toBe(true);
+          expect(a?.width).toBe(48);
+          expect(g?.width).toBe(48);
           for (const name of [
             /Play with friends/,
             /Practice with 4 bots/,
-            /Have a recovery code/,
+            /Settings/,
             /Sign in with Apple$/,
             /Sign in with Google$/,
           ]) {
@@ -109,7 +118,7 @@ for (const blocked of [true, false])
               .toBeGreaterThan(0);
             const box = await control.boundingBox();
             expect(box?.height).toBe(48);
-            expect(box?.width).toBeLessThanOrEqual(216);
+            expect(box?.width).toBe(48);
             boxes.push(box?.width);
           }
           expect(boxes[0]).toBe(boxes[1]);

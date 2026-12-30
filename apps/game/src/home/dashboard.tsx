@@ -681,11 +681,7 @@ export function Dashboard({
                           : 'You’re caught up. Refresh when you come back.'}
                   </Text>
                   {!feed.games.length && (
-                    <Button
-                      title="Create or join →"
-                      act={() => navigate('profile')}
-                      color={gold}
-                    />
+                    <Button title="Create or join →" act={() => navigate('profile')} color={gold} />
                   )}
                   {short && (
                     <Button

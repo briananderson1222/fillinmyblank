@@ -66,7 +66,7 @@ export function FeedbackSettings() {
   );
 }
 
-export function Guide() {
+export function Guide({ recover, busy }: { recover?: () => void; busy?: boolean }) {
   const [panel, show] = useState<'guide' | 'settings'>();
   useDismissOnBack(!!panel, () => show(undefined));
   const open = panel === 'guide';
@@ -91,7 +91,19 @@ export function Guide() {
           act={() => show(settings ? undefined : 'settings')}
         />
       </View>
-      {settings && <FeedbackSettings />}
+      {settings && (
+        <>
+          {recover && (
+            <Tool
+              label="Recover guest profile"
+              symbol="key.horizontal"
+              act={recover}
+              disabled={busy}
+            />
+          )}
+          <FeedbackSettings />
+        </>
+      )}
       {open && (
         <View style={s.panel}>
           <Text style={s.title}>Everyone gets to judge</Text>

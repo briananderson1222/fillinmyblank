@@ -2,9 +2,7 @@ import { Image, Platform, Pressable, type ImageSourcePropType } from 'react-nati
 
 export type Action = { act: () => void; disabled: boolean };
 
-// Keep the complete provider artwork at its published aspect ratio, including clear space.
-export const providerWidth = Platform.OS === 'ios' ? 48 * (188 / 44) : 216;
-export function ProviderButton({
+function ProviderButton({
   act,
   disabled,
   label,
@@ -14,24 +12,36 @@ export function ProviderButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={act}
       style={({ pressed }) => ({
-        alignSelf: 'center',
-        width: providerWidth,
-        maxWidth: '100%',
+        width: 48,
         height: 48,
+        alignItems: 'center',
+        justifyContent: 'center',
         opacity: pressed || disabled ? 0.6 : 1,
       })}
     >
+      {/* Apple specifies 44 pt for logo-only PNGs. Keep equal artwork and larger touch areas. */}
       <Image
         accessible={false}
         aria-hidden
         resizeMode="contain"
         source={source}
-        style={{ width: '100%', height: '100%' }}
+        style={{ width: 44, height: 44 }}
       />
     </Pressable>
+  );
+}
+
+export function AppleIcon(props: Action) {
+  return (
+    <ProviderButton
+      {...props}
+      label="Sign in with Apple"
+      source={require('../../assets/apple-signin.png')}
+    />
   );
 }
 

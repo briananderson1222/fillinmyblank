@@ -101,10 +101,15 @@ function Methods({
         </>
       )}
       <View style={{ alignItems: 'center', gap: 8 }}>
-        {providers.includes('apple') && <Apple act={() => act('apple')} disabled={session.busy} />}
-        {providers.includes('google') && (
-          <Google act={() => act('google')} disabled={session.busy} />
-        )}
+        {!link && <Text style={[s.light, { fontWeight: '700' }]}>Sign in</Text>}
+        <View style={[s.actionRow, { columnGap: 12 }]}>
+          {providers.includes('apple') && (
+            <Apple act={() => act('apple')} disabled={session.busy} />
+          )}
+          {providers.includes('google') && (
+            <Google act={() => act('google')} disabled={session.busy} />
+          )}
+        </View>
         {!link && !returnOnly && (
           <Text style={[s.light, { textAlign: 'center', color: '#c4dadb', fontSize: 14 }]}>
             New here? We’ll create your profile.

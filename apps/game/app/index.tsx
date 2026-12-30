@@ -280,7 +280,9 @@ export default function Home() {
                 Fill your friends’ blanks. Judge the funniest reply to yours.
               </Text>
             )}
-            <SignIn session={session} returnOnly={deleting} invite={joining || undefined} />
+            {(intro || pending || deleting) && (
+              <SignIn session={session} returnOnly={deleting} invite={joining || undefined} />
+            )}
             {intro && (
               <>
                 <View style={s.actionRow}>
@@ -343,7 +345,7 @@ export default function Home() {
                 />
               </>
             )}
-            {deleting || step === 'recover' ? (
+            {(deleting || step === 'recover') && (
               <>
                 <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
                   Recover profile
@@ -366,16 +368,8 @@ export default function Home() {
                   act={() => session.recover(code.trim())}
                 />
               </>
-            ) : (
-              <Tool
-                label="Have a recovery code?"
-                symbol="key.horizontal"
-                color="#c4dadb"
-                disabled={busy}
-                act={() => changeStep('recover')}
-              />
             )}
-            {intro && <Guide />}
+            {intro && <Guide recover={() => changeStep('recover')} busy={busy} />}
             <PrivacyLink compact />
           </View>
         </View>
