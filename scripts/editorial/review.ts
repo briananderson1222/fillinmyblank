@@ -63,12 +63,7 @@ export function validateRelease(input: unknown, now: number, base?: unknown) {
   return next;
 }
 
-export function preview(input: unknown, id: string, current: DailyPack[], now: number) {
-  const draft = dailyCalendar.parse(input).find((pack) => pack.id === id);
-  if (draft?.release.status !== 'draft' || end(draft) <= now)
-    throw new Error('Choose an unexpired draft');
-  validatePacks(dailyCalendar.parse([...current, draft]));
-  checkCopy(draft);
+export function pairings(draft: DailyPack, current: DailyPack[]) {
   // Check fresh/fresh combinations too, including other packs with overlapping windows.
   const pair = (left: DailyPack, right: DailyPack) =>
     left.prompts.flatMap((prompt) => right.answers.map((card) => prompt.replace('____', card)));
@@ -89,6 +84,16 @@ export function preview(input: unknown, id: string, current: DailyPack[], now: n
       for (const answer of challenge.answers) daily.push(prompt.replace('____', answer));
     for (const answer of draft.answers) daily.push(challenge.prompt.replace('____', answer));
   }
+  return { sentences, daily };
+}
+
+export function preview(input: unknown, id: string, current: DailyPack[], now: number) {
+  const draft = dailyCalendar.parse(input).find((pack) => pack.id === id);
+  if (draft?.release.status !== 'draft' || end(draft) <= now)
+    throw new Error('Choose an unexpired draft');
+  validatePacks(dailyCalendar.parse([...current, draft]));
+  checkCopy(draft);
+  const { sentences, daily } = pairings(draft, current);
   if ([...daily, ...sentences].some((s) => !safeLabel(s)))
     throw new Error('Flagged pairing requires revision');
   const digest = createHash('sha256')

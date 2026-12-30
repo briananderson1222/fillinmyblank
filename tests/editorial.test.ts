@@ -258,7 +258,21 @@ test('studio limits access to local draft previews and rechecks the file, time a
   const { draft, daily, sentences } = preview([first], first.id, [], now);
   const result = await post({ ...input, release: approved[0].release, expiresAt: 0 });
   assert.equal(result.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await result.json(), { draft, daily, sentences });
+  const body = await result.json();
+  const joinParts = (parts: string[]) => parts.join('');
+  assert.deepEqual(body.draft, draft);
+  assert.deepEqual(body.daily.map(joinParts), daily);
+  assert.deepEqual(body.sentences.map(joinParts), sentences);
+  const repeat = await post({
+    ...input,
+    prompts: ['I brought a brass kazoo and found ____.'],
+    answers: ['a brass kazoo'],
+  });
+  assert.deepEqual((await repeat.json()).sentences.at(-1), [
+    'I brought a brass kazoo and found ',
+    'a brass kazoo',
+    '.',
+  ]);
   for (const change of [
     { answers: [answers[0]] },
     { prompts: ['No blank here.'] },

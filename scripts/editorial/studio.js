@@ -25,7 +25,12 @@ function list(id, values) {
   $(id).replaceChildren(
     ...values.map((value) => {
       const item = document.createElement('li');
-      item.textContent = value;
+      if (Array.isArray(value)) {
+        const [before, answer, after] = value;
+        const mark = document.createElement('mark');
+        mark.textContent = answer;
+        item.append(before, mark, after);
+      } else item.textContent = value;
       return item;
     }),
   );
@@ -53,6 +58,14 @@ function controls() {
   $('pass').disabled = $('revise').disabled = changed || !reason();
   $('shortlist').disabled = !!desk.pending || !reviewed() || !reason();
   $('download').disabled = !desk.pending;
+  if (!checked) return;
+  const version = `v${desk.versions.indexOf(selected) + 1}`;
+  $('previewVersion').textContent = version;
+  let next = `Check both items to shortlist ${version}.`;
+  if (desk.pending) next = `${version} shortlisted · Pending human review`;
+  else if (!reason()) next = `Add a reason above to shortlist ${version}.`;
+  else if (reviewed()) next = `Ready to shortlist ${version}.`;
+  $('next').textContent = next;
 }
 
 function closeRequest() {
@@ -68,6 +81,7 @@ function invalidate() {
   desk.invalidate();
   checked = undefined;
   for (const c of checks) c.checked = false;
+  $('previewVersion').textContent = $('next').textContent = '';
   $('pairings').hidden = true;
   $('status').textContent = '';
   controls();
@@ -101,9 +115,12 @@ async function review(action) {
       record('shortlist');
     } else {
       checked = next;
+      $('dailyCount').textContent = `(${next.daily.length})`;
+      $('otherCount').textContent = `(${next.sentences.length})`;
       list('daily', next.daily);
       list('sentences', next.sentences);
       $('pairings').hidden = false;
+      $('daily').scrollTop = $('sentences').scrollTop = 0;
       controls();
     }
   } catch (error) {
@@ -140,9 +157,14 @@ function showVersions(index) {
       const label = v.parent
         ? `${v.generated ? 'On-device AI · ' : ''}From v${v.parent} · ${v.reason}`
         : 'Source';
-      button.textContent = `v${i + 1} · ${label}\n${wording(v.copy)}`;
+      const heading = document.createElement('strong');
+      heading.textContent = `v${i + 1} · ${label}`;
+      button.append(heading, `\n${wording(v.copy)}`);
       button.onclick = () => {
-        if (canLeave()) choose(i);
+        if (canLeave()) {
+          choose(i);
+          $('versions').children[i].focus({ preventScroll: true });
+        }
       };
       return button;
     }),
@@ -179,7 +201,7 @@ function record(action) {
     for (const c of checks) c.checked = false;
   }
   if (checked) generation++;
-  $('status').textContent = decisions[action];
+  $('status').textContent = action === 'shortlist' ? '' : decisions[action];
   controls();
 }
 
@@ -280,7 +302,7 @@ $('generate').onclick = async () => {
     const index = desk.versions.length - 1;
     showVersions(desk.versions.indexOf(selected));
     $('versions').scrollTop = $('versions').children[index].offsetTop;
-    result.textContent = `Added v${index + 1}. Select it under Compare versions to review the pairings.`;
+    result.textContent = `Added v${index + 1}. Select it under Versions to review the pairings.`;
   } catch {
     if (running === task)
       result.textContent = 'Could not generate a valid alternative. Try again or revise by hand.';
@@ -324,7 +346,8 @@ try {
     const key = [source.eventDate, source.locale, source.sourceUrl].join(' · ');
     if (!events.has(key)) {
       events.set(key, new Drafts(key));
-      $('events').add(new Option(`${source.eventDate} · ${source.locale} · ${source.id}`, key));
+      const event = source.id.replace(`-${source.eventDate}`, '');
+      $('events').add(new Option(`${source.eventDate} · ${source.locale} · ${event}`, key));
     }
     events.get(key).add(source, { prompts: source.prompts, answers: source.answers });
   }

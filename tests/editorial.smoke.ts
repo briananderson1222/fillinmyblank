@@ -43,16 +43,23 @@ test('Daily staff compare, revise and hand off exactly one current draft', async
   await expect(versions).toHaveCount(2);
   await expect(page.locator('#events option')).toHaveCount(2);
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await expect(page.getByRole('heading', { name: '1 Compare' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '2 Preview v1' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '3 Review' })).toBeVisible();
   await el('brief').fill('Keep the joke short');
   await versions.first().click();
   await el('reason').fill('Too familiar');
   await el('pass').click();
-  await versions.last().click();
+  await versions.last().press('Enter');
+  await expect(versions.last()).toBeFocused();
+  await expect(el('previewVersion')).toHaveText('v2');
   await el('reason').fill('Give the sun a job');
   await el('revise').click();
   await expect(el('direction')).toHaveValue(/Keep the joke short[\s\S]*Give the sun a job/);
   const prompts = ['The sun called in sick and sent ____ instead.'];
   await el('prompts').fill(prompts[0]);
+  await expect(el('previewVersion')).toBeEmpty();
+  await expect(el('pairings')).toBeHidden();
   await versions.first().click();
   await expect(el('prompts')).toHaveValue(prompts[0]);
   await el('reason').fill('Use a substitute');
@@ -63,16 +70,39 @@ test('Daily staff compare, revise and hand off exactly one current draft', async
   const expected = preview([candidate], sibling.id, [], now);
   await expect(page.locator('#daily li')).toHaveText(expected.daily);
   await expect(page.locator('#sentences li')).toHaveText(expected.sentences);
+  await expect(el('previewVersion')).toHaveText('v3');
+  await expect(page.locator('#daily mark')).toHaveCount(expected.daily.length);
+  await expect(page.locator('#sentences mark')).toHaveCount(expected.sentences.length);
+  await expect(page.locator('#sentences mark').last()).toHaveText(sibling.answers[0]);
+  await expect(el('next')).toContainText('Add a reason');
+  await page.locator('#pairings summary').first().press('Tab');
+  await expect(el('daily')).toBeFocused();
+  await el('daily').press('End');
+  await expect.poll(() => el('daily').evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
   const shortlist = async () => {
     await el('reason').fill('Reads cleanly with the fallback answers');
     await page.getByRole('checkbox').first().check();
     await page.getByRole('checkbox').last().check();
+    await expect(el('next')).toHaveText('Ready to shortlist v3.');
     await el('shortlist').click();
+    await expect(el('next')).toContainText('v3 shortlisted · Pending human review');
     await expect(el('download')).toBeEnabled();
   };
   await expect(el('shortlist')).toBeDisabled();
   await shortlist();
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  if (process.env.DAILY_GUIDANCE_DIR) {
+    await el('daily').evaluate((list) => {
+      list.scrollTop = 0;
+    });
+    await page.screenshot({
+      path: join(process.env.DAILY_GUIDANCE_DIR, 'phone.png'),
+      fullPage: true,
+    });
+  }
   await el('events').selectOption({ index: 1 });
+  await expect(el('previewVersion')).toHaveText('v1');
+  await expect(el('next')).not.toContainText('shortlisted');
   await expect(versions).toHaveCount(1);
   await expect(el('download')).toBeDisabled();
   await el('events').selectOption({ index: 0 });
@@ -103,6 +133,8 @@ test('Daily staff compare, revise and hand off exactly one current draft', async
   writeFileSync(calendar, JSON.stringify(approve([other], other.id, [], now, 'staff', digest)));
   await el('download').click();
   await expect(el('status')).toContainText('Pairings changed');
+  await expect(el('next')).toBeEmpty();
+  await expect(el('pairings')).toBeHidden();
   await expect(el('download')).toBeDisabled();
   await versions.last().click();
   await shortlist();
@@ -199,8 +231,14 @@ test('only explicit local rewrites add validated, unselected alternatives', asyn
   await expect(page.locator('#daily li')).toHaveText(expected.daily);
   await expect(page.locator('#sentences li')).toHaveText(expected.sentences);
   await expect(el('include')).not.toBeChecked();
-  await el('reason').fill('Reads cleanly');
+  await el('reason').fill('The joke works with every fallback answer.');
   for (const check of await page.locator('#pairings input').all()) await check.check();
+  await expect(el('next')).toHaveText('Ready to shortlist v2.');
+  if (process.env.DAILY_GUIDANCE_DIR)
+    await page.screenshot({
+      path: join(process.env.DAILY_GUIDANCE_DIR, 'desktop.png'),
+      fullPage: true,
+    });
   await el('shortlist').click();
   const downloading = page.waitForEvent('download');
   await el('download').click();

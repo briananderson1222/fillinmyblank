@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
 import { dailyCalendar } from '@fimb/contracts';
 import { validatePacks } from '../../apps/api/src/daily/calendar.ts';
-import { preview, validateRelease } from './review.ts';
+import { pairings, preview, validateRelease } from './review.ts';
 
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 
@@ -17,6 +17,17 @@ function sources(file: string) {
     validatePacks([draft]);
   }
   return drafts;
+}
+
+// Every pairing uses at least one draft card. Mark its blank or answer in a
+// second pass so repeated words cannot move the highlight. NUL is not legal
+// card text. Two adjacent markers occur when both cards come from the draft.
+function parts(lines: string[], marked: string[]) {
+  return lines.map((line, i) => {
+    const split = marked[i].split(/\0+/);
+    if (split.length !== 3 || split.join('') !== line) throw new Error('Preview mismatch');
+    return split;
+  });
 }
 
 // This process can read two operator-selected files. It has no save or approval route.
@@ -72,7 +83,21 @@ export async function openStudio(file: string, calendar: string, clock = Date.no
       const current = validateRelease(read(calendar), now);
       const candidate = { ...original, prompts: input.prompts, answers: input.answers };
       const { draft, daily, sentences } = preview([candidate], original.id, current, now);
-      res.end(JSON.stringify({ draft, daily, sentences }));
+      const marked = pairings(
+        {
+          ...draft,
+          prompts: draft.prompts.map((text) => text.replace('____', '\0____\0')),
+          answers: draft.answers.map((text) => `\0${text}\0`),
+        },
+        current,
+      );
+      res.end(
+        JSON.stringify({
+          draft,
+          daily: parts(daily, marked.daily),
+          sentences: parts(sentences, marked.sentences),
+        }),
+      );
     } catch (error) {
       const message =
         error instanceof Error && error.name === 'Error'

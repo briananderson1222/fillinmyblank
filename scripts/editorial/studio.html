@@ -18,13 +18,16 @@
     <p id="error" role="alert"></p>
     <main hidden>
       <section>
-        <h2>Brief</h2>
+        <h2><span class="step">1</span> Compare</h2>
         <p id="guidance">
           Write for friends playing in English. Make the joke work without the headline. Keep
           uncertain claims out. Avoid private people, tragedy and allegations.
         </p>
-        <p id="source"></p>
-        <p id="window"></p>
+        <div class="evidence">
+          <strong>Verify the source</strong>
+          <p id="source"></p>
+          <p id="window"></p>
+        </div>
         <label
           >Direction and open questions
           <textarea
@@ -40,21 +43,18 @@
           <label><input type="checkbox" id="include" /> Include in this revision brief</label>
           <button type="button" id="forget">Remove example</button>
         </div>
-        <h2>Compare versions</h2>
+        <h3>Versions</h3>
         <div id="versions"></div>
         <div class="actions">
           <button type="button" id="keep">Save selected version as example</button>
         </div>
-        <h2>Decision log</h2>
+        <h3>Decision log</h3>
         <ol id="log"></ol>
         <small>Only this tab keeps your work. Reloading clears the session.</small>
       </section>
       <section>
-        <h2 id="title">Selected version</h2>
-        <p>
-          Write or paste one alternative at a time, including AI suggestions. Use public copy only.
-          Keep player data and house cards out.
-        </p>
+        <h2 id="title" aria-live="polite">Selected version</h2>
+        <p>Write or paste public copy only. Keep player data and house cards out.</p>
         <label>Prompts · one ____ per line<textarea id="prompts" rows="2"></textarea></label>
         <label>Answers · one per line<textarea id="answers" rows="2"></textarea></label>
         <label>Feedback or reason<input id="reason" maxlength="240" /></label>
@@ -74,29 +74,32 @@
           <p id="result" role="status"></p>
           <textarea aria-label="Revision brief" id="direction" rows="6" readonly></textarea>
         </div>
-        <h2>Read aloud</h2>
-        <p id="status" role="status"></p>
+        <h2 class="stage"><span class="step">2</span> Preview <span id="previewVersion"></span></h2>
         <div id="pairings" hidden>
+          <p>Read aloud with each <mark>inserted answer</mark>.</p>
           <details open>
-            <summary>Daily fallback pool</summary>
-            <ol id="daily"></ol>
+            <summary>Daily fallback pool <span id="dailyCount"></span></summary>
+            <ol id="daily" aria-label="Daily fallback pairings"></ol>
           </details>
           <details>
-            <summary>Ten per card and all fresh combinations</summary>
-            <ol id="sentences"></ol>
+            <summary>Ten per card and all fresh combinations <span id="otherCount"></span></summary>
+            <ol id="sentences" aria-label="Additional pairings"></ol>
           </details>
+          <h2 class="stage"><span class="step">3</span> Review</h2>
           <label><input type="checkbox" /> I verified the source, date and locale.</label>
           <label
             ><input type="checkbox" /> I checked all pairings for grammar, humor and safety.</label
           >
+          <div id="handoff">
+            <strong id="next" role="status"></strong>
+            <div class="actions">
+              <button type="button" id="shortlist">Shortlist</button>
+              <button type="button" id="download">Download pending draft</button>
+            </div>
+            <small>Download one draft for CLI review. Approval is a separate step.</small>
+          </div>
         </div>
-        <div class="actions">
-          <button type="button" id="shortlist">Shortlist</button>
-          <button type="button" id="download">Download pending draft</button>
-        </div>
-        <small
-          >Continue with CLI preview and human approval. Nothing here schedules a release.</small
-        >
+        <p id="status" role="status"></p>
       </section>
     </main>
   </body>
