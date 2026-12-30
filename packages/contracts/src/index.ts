@@ -39,3 +39,9 @@ export interface Session {
   token: string;
 }
 export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+export {
+  notificationPreferences,
+  type NotificationPreferences,
+  type ActivityItem,
+  type ActivityFeed,
+} from './activity';

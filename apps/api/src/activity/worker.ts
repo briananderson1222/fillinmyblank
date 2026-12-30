@@ -1,0 +1,251 @@
+import type { Pool } from 'pg';
+import type { GameEvent } from '../events.ts';
+import { activityKey } from './events.ts';
+
+type Channel = 'reminder' | 'digest';
+type Recap = 'won' | 'reaction_received' | 'daily_completed';
+export interface Candidate {
+  key: string;
+  player: string;
+  circle: string | null;
+  round: string;
+  channel: Channel;
+  items: { kind: Recap; circle: string | null }[];
+}
+interface Claim extends Candidate {
+  lease: number;
+  attempts: number;
+}
+type Notice = { channel: 'reminder' } | { channel: 'digest'; totals: Record<Recap, number> };
+function notice(job: Candidate): Notice {
+  if (job.channel === 'reminder') return { channel: 'reminder' };
+  const totals = { won: 0, reaction_received: 0, daily_completed: 0 };
+  for (const item of job.items) totals[item.kind]++;
+  return { channel: 'digest', totals };
+}
+
+// Intentionally no provider, address, token, player identity or message body.
+export class TestSink {
+  readonly received = new Map<string, Notice>();
+  async send({ key, ...payload }: Notice & { key: string }) {
+    if (!this.received.has(key)) this.received.set(key, payload);
+  }
+}
+
+const minute = 60_000;
+const maxAttempts = 4;
+
+// Resolve once per batch using live membership, blocks and pending turn state.
+// Return only allowed job keys. Missing or stale turns fail closed.
+export type CheckActivity = (jobs: readonly Candidate[]) => Promise<ReadonlySet<string>>;
+
+interface Access {
+  player: string;
+  circle: string | null;
+  pendingRounds: readonly string[];
+}
+
+// Resolve active, unblocked human memberships in one lookup. A null circle
+// means the active player's own daily challenge. Never include a practice seat.
+export function activityCheck(
+  lookup: (targets: readonly Pick<Candidate, 'player' | 'circle'>[]) => Promise<readonly Access[]>,
+): CheckActivity {
+  return async (jobs) => {
+    const scopes = jobs.map((job) =>
+      job.channel === 'reminder' ? [job.circle] : [...new Set(job.items.map((i) => i.circle))],
+    );
+    const access = await lookup(
+      jobs.flatMap(({ player }, index) => scopes[index].map((circle) => ({ player, circle }))),
+    );
+    const byPlayer = new Map(
+      access.map((a) => [JSON.stringify([a.player, a.circle]), a.pendingRounds]),
+    );
+    const allowed = new Set<string>();
+    for (const [index, job] of jobs.entries()) {
+      if (
+        scopes[index].length &&
+        scopes[index].every((circle) => {
+          const rounds = byPlayer.get(JSON.stringify([job.player, circle]));
+          return (
+            rounds &&
+            (job.channel === 'digest' || rounds.some((id) => activityKey(id) === job.round))
+          );
+        })
+      )
+        allowed.add(job.key);
+    }
+    return allowed;
+  };
+}
+
+interface Fact extends Omit<Claim, 'channel'> {
+  channel: 'event';
+  source: string;
+  kind: GameEvent['kind'];
+  mode: GameEvent['mode'];
+  happened: number;
+}
+
+async function claim(db: Pool, now: number, limit: number, events: true): Promise<Fact[]>;
+async function claim(db: Pool, now: number, limit: number, events: false): Promise<Claim[]>;
+async function claim(db: Pool, now: number, limit: number, events: boolean) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 32)
+    throw new RangeError('Invalid batch size');
+  // Committing the claim releases row locks before any callback. A crashed
+  // claimant loses its lease and cannot overwrite a newer worker's outcome.
+  const { rows } = await db.query<Claim | Fact>(
+    `WITH picked AS (
+       SELECT job_key FROM activity_outbox WHERE due <= $1 AND channel ${events ? '=' : '<>'} 'event' ORDER BY due, job_key
+       LIMIT $2 FOR UPDATE SKIP LOCKED
+     )
+     UPDATE activity_outbox q SET lease=q.lease+1, attempts=q.attempts+1, due=$3
+     FROM picked, activity_events e
+     WHERE q.job_key=picked.job_key AND e.event_key=q.source
+     RETURNING q.job_key AS key, q.channel, q.lease, q.attempts, e.player, e.circle, e.round_key AS round,
+       q.source, e.kind, e.mode, e.happened::float8 AS happened,
+       CASE WHEN q.channel='digest' THEN (
+         SELECT jsonb_agg(d) FROM (
+           SELECT kind, circle FROM activity_events
+           WHERE player=e.player AND digest_day=e.digest_day
+           ORDER BY happened DESC, event_key DESC LIMIT 20
+         ) d
+       ) ELSE '[]'::jsonb END AS items`,
+    [now, limit, now + minute],
+  );
+  return rows;
+}
+
+interface Outcome {
+  key: string;
+  lease: number;
+  due: number | null;
+  deferred?: boolean;
+  failed?: boolean;
+}
+
+async function settle(db: Pool, outcomes: Outcome[]) {
+  await db.query(
+    `UPDATE activity_outbox q SET due=r.due, attempts=q.attempts-coalesce(r.deferred,false)::int, failed=coalesce(r.failed,false)
+     FROM jsonb_to_recordset($1::jsonb) AS r(key text, lease integer, due bigint, deferred boolean, failed boolean)
+     WHERE q.job_key=r.key AND q.lease=r.lease`,
+    [JSON.stringify(outcomes)],
+  );
+}
+
+// Acknowledge only when all idempotent consumers, including ledger writes,
+// finish. A worker that loses its lease can replay the same opaque identifiers.
+export async function dispatchEvents(
+  db: Pool,
+  consume: (event: GameEvent) => Promise<void>,
+  clock = Date.now,
+  limit = 8,
+) {
+  const now = clock();
+  const rows = await claim(db, now, limit, true);
+  if (!rows.length) return 0;
+  const outcomes: Outcome[] = [];
+  for (const {
+    source,
+    key,
+    lease,
+    attempts,
+    kind,
+    player,
+    circle,
+    mode,
+    happened,
+    round,
+  } of rows) {
+    if (clock() >= now + minute) break;
+    const outcome: Outcome = { key, lease, due: null };
+    outcomes.push(outcome);
+    if (attempts <= maxAttempts) {
+      try {
+        await consume({
+          id: source,
+          kind,
+          playerId: player,
+          mode,
+          occurredAt: happened,
+          roundId: round,
+          automated: false,
+          ...(circle ? { circleId: circle } : {}),
+        });
+        continue;
+      } catch {
+        // Never persist errors from other features.
+      }
+    }
+    if (attempts < maxAttempts) outcome.due = clock() + minute * 2 ** (attempts - 1);
+    else outcome.failed = true;
+  }
+  await settle(db, outcomes);
+  return rows.length;
+}
+
+export async function drainActivity(
+  db: Pool,
+  check: CheckActivity,
+  sink: TestSink,
+  clock = Date.now,
+  limit = 16,
+) {
+  const now = clock();
+  const rows = await claim(db, now, limit, false);
+  if (!rows.length) return 0;
+  const allowed = await Promise.resolve()
+    .then(() => check(rows))
+    .catch(() => undefined);
+  const at = clock();
+  if (at >= now + minute) return rows.length;
+  // Re-evaluate in the current zone. A local end time can be missing or
+  // repeated. PostgreSQL resolves it to an instant, then the next run checks again.
+  const policy = await db.query<{ key: string; resume: number | null }>(
+    `WITH eligible AS (
+       SELECT q.job_key, p.zone, p.quiet_start, p.quiet_end,
+         to_timestamp($2::bigint / 1000.0) AT TIME ZONE p.zone AS local_now
+       FROM activity_outbox q JOIN activity_events e ON e.event_key=q.source
+       JOIN activity_preferences p USING(player)
+       JOIN jsonb_to_recordset($1::jsonb) AS claimed(key text, lease integer)
+         ON q.job_key=claimed.key AND q.lease=claimed.lease
+       WHERE q.due > $2 AND NOT p.muted
+         AND e.happened > $2::bigint - 172800000
+         AND CASE WHEN q.channel='reminder' THEN p.reminders AND p.reminder_epoch=q.epoch
+           ELSE p.digest AND p.digest_epoch=q.epoch END
+     ), hours AS (
+       SELECT *, extract(hour FROM local_now) AS h FROM eligible
+     )
+     SELECT job_key AS key,
+       CASE WHEN (h-quiet_start+24)%24 < (quiet_end-quiet_start+24)%24
+         THEN (extract(epoch FROM (((local_now::date + (h>=quiet_end)::int)
+            + make_time(quiet_end,0,0)) AT TIME ZONE zone))*1000)::float8 END AS resume
+     FROM hours`,
+    [JSON.stringify(rows.map(({ key, lease }) => ({ key, lease }))), at],
+  );
+  const decisions = new Map(policy.rows.map((p) => [p.key, p.resume]));
+  const outcomes: Outcome[] = [];
+  for (const job of rows) {
+    const { key, lease, attempts } = job;
+    const resume = decisions.get(key);
+    const outcome: Outcome = { key, lease, due: null };
+    outcomes.push(outcome);
+    if (resume === undefined || attempts > maxAttempts || (allowed && !allowed.has(key))) continue;
+    if (resume !== null) {
+      outcome.due = resume;
+      outcome.deferred = true;
+      continue;
+    }
+    if (allowed && clock() < now + minute) {
+      try {
+        await sink.send({ key, ...notice(job) });
+        continue;
+      } catch {
+        // No error text in storage or logs. The sink deduplicates ambiguous retries.
+      }
+    }
+    if (attempts < maxAttempts) outcome.due = at + minute * 2 ** (attempts - 1);
+    else outcome.failed = true;
+  }
+  await settle(db, outcomes);
+  return rows.length;
+}
