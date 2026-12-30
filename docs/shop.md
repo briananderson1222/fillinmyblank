@@ -1,6 +1,6 @@
 # Collections and shared packs
 
-Players spend earned Laugh Coins on one permanent copy of each pin, sidekick and card back. They can equip one of each or remove them independently. Prices are pilot defaults of 5, 10, 15 and 20 coins. Coins have no cash value. Badges, packs, passes and subscriptions never affect score, ballot order, rewards or odds. Optional [billing](billing.md) is disabled by default. There are no ads.
+Players spend earned Laugh Coins on one permanent copy of each pin, sidekick and card back. They can equip one of each or remove them independently. Prices are pilot defaults of 5, 10, 15 and 20 coins. Coins have no cash value. No purchase affects score, ballot order or odds. Optional [billing](billing.md) is disabled by default. The [optional video bonus](ads.md) is disabled by default.
 
 ## Daily gifts
 

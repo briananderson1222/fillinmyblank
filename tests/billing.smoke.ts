@@ -54,6 +54,7 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
     supporterPrice = 399,
     redirect = 'https://other.test/',
     reached = false;
+  let bonusClaims = 0;
   const endsAt = Date.now() + 7200000;
   await page.route('**/*', async (route) => {
     const req = route.request();
@@ -68,7 +69,7 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
       if (url.pathname === '/v1/shop')
         return route.fulfill({
           json: {
-            balance: 0,
+            balance: bonusClaims * 2,
             owned: [],
             badges: [],
             products: club ? ['club'] : owned ? ['detour-pack', 'supporter'] : [],
@@ -76,6 +77,27 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
             packs: owned ? [{ id: 'detour', name: 'Scenic detour' }] : [],
           },
         });
+      if (url.pathname.startsWith('/v1/ads/')) {
+        expect(owned).toBe(true);
+        expect(url.searchParams.get('platform')).toBe('web');
+        if (url.pathname === '/v1/ads/status') {
+          expect(req.method()).toBe('GET');
+          return route.fulfill({
+            json: {
+              eligible: false,
+              claimed: bonusClaims > 0,
+              coins: 2,
+              mode: 'test',
+              resetsAt: Date.now() + 60000,
+            },
+          });
+        }
+        expect(url.pathname).toBe('/v1/ads/claim');
+        expect(req.method()).toBe('POST');
+        expect(req.postDataJSON()).toEqual({});
+        bonusClaims++;
+        return route.fulfill({ status: 204 });
+      }
       expect(url.pathname).toBe('/v1/billing/stripe');
       if (req.method() === 'GET')
         return route.fulfill({
@@ -137,6 +159,8 @@ test('narrow sandbox shop navigates only to Stripe and refreshes verified owners
   await button('Restore test purchases').click();
   await expect(page.getByText('Scenic detour', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await expect(page.getByText('2 Laugh Coins', { exact: true })).toBeVisible();
+  expect(bonusClaims).toBe(1);
   await expect(buy).toHaveCount(0);
   await expect(supporter).toHaveCount(0);
   await expect(souvenir).toBeVisible();
