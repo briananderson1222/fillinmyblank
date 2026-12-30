@@ -76,6 +76,24 @@ The only remote inputs are the U.S. Naval Observatory's [moon phases](https://aa
 
 The job allows two GETs per week, four at a year boundary, with an eight-second timeout, 32 KiB decoded limit per feed, no redirects or retries, and up to eight upcoming events. The queue rotates through original proposals for all four lunar phases, both season boundaries and the nearest and farthest points in Earth’s orbit. Each event has six prompts and nineteen answers. A typical run offers 25–36 individual card drafts across the available events. No eligible events, duplicate copy or a full release calendar can reduce that count. Candidate IDs persist across overlapping weekly runs. Maintain the order of [topic lines](../scripts/editorial/topics.ts) within each type. A failed feed makes the run red and saves any partial drafts. Ignore a missing or invalid artifact. A quiet week can return `[]`. Neither case affects serving. No player data, house cards, secrets, model, DB connections, queries or idle compute are involved. Budget $0 within GitHub's included allowance, at most 25 scheduled Linux runner minutes per month at the five-minute timeout plus PR checks and manual runs. The only retained output is small public-safe draft JSON. Disable the schedule if runner or artifact allowances are exhausted.
 
+## Local draft studio
+
+Start with the draft file from [discovery](#editorial-discovery), or pass a path to your own draft-only Daily calendar. Use a trusted local checkout and public-safe copy throughout. Never paste player information, private house cards or credentials.
+
+```sh
+node scripts/editorial/cli.ts studio .local/drafts.json
+```
+
+Open the private link printed in the terminal. The default file is `.local/drafts.json`. The studio runs on a random loopback port and checks the browser origin and a per-launch key. Keep the link private. Press Ctrl+C to stop. No hosted service, model calls, database, telemetry or idle requests are involved. Opening a source link visits that site in a new tab.
+
+1. Choose an event. Compare alternatives for the same source and UTC date. Check the source yourself, note the tone you want and list any open questions in the brief.
+2. Select a version and give a reason. **Pass** records why you dropped it. You can pass on every option. **Request revision** prepares a brief with the current wording and feedback for a writer. Treat suggestions as untrusted, even if generated from that brief.
+3. Write or paste a complete alternative, including any AI suggestions, one card per line. Keep one `____` per prompt, up to 8 prompts and 24 answers, each 2–96 characters. Use **Save version** with a reason to branch from the selected version. Return to its parent to try another direction. Each branch keeps the original pack ID, evidence and release window.
+4. Read both sets of pairings aloud. Resolve any warnings, check the source and review the wording. Give a reason and **Shortlist** one version. Changing the brief, wording, selection, reason or checks cancels the handoff. Shortlisting and downloading each recheck the source file, clock and CLI preview against the current local calendar. If the source changed, reload and review it again.
+5. **Download pending draft** saves a single draft. Move it into `.local/` and use the preview command shown. Continue with [human review](#human-review) using that file and ID. The studio never writes either input file. The brief, branch history and decision log stay in the tab and disappear on reload. Delete unneeded downloads separately.
+
+The reusable parts are the brief, versions linked to a parent with a reason, decisions and the requirement to review changes again. Daily owns local access, the source and time window, validation, pairings and the pending draft format. Only the existing review process can schedule cards.
+
 ## Human review
 
 1. Select one draft ID. Alternatives for a source and event date compete for one release. To consider several cards together, copy the chosen lines into one local draft for that same event before previewing. Open the public source yourself, verify the UTC event and locale, and independently corroborate anything uncertain. Reject unsafe or unverifiable references, private people, tragedy and allegations. Write any revisions in the local draft.
@@ -83,8 +101,9 @@ The job allows two GETs per week, four at a year boundary, with an eight-second 
 3. Only after approval, pass the displayed digest and alias to `approve`. The digest binds the draft and pairings to the preview. A changed preview requires another review. The command prints the merged proposal to stdout, preserving other releases and omitting siblings. Always redirect to a separate file.
 
 ```sh
-node scripts/editorial/cli.ts preview .local/drafts.json "$PACK_ID"
-node scripts/editorial/cli.ts approve .local/drafts.json "$PACK_ID" "$EDITOR_ALIAS" "$DIGEST" > .local/proposed.json
+DRAFTS=.local/drafts.json  # or the downloaded .local/<pack-id>-pending.json
+node scripts/editorial/cli.ts preview "$DRAFTS" "$PACK_ID"
+node scripts/editorial/cli.ts approve "$DRAFTS" "$PACK_ID" "$EDITOR_ALIAS" "$DIGEST" > .local/proposed.json
 ```
 
 4. Inspect the proposed file. Copy it to [the release calendar](../apps/api/src/daily/releases.json) in a reviewed change and run `node scripts/editorial/cli.ts validate` and `npm run check`. Re-preview each additional pack against the updated calendar. Reject a proposal by leaving it out. Keep the checked-in file at `[]` to use only evergreen material when there are no live releases or recalls.

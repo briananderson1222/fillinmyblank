@@ -1,0 +1,152 @@
+body {
+  margin: auto;
+  padding: clamp(12px, 3vw, 40px);
+  max-width: 1120px;
+  background: #faf5ec;
+  color: #252037;
+  font:
+    1rem/1.45 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+header,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+header strong,
+a {
+  color: #653497;
+}
+h1,
+h2,
+p {
+  margin: 0 0 12px;
+}
+h1 {
+  letter-spacing: -0.05em;
+  font-size: 2.4rem;
+}
+h2 {
+  font-size: 1.2rem;
+}
+h2:not(:first-child) {
+  margin-top: 24px;
+}
+main:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 20px;
+}
+section {
+  background: #fffefa;
+  border: 1px solid #ded6c9;
+  border-radius: 18px;
+  padding: clamp(14px, 2vw, 26px);
+}
+button,
+select,
+textarea,
+input {
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #9993a1;
+  padding: 9px;
+  border-radius: 9px;
+}
+label,
+summary,
+button {
+  font-weight: 650;
+}
+label:not([hidden]) {
+  display: block;
+  margin-bottom: 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+textarea,
+select,
+#reason,
+:where(#versions) button {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  font-weight: 400;
+}
+textarea {
+  resize: vertical;
+}
+button,
+summary,
+select {
+  cursor: pointer;
+}
+.actions {
+  justify-content: flex-start;
+  margin: 12px 0;
+}
+button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+button:enabled:hover {
+  border-color: #653497;
+}
+code {
+  display: block;
+  user-select: all;
+}
+#window {
+  white-space: pre-line;
+  font-size: 0.9rem;
+}
+#versions {
+  position: relative;
+}
+#versions,
+details ol {
+  max-height: 24rem;
+  overflow: auto;
+}
+#versions button {
+  text-align: left;
+  white-space: pre-line;
+}
+#versions button[aria-pressed='true'] {
+  background: #f0e5ff;
+  border: 2px solid #653497;
+}
+#shortlist,
+#save:enabled {
+  background: #55358a;
+  color: white;
+}
+#download:enabled {
+  background: #ffcb65;
+}
+#error,
+#status {
+  color: #953723;
+}
+small,
+#window {
+  color: #5a5365;
+}
+li,
+details {
+  margin-bottom: 12px;
+}
+@media (max-width: 760px) {
+  main:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #versions {
+    max-height: 13rem;
+  }
+}
