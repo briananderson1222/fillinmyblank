@@ -102,6 +102,19 @@ code {
   display: block;
   user-select: all;
 }
+#request,
+#example {
+  margin: 16px 0;
+  padding: 14px;
+  border-radius: 12px;
+  background: #f6f1fc;
+}
+#result {
+  margin: 8px 0;
+  color: #55358a;
+  font-weight: 600;
+}
+#sample,
 #window {
   white-space: pre-line;
   font-size: 0.9rem;

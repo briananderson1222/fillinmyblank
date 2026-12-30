@@ -34,8 +34,17 @@
             placeholder="What should this set sound like? What needs checking?"
           ></textarea>
         </label>
+        <div id="example" hidden>
+          <strong>Style example</strong>
+          <p id="sample"></p>
+          <label><input type="checkbox" id="include" /> Include in this revision brief</label>
+          <button type="button" id="forget">Remove example</button>
+        </div>
         <h2>Compare versions</h2>
         <div id="versions"></div>
+        <div class="actions">
+          <button type="button" id="keep">Save selected version as example</button>
+        </div>
         <h2>Decision log</h2>
         <ol id="log"></ol>
         <small>Only this tab keeps your work. Reloading clears the session.</small>
@@ -48,16 +57,23 @@
         </p>
         <label>Prompts · one ____ per line<textarea id="prompts" rows="2"></textarea></label>
         <label>Answers · one per line<textarea id="answers" rows="2"></textarea></label>
-        <label>Reason for the edit or decision<input id="reason" maxlength="240" /></label>
+        <label>Feedback or reason<input id="reason" maxlength="240" /></label>
         <div class="actions">
           <button type="button" id="save">Save version</button
           ><button type="button" id="reset">Discard edits</button>
           <button type="button" id="revise">Request revision</button
           ><button type="button" id="pass">Pass</button>
         </div>
-        <label hidden id="request"
-          >Revision brief<textarea id="direction" rows="7" readonly></textarea>
-        </label>
+        <div hidden id="request">
+          <h2>Revision brief</h2>
+          <p>
+            Use this brief to write your own version or ask Chrome’s installed AI for one
+            alternative. Only this brief goes to the on-device model.
+          </p>
+          <button type="button" id="generate">Generate on device</button>
+          <p id="result" role="status"></p>
+          <textarea aria-label="Revision brief" id="direction" rows="6" readonly></textarea>
+        </div>
         <h2>Read aloud</h2>
         <p id="status" role="status"></p>
         <div id="pairings" hidden>
