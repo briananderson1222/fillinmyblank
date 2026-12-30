@@ -1,6 +1,7 @@
 import { requireNativeView } from 'expo';
 import {
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -73,9 +74,8 @@ export function useDivision() {
       ? { marginLeft: division.x + division.width }
       : { marginTop: division.y + division.height });
   const companion = division && (
-    <View
-      pointerEvents="none"
-      aria-hidden
+    <ScrollView
+      contentContainerStyle={styles.center}
       style={[
         styles.companion,
         vertical ? { width: division.x, bottom: 0 } : { height: division.y, right: 0 },
@@ -99,7 +99,7 @@ export function useDivision() {
           FILL <Text style={{ color: mint, fontStyle: 'italic' }}>in my</Text> BLANK
         </Text>
       )}
-    </View>
+    </ScrollView>
   );
   return { observer, companion, margin, showLine: division ? showLine : undefined };
 }
@@ -108,10 +108,13 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: 0,
+  },
+  center: {
+    flexGrow: 1,
+    paddingVertical: 16,
     justifyContent: 'center',
     alignItems: 'center',
     gap: 16,
-    overflow: 'hidden',
   },
   brand: { fontFamily: 'Slab', fontSize: 23, color: '#fff9ed' },
 });

@@ -858,7 +858,7 @@ const styles = StyleSheet.create({
   identity: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   rail: {
     alignSelf: 'center',
-    width: 86,
+    width: 78,
     backgroundColor: '#203746',
     borderRadius: 26,
     marginRight: 4,

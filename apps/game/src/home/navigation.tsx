@@ -26,7 +26,7 @@ export function useLayout(divided: boolean) {
     !divided &&
     ios &&
     (width > height || inset.right >= 60) &&
-    width >= 430 &&
+    width >= 360 &&
     height >= 340 &&
     bounds.fontScale <= 1.2;
   return { rail, wide: !divided && width - (rail ? 86 : 0) >= 650 && bounds.fontScale <= 1.25 };
@@ -149,12 +149,12 @@ const n = StyleSheet.create({
   wordmark: { flex: 1, marginVertical: 0 },
   arrow: { width: 22, height: 22, justifyContent: 'center', alignItems: 'center' },
   chevron: {
-    width: ios ? 15 : 13,
-    height: ios ? 15 : 13,
+    width: 13,
+    height: 13,
     transform: [{ rotate: '45deg' }],
-    borderLeftWidth: ios ? 3 : 2.5,
-    borderBottomWidth: ios ? 3 : 2.5,
-    borderColor: ios ? mint : paper,
+    borderLeftWidth: 2.5,
+    borderBottomWidth: 2.5,
+    borderColor: paper,
     borderRadius: 1.5,
   },
   shaft: {

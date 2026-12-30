@@ -171,7 +171,7 @@ function Hand({
             />
           </View>
         </View>
-        {(seat.prompt || (split && choosing)) && (
+        {!showLine && (seat.prompt || (split && choosing)) && (
           <View style={table.stack}>
             <View
               style={[table.sheet, split && table.openSheet]}
