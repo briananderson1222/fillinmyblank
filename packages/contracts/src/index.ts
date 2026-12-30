@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { nickname as name, identifier, groupCreate } from './social';
-export * from './social';
+import { nickname as name, identifier, groupCreate } from './social.ts';
+export * from './social.ts';
 export const enter = z
   .strictObject({
     name,
@@ -49,8 +49,8 @@ export {
   type ShopBadge,
   type ShopView,
   type GroupPacks,
-} from './shop';
-export * from './highlights/index';
+} from './shop.ts';
+export * from './highlights/index.ts';
 export {
   dailyCalendar,
   type DailyPack,
@@ -60,16 +60,16 @@ export {
   type DailyRound,
   type DailyTurn,
   type DailyCard,
-} from './daily/index';
+} from './daily/index.ts';
 export {
   matchingCommand,
   type MatchingCommand,
   type MatchingView,
   type MatchGame,
-} from './matching/index';
+} from './matching/index.ts';
 export {
   notificationPreferences,
   type NotificationPreferences,
   type ActivityItem,
   type ActivityFeed,
-} from './activity';
+} from './activity.ts';

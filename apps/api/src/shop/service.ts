@@ -26,11 +26,10 @@ export interface EntitlementProvider {
 }
 
 export class ShopError extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 403 | 409 = 409,
-  ) {
+  readonly status: 400 | 403 | 409;
+  constructor(message: string, status: 400 | 403 | 409 = 409) {
     super(message);
+    this.status = status;
   }
 }
 

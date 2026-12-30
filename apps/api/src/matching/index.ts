@@ -104,8 +104,10 @@ interface Options {
   random?: Random;
 }
 class Denied extends Error {
-  constructor(readonly status: 401 | 403) {
+  readonly status: 401 | 403;
+  constructor(status: 401 | 403) {
     super('Matching unavailable.');
+    this.status = status;
   }
 }
 export function matchingService({

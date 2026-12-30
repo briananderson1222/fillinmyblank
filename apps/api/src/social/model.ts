@@ -20,11 +20,10 @@ import {
 } from '@fimb/engine';
 
 export class SocialError extends Error {
-  constructor(
-    public status: 401 | 403 | 404,
-    message: string,
-  ) {
+  readonly status: 401 | 403 | 404;
+  constructor(status: 401 | 403 | 404, message: string) {
     super(message);
+    this.status = status;
   }
 }
 export function missing(): never {
