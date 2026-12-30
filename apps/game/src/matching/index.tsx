@@ -43,9 +43,36 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+// Unmount the switch while enrolled so each new ticket starts people-only.
+function QuickOptIn({ indexed, busy, send }: { indexed: boolean } & Pick<Props, 'busy' | 'send'>) {
+  const [botFill, setBotFill] = useState(false);
+  return (
+    <>
+      <Text style={s.body}>
+        Judge one blank and answer up to {indexed ? '3' : '10'} others at a time. You’ll play under
+        a temporary alias for 7 days, and you can leave anytime.
+      </Text>
+      <Text style={s.body}>
+        Let bots fill empty seats? You may play with bots alone. Rounds with bots are unranked.
+      </Text>
+      <Switch
+        accessibilityLabel="Allow bot fill"
+        value={botFill}
+        onValueChange={setBotFill}
+        disabled={busy}
+      />
+      <Action
+        title={botFill ? 'Join (bots OK)' : 'Join (humans only)'}
+        act={() => send({ kind: 'optIn', botFill })}
+        disabled={busy}
+        primary
+      />
+    </>
+  );
+}
+
 export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Props) {
   const [code, setCode] = useState('');
-  const [botFill, setBotFill] = useState(false);
   const { quick, party, queue, solo } = view;
   const botGame = view.games.find((g) => g.solo);
   const paused = view.access === 'members' && queue === 'paused';
@@ -128,7 +155,7 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
             {quick ? (
               <>
                 <Text style={s.body}>
-                  {quick.botFill ? 'Bot fill is on.' : 'People only.'} Matched through{' '}
+                  {quick.botFill ? 'Bot fill is on.' : 'People only.'} Opted in until{' '}
                   {new Date(quick.expiresAt).toLocaleString()}.
                 </Text>
                 {quick.latest && (
@@ -145,27 +172,7 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                 />
               </>
             ) : queue === 'available' ? (
-              <>
-                <Text style={s.body}>
-                  Judge one blank and answer up to {view.access ? '3' : '10'} others at a time.
-                  You’ll play under a temporary alias for 7 days, and you can leave anytime.
-                </Text>
-                <Text style={s.body}>
-                  Let bots fill empty seats? Rounds with bots are unranked.
-                </Text>
-                <Switch
-                  accessibilityLabel="Allow bot fill"
-                  value={botFill}
-                  onValueChange={setBotFill}
-                  disabled={busy}
-                />
-                <Action
-                  title={botFill ? 'Join (bots OK)' : 'Join (humans only)'}
-                  act={() => send({ kind: 'optIn', botFill })}
-                  disabled={busy}
-                  primary
-                />
-              </>
+              <QuickOptIn indexed={view.access === 'members'} busy={busy} send={send} />
             ) : null}
           </Panel>
           <Panel title="Private party">
@@ -261,6 +268,7 @@ export function MatchSafety({
   if (!game.others.length) return null;
   return (
     <Panel title="Player safety">
+      <Text style={s.body}>Choose a player to report or block.</Text>
       {game.others.map((x) => (
         <Action key={x.member} title={x.name} disabled={busy} act={() => setSelected(x.member)} />
       ))}

@@ -48,15 +48,19 @@ export async function exclusions(tx: PoolClient, ids: string[]) {
     SELECT item->>'from',item->>'to' FROM matching_pilot,
       LATERAL jsonb_array_elements(state->'blocks') item
     WHERE item->>'from'=ANY($1::text[]) AND item->>'to'=ANY($1::text[])
-    UNION ALL SELECT player::text,NULL FROM matching_exclusions WHERE player=ANY($1::uuid[])`,
+    UNION ALL
+    SELECT i.player::text,NULL FROM identities i WHERE i.player=ANY($1::uuid[])
+      AND NOT EXISTS (SELECT FROM matching_exclusions x WHERE x.player=i.player)`,
     [ids],
   );
-  const revoked = new Set(rows.filter((row) => row.b === null).map((row) => row.a));
+  // A ticket can outlive its owner's account link. Recheck the whole roster
+  // under the room locks before the engine can fill a waiting blank.
+  const eligible = new Set(rows.filter((row) => row.b === null).map((row) => row.a));
   const pairs = new Set(
     rows.filter((row) => row.b !== null).map((r) => [r.a, r.b].sort().join('/')),
   );
   return {
-    invited: ids.filter((id) => !revoked.has(id)),
+    invited: ids.filter((id) => eligible.has(id)),
     blocked: (a: string, b: string) => pairs.has([a, b].sort().join('/')),
   };
 }

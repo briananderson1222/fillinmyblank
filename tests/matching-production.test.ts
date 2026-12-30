@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import type { Contacts, GroupInfo, HomeFeed, MatchingView, Session } from '@fimb/contracts';
 import { pilot, type PilotSettings } from '../apps/api/src/pilot.ts';
+import { finish } from '../apps/api/src/identity/store.ts';
+import { hash } from '../apps/api/src/social/router.ts';
 import { rollout } from '../apps/api/src/matching/production.ts';
 import { connect } from '../apps/api/src/pool.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
@@ -55,7 +57,7 @@ async function fixture(t: TestContext) {
   const match = (token: string, command?: unknown, status = 200) =>
     request<MatchingView>(token, 'matching', command, status);
   const home = (token: string) => request<HomeFeed>(token, 'home');
-  const create = async (invite?: string) => {
+  const guest = async (invite?: string) => {
     const { token } = await request<Session>(
       '',
       'sessions',
@@ -65,9 +67,38 @@ async function fixture(t: TestContext) {
     const feed = await home(token);
     return { token, id: feed.profile.id, invite: feed.games[0].inbox.invite };
   };
-  const erase = (token: string) => request(token, 'profile', { confirm: 'DELETE' }, 204);
+  // Start at the verified-subject boundary. Exercise the real session rotation
+  // without registering a provider or sending anything to one.
+  async function identity(token: string, intent: 'link' | 'disconnect' | 'erase') {
+    const player = (await home(token)).profile.id;
+    return finish(
+      pool,
+      {
+        player,
+        bearer: await hash(token),
+        provider: 'google',
+        platform: 'web',
+        intent,
+        nonce: 'synthetic',
+        sealed: null,
+        expires: String(clock() + 60000),
+      },
+      await hash(player),
+      clock,
+      {},
+    );
+  }
+  async function create(invite?: string) {
+    const profile = await guest(invite);
+    const linked = await identity(profile.token, 'link');
+    assert.ok(linked);
+    return { ...profile, token: linked.token };
+  }
+  const erase = (token: string) => identity(token, 'erase');
   return {
     pool,
+    guest,
+    identity,
     create,
     match,
     home,
@@ -95,7 +126,7 @@ test(
   'bot career is private, replay-safe across reconnect and rematch, and never pays human rewards',
   pg,
   async (t) => {
-    const { pool, create, match, home, enable, request, erase } = await fixture(t);
+    const { pool, guest: create, match, home, enable, request } = await fixture(t);
     const a = await create(),
       b = await create();
     const { token } = a;
@@ -157,7 +188,7 @@ test(
     ])
       assert.equal((await pool.query(`SELECT FROM ${table}`)).rowCount, 0);
     enable({});
-    await erase(token);
+    await request(token, 'profile', { confirm: 'DELETE' }, 204);
     assert.equal((await pool.query('SELECT FROM matching_bots')).rowCount, 0);
   },
 );
@@ -166,7 +197,7 @@ test(
   'persistent bot tables preserve size, scores and hands until deliberately replaced',
   pg,
   async (t) => {
-    const { pool, create, match, enable } = await fixture(t);
+    const { pool, guest: create, match, enable } = await fixture(t);
     const { token } = await create();
     enable(bots);
     for (const botCount of [1, 8, 2.5, '3', null]) await match(token, { ...start, botCount }, 400);
@@ -195,6 +226,115 @@ test(
       assert.equal((await pool.query(`SELECT FROM ${table}`)).rowCount, 1);
   },
 );
+
+test(
+  'public matching requires a linked profile before reading rooms or consuming quota',
+  pg,
+  async (t) => {
+    const { pool, match, enable, guest, identity, home, request } = await fixture(t);
+    const a = await guest();
+    enable(members);
+    assert.deepEqual(await request('', 'identity'), { providers: [] });
+    for (const command of [
+      undefined,
+      join,
+      party,
+      { kind: 'joinParty', code: '000000000000' },
+      { kind: 'block', circleId: crypto.randomUUID(), member: crypto.randomUUID() },
+    ]) {
+      await match(a.token, command, 403);
+    }
+    assert.equal((await pool.query('SELECT FROM matching_limits')).rowCount, 0);
+    assert.equal(
+      (await pool.query('SELECT FROM matching_queue WHERE player IS NOT NULL')).rowCount,
+      0,
+    );
+    const linked = await identity(a.token, 'link');
+    assert.ok(linked);
+    await match(a.token, join, 401);
+    assert.equal((await home(linked.token)).pilot?.matching, true);
+    const initial = await match(linked.token);
+    assert.equal(initial.access, 'members');
+    assert.equal(initial.quick, undefined);
+    assert.deepEqual(initial.games, []);
+    await match(linked.token, { kind: 'optIn' }, 400);
+    const own = await match(linked.token, join);
+    assert.equal(own.quick?.botFill, false);
+    assert.deepEqual((await match(linked.token, { ...join, botFill: true })).quick, own.quick);
+    assert.ok(
+      (await match(linked.token, move(own.games[0].circleId, own.games[0].inbox.seats[0].id)))
+        .games[0].waiting,
+    );
+    const disconnected = await identity(linked.token, 'disconnect');
+    assert.ok(disconnected);
+    await match(linked.token, undefined, 401);
+    await match(disconnected.token, undefined, 403);
+    enable({ ...members, MATCHING_QUEUE: 'paused' });
+    await match(disconnected.token, join, 403);
+    enable({ MATCHING_PLAYERS: a.id, MATCHING_QUEUE: 'available' });
+    assert.ok((await match(disconnected.token, join)).quick);
+  },
+);
+
+test(
+  'disconnected players lose pending eligibility and active hands in quick play and parties',
+  pg,
+  async (t) => {
+    const { pool, match, enable, create, identity } = await fixture(t);
+    enable(members);
+    const [judge, a, b, late] = await Promise.all(Array.from({ length: 4 }, () => create()));
+    const { circleId, inbox } = (await match(judge.token, join)).games[0];
+    const host = await match(judge.token, party);
+    const enter = { kind: 'joinParty', code: host.party?.code };
+    await match(a.token, enter);
+    await match(a.token, join);
+    await identity(a.token, 'disconnect');
+    await match(b.token, join);
+    const seat = inbox.seats[0].id;
+    const pending = await match(judge.token, move(circleId, seat));
+    assert.equal(pending.games[1].people, 1);
+    assert.ok(pending.games[0].waiting);
+    assert.equal(
+      (await pool.query('SELECT FROM matching_queue WHERE player=$1', [a.id])).rowCount,
+      0,
+    );
+    await match(late.token, join);
+    assert.equal((await match(judge.token)).games[0].people, 3);
+    await identity(b.token, 'disconnect');
+    await match(late.token, move(circleId, seat, 'play'), 409);
+    const replacement = (await match(judge.token)).games[0];
+    assert.notEqual(replacement.inbox.seats[0].id, seat);
+    assert.equal(replacement.inbox.seats[0].turn.kind, 'choose');
+    assert.equal((await pool.query('SELECT FROM activity_events')).rowCount, 0);
+    await identity(judge.token, 'disconnect');
+    await match(late.token, enter, 409);
+  },
+);
+
+test('paused quick play still accepts private reports, blocks and exits', pg, async (t) => {
+  const { pool, match, enable, create } = await fixture(t);
+  enable(members);
+  const [judge, a, b] = await Promise.all(Array.from({ length: 3 }, () => create()));
+  const { circleId, inbox } = (await match(judge.token, join)).games[0];
+  const own = await match(a.token, join);
+  await match(b.token, join);
+  await match(judge.token, move(circleId, inbox.seats[0].id));
+  enable({ ...members, MATCHING_QUEUE: 'paused' });
+  const hand = (await match(a.token)).games[1];
+  const target = { circleId, member: hand.others[0].member };
+  await match(a.token, { kind: 'report', ...target, reason: 'unsafe' });
+  assert.deepEqual((await pool.query('SELECT subject,kind FROM safety_reports')).rows, [
+    { subject: judge.id, kind: 'match' },
+  ]);
+  const blocked = await match(a.token, { kind: 'block', ...target });
+  assert.equal(blocked.blocked?.length, 1);
+  assert.equal(blocked.games.length, 1);
+  assert.ok(!JSON.stringify(blocked).includes(judge.id));
+  assert.equal((await match(judge.token)).games[0].inbox.seats[0].turn.kind, 'choose');
+  const left = await match(a.token, { kind: 'leave', circleId: own.quick?.circleId });
+  assert.equal(left.quick, undefined);
+  assert.deepEqual(left.games, []);
+});
 
 test(
   'indexed admissions, frozen hands, stale verdict, honest rematch, pause and expiry',
@@ -557,7 +697,7 @@ test(
 );
 
 test(
-  'worker bindings keep human queue closed in guest bot mode and resume the same private table',
+  'Worker preserves private bot tables and requires a linked profile for human rollout',
   pg,
   async (t) => {
     const url = process.env.TEST_DATABASE_URL;
@@ -565,7 +705,7 @@ test(
     const pool = connect(url, 1);
     t.after(() => pool.end());
     await migrate(pool);
-    const dispatch = bundledWorker(t, url, bots);
+    let dispatch = bundledWorker(t, url, bots);
     async function call<T>(path: string, token: string, body?: unknown, status = 200) {
       const response = await dispatch(
         new Request(`http://localhost/v1/${path}`, {
@@ -586,6 +726,35 @@ test(
     await call('matching', token, play);
     await call('matching', token, play, 409);
     assert.equal((await call<MatchingView>('matching', token)).solo?.rounds, 1);
+    dispatch = bundledWorker(t, url, members);
+    await call('matching', token, undefined, 403);
+    await call('matching', token, join, 403);
+    const { profile } = await call<HomeFeed>('home', token);
+    const linked = await finish(
+      pool,
+      {
+        player: profile.id,
+        bearer: await hash(token),
+        provider: 'apple',
+        platform: 'ios',
+        intent: 'link',
+        nonce: 'synthetic',
+        sealed: null,
+        expires: String(Date.now() + 60000),
+      },
+      await hash(profile.id),
+      Date.now,
+      {},
+    );
+    assert.ok(linked);
+    await call('matching', token, join, 401);
+    const lobby = await call<MatchingView>('matching', linked.token);
+    assert.equal(lobby.access, 'members');
+    assert.equal(lobby.quick, undefined);
+    assert.equal(lobby.solo?.circleId, circleId);
+    const joined = await call<MatchingView>('matching', linked.token, join);
+    assert.equal(joined.quick?.botFill, false);
+    await call('matching', linked.token, { kind: 'leave', circleId: joined.quick?.circleId });
   },
 );
 
