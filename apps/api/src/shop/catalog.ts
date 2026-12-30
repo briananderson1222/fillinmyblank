@@ -1,0 +1,25 @@
+import type { ShopBadge } from '@fimb/contracts';
+
+export const badges: ShopBadge[] = [
+  { id: 'mint', name: 'Mint condition', price: 5, color: '#63ebc1', mark: 'HA' },
+  { id: 'pop', name: 'Punchline', price: 10, color: '#ff9479', mark: '?!' },
+  { id: 'orbit', name: 'Space cadet', price: 15, color: '#c0b2ff', mark: '✦' },
+  { id: 'encore', name: 'Encore', price: 20, color: '#ffce46', mark: '★' },
+];
+
+const packs = [
+  { id: 'detour', name: 'Scenic detour' },
+  { id: 'snow-day', name: 'Snow day' },
+];
+
+// Stable, provider-independent product IDs. Never map a grant to coins or a gameplay rule.
+export const products = [
+  { id: 'detour-pack', kind: 'pack', packs: ['detour'] },
+  { id: 'winter-pass', kind: 'pass', packs: ['snow-day'] },
+  { id: 'club', kind: 'subscription', packs: ['detour', 'snow-day'] },
+];
+
+export function accessiblePacks(active: string[]) {
+  const ids = products.filter((p) => active.includes(p.id)).flatMap((p) => p.packs);
+  return packs.filter((pack) => ids.includes(pack.id));
+}

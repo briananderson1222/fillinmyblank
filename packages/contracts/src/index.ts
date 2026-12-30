@@ -39,3 +39,11 @@ export interface Session {
   token: string;
 }
 export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+export {
+  shopCommand,
+  shopCircle,
+  type ShopCommand,
+  type ShopBadge,
+  type ShopView,
+  type GroupPacks,
+} from './shop';
