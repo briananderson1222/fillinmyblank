@@ -3,3 +3,6 @@ dist
 .wrangler
 node_modules
 dist-native
+
+apps/game/ios
+apps/game/android

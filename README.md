@@ -68,3 +68,5 @@ npm run ci
 - [Contributor and agent guide](AGENTS.md)
 
 This is a private preview. Account deletion, abuse controls, retention, production identity, delivery providers and signed store builds still need release review. Avoid real personal data.
+
+For unsigned Android and iOS builds, see the [native build guide](docs/store/build.md) and [store review kit](docs/store/README.md).
