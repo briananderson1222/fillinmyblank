@@ -8,6 +8,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.fillinmyblank.game",
+      "usesAppleSignIn": true,
       "supportsTablet": false,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
@@ -125,6 +126,7 @@
       }
     },
     "plugins": [
+      "expo-apple-authentication",
       [
         "expo-notifications",
         {

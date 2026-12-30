@@ -175,6 +175,10 @@ test('paged groups, conflict recovery and session expiry never replay on legacy 
   let ended = false;
   const page = await browserFixture(t, async (route, url) => {
     paths.push(url.pathname);
+    if (url.pathname === '/v1/identity') {
+      expect(route.request().headers().authorization).toBeUndefined();
+      return reply(route, { providers: [] });
+    }
     if (url.pathname === '/v1/home') {
       if (ended) return reply(route, {}, 401);
       if (url.searchParams.get('cursor') === 'next +/=')
@@ -199,14 +203,17 @@ test('paged groups, conflict recovery and session expiry never replay on legacy 
   await button(page, 'Refresh games').click();
   await expect(page.getByPlaceholder('Your nickname')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
-  expect(paths).toEqual([
-    '/v1/home',
-    '/v1/home',
-    '/v1/games/two/moves',
-    '/v1/home',
-    '/v1/home',
-    '/v1/home',
-  ]);
+  await expect
+    .poll(() => paths)
+    .toEqual([
+      '/v1/home',
+      '/v1/home',
+      '/v1/games/two/moves',
+      '/v1/home',
+      '/v1/home',
+      '/v1/home',
+      '/v1/identity',
+    ]);
 });
 
 test('an invitation adds a group to the same profile, without a new session', async (t) => {

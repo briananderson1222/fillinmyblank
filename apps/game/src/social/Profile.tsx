@@ -1,3 +1,4 @@
+import { Connections, linked } from '../identity';
 import { ShareInvite } from './Invites';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
@@ -15,21 +16,6 @@ export function ProfileEditor({
 }: Controls & { name: string; token: string }) {
   const [title, setTitle] = useState('');
   const [nickname, setNickname] = useState(name);
-  const [code, setCode] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  async function issue() {
-    setSaving(true);
-    setCode('');
-    setError('');
-    try {
-      setCode((await request<{ code: string }>('profile/recovery', token, {}, 'POST')).code);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Please retry.');
-    } finally {
-      setSaving(false);
-    }
-  }
   return (
     <>
       <TextInput
@@ -62,6 +48,30 @@ export function ProfileEditor({
         disabled={session.busy || !nickname.trim() || name === nickname.trim()}
         act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
       />
+      <Connections key={linked(session) ?? 'guest'} session={session} />
+      {!linked(session) && <Recovery session={session} token={token} />}
+    </>
+  );
+}
+
+function Recovery({ session, token }: Pick<Controls, 'session'> & { token: string }) {
+  const [code, setCode] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  async function issue() {
+    setSaving(true);
+    setCode('');
+    setError('');
+    try {
+      setCode((await request<{ code: string }>('profile/recovery', token, {}, 'POST')).code);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Please retry.');
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <>
       <Text style={s.light}>
         Keep this code private. Creating one replaces any earlier code. Using it once signs this
         session out.

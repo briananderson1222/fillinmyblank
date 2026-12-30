@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Linking, Platform, Text, TextInput, View } from 'react-native';
+import { linked, Pending } from '../identity';
 import { paper } from '../card-motion';
 import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
@@ -39,6 +40,7 @@ export function DeleteAccount({
   cancel: () => void;
 }) {
   const [confirmation, setConfirmation] = useState('');
+  const provider = linked(session);
   const sending = session.operation === 'delete';
   return (
     <>
@@ -54,6 +56,11 @@ export function DeleteAccount({
           Friends can finish rounds with anonymous cards. Aggregate results and transaction records
           can remain. You can’t undo this.
         </Text>
+        {provider && (
+          <Text style={s.body}>
+            Verify your connected account to revoke access and delete your profile.
+          </Text>
+        )}
         <Text style={s.body}>Type DELETE to confirm.</Text>
         <TextInput
           style={[s.field, { backgroundColor: '#fff' }]}
@@ -66,13 +73,20 @@ export function DeleteAccount({
         />
         <Button title="Keep my account" act={cancel} disabled={session.busy} />
         <Button
-          title={sending ? 'Deleting…' : 'Permanently delete account'}
+          title={
+            sending
+              ? 'Deleting…'
+              : provider
+                ? 'Verify and permanently delete account'
+                : 'Permanently delete account'
+          }
           color="#ffac97"
-          act={session.deleteAccount}
+          act={provider ? () => session.identity(provider, 'erase') : session.deleteAccount}
           sending={sending}
           disabled={session.busy || confirmation !== 'DELETE'}
         />
       </View>
+      <Pending session={session} />
       <PrivacyLink />
     </>
   );

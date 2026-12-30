@@ -1,0 +1,215 @@
+import { useEffect, useState } from 'react';
+import { Platform, Text, TextInput } from 'react-native';
+import type { IdentityOptions, Provider } from '@fimb/contracts';
+import { gold, paper } from '../card-motion';
+import { request } from '../client';
+import { Button, s } from '../home/play';
+import type { useSession } from '../home/use-session';
+import { Apple } from './Apple';
+
+type Props = { session: ReturnType<typeof useSession> };
+const labels = { apple: 'Apple', google: 'Google' };
+
+export function linked(session: Props['session']) {
+  const view = session.guest?.view;
+  return view && 'games' in view ? view.profile.provider : undefined;
+}
+
+export function Pending({ session }: Props) {
+  if (session.operation !== 'identity' && session.operation !== 'identity-finish') return null;
+  return (
+    <>
+      <Text style={s.light} accessibilityLiveRegion="polite">
+        Verifying your account…
+      </Text>
+      {Platform.OS === 'web' && session.operation === 'identity' && (
+        <Button title="Cancel sign-in" act={session.cancelIdentity} color={paper} />
+      )}
+    </>
+  );
+}
+
+function useProviders(load: boolean) {
+  const [options, setOptions] = useState<IdentityOptions>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!load || failed || options) return;
+    let current = true;
+    void request<IdentityOptions>('identity').then(
+      (result) => {
+        if (current) setOptions(result);
+      },
+      () => {
+        if (current) setFailed(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [load, failed, options]);
+  return {
+    providers: options?.providers ?? [],
+    retry: failed ? (
+      <Button title="Retry sign-in options" act={() => setFailed(false)} color={paper} />
+    ) : null,
+  };
+}
+
+function Methods({
+  session,
+  providers,
+  link = false,
+  returnOnly = false,
+}: Props & IdentityOptions & { link?: boolean; returnOnly?: boolean }) {
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const disabled = session.busy || (creating && !name.trim());
+  const act = (provider: Provider) =>
+    session.identity(
+      provider,
+      link ? 'link' : creating ? 'create' : 'signIn',
+      creating ? name.trim() : undefined,
+    );
+  return (
+    <>
+      <Text accessibilityRole="header" style={[s.h2, { color: paper }]}>
+        {link ? 'Keep this profile' : creating ? 'New profile' : 'Welcome back'}
+      </Text>
+      <Text style={s.light}>
+        {link
+          ? 'Connect one account to keep your games on a new device. This replaces recovery codes and turns off push on this device.'
+          : creating
+            ? 'Choose a nickname for friends to see. Already playing as a guest? Connect from Profile & invites to keep your games.'
+            : 'Use the account you connected. Signing in ends your previous session.'}
+      </Text>
+      {creating && (
+        <TextInput
+          style={s.field}
+          placeholder="New profile nickname"
+          accessibilityLabel="New profile nickname"
+          maxLength={20}
+          value={name}
+          onChangeText={setName}
+          editable={!session.busy}
+          autoCorrect={false}
+          placeholderTextColor="#54636c"
+        />
+      )}
+      {providers.includes('apple') && <Apple act={() => act('apple')} disabled={disabled} />}
+      {providers.includes('google') && (
+        <Button
+          title="Continue with Google"
+          color="#fff"
+          act={() => act('google')}
+          disabled={disabled}
+        />
+      )}
+      <Pending session={session} />
+      {!link && !returnOnly && (
+        <Button
+          title={creating ? 'Use an existing profile' : 'Create a new profile'}
+          color={gold}
+          disabled={session.busy}
+          act={() => setCreating(!creating)}
+        />
+      )}
+    </>
+  );
+}
+
+export function SignIn({ session, returnOnly }: Props & { returnOnly?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const { providers, retry } = useProviders(session.initialized);
+  if (!providers.length) return retry;
+  return (
+    <>
+      {open && <Methods session={session} providers={providers} returnOnly={returnOnly} />}
+      <Button
+        title={
+          open ? 'Close sign-in' : `Sign in with ${providers.map((p) => labels[p]).join(' or ')}`
+        }
+        color={paper}
+        disabled={session.busy}
+        act={() => setOpen(!open)}
+      />
+    </>
+  );
+}
+
+export function Connections({ session }: Props) {
+  const [confirm, setConfirm] = useState<'disconnect' | 'link' | 'out'>();
+  const provider = linked(session);
+  const view = session.guest?.view;
+  const pilot = view && 'games' in view && !!view.pilot;
+  const { providers, retry } = useProviders(!!pilot && !provider);
+  if (!pilot) return null;
+  return (
+    <>
+      {provider && (
+        <Text style={s.light}>
+          Connected to {labels[provider]}. Use it to return on another device.
+        </Text>
+      )}
+      {confirm === 'link' ? (
+        <Methods session={session} providers={providers} link />
+      ) : confirm === 'disconnect' && provider ? (
+        <>
+          <Text style={s.light}>
+            Verify with {labels[provider]} to revoke access. Your games stay here as a guest. Save a
+            new recovery code before leaving.
+          </Text>
+          <Button
+            title="Verify and disconnect"
+            disabled={session.busy}
+            color={gold}
+            act={() => session.identity(provider, 'disconnect')}
+          />
+          <Pending session={session} />
+        </>
+      ) : confirm === 'out' ? (
+        <>
+          <Text style={s.light}>
+            {provider
+              ? 'Sign in again to get back to your games.'
+              : 'Save a recovery code before signing out. Without it, you’ll lose access.'}
+          </Text>
+          <Button
+            title="Confirm sign out"
+            act={session.signOut}
+            disabled={session.busy}
+            color={gold}
+          />
+        </>
+      ) : (
+        <>
+          {retry}
+          {(provider || !!providers.length) && (
+            <Button
+              title={
+                provider
+                  ? `Disconnect ${labels[provider]}`
+                  : `Connect ${providers.map((p) => labels[p]).join(' or ')}`
+              }
+              disabled={session.busy}
+              act={() => setConfirm(provider ? 'disconnect' : 'link')}
+            />
+          )}
+          <Button
+            title="Sign out"
+            act={() => setConfirm('out')}
+            color={paper}
+            disabled={session.busy}
+          />
+        </>
+      )}
+      {!!confirm && (
+        <Button
+          title="Cancel"
+          act={() => setConfirm(undefined)}
+          color={paper}
+          disabled={session.busy}
+        />
+      )}
+    </>
+  );
+}

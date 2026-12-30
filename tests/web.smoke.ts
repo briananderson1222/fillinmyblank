@@ -1,3 +1,4 @@
+import './identity.smoke.ts';
 import './pilot.smoke.ts';
 import './home.smoke.ts';
 import { test, type TestContext } from 'node:test';

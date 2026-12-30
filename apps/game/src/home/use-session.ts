@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
-import type { DeleteProfile, Move } from '@fimb/contracts';
+import { authorize } from '../identity/authorize';
+import { AppState, Platform } from 'react-native';
+import type { Challenge, IdentityStart, DeleteProfile, Move, Session } from '@fimb/contracts';
 import {
   enter,
   Expired,
@@ -27,10 +28,13 @@ export function useSession() {
   const [cache] = useState(() => createInboxCache<Snapshot>());
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
+  const [initialized, setInitialized] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState('');
   const [operation, setOperation] = useState<string>();
   const exclusive = useRef(false);
+  const authorization = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => authorization.current?.abort(), []);
   const moves = useRef(new Map<string, string>());
   const [pending, setPending] = useState(new Map<string, string>());
   const pages = useRef<string[]>([]);
@@ -139,7 +143,7 @@ export function useSession() {
     [run, restore],
   );
   useEffect(() => {
-    refresh();
+    void refresh().finally(() => setInitialized(true));
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') refresh();
     });
@@ -181,6 +185,46 @@ export function useSession() {
       else setDeleted(true);
     }, 'delete');
 
+  const identity = (
+    provider: IdentityStart['provider'],
+    intent: IdentityStart['intent'],
+    name?: string,
+  ) =>
+    run(async () => {
+      if (guest?.solo || guest?.token !== current.current?.token) return;
+      const controller = new AbortController();
+      authorization.current = controller;
+      const timer = setTimeout(() => controller.abort(), 300000);
+      const platform =
+        Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+      const start: IdentityStart = { provider, intent, platform };
+      const proof = await authorize(
+        () => request<Challenge>('identity/start', guest?.token, start),
+        controller.signal,
+      ).finally(() => {
+        clearTimeout(timer);
+        authorization.current = undefined;
+      });
+      if (controller.signal.aborted) return;
+      setOperation('identity-finish');
+      const result = await request<Session | undefined>('identity/finish', guest?.token, {
+        state: proof.state,
+        verifier: proof.verifier,
+        code: proof.code,
+        ticket: proof.ticket,
+        name,
+        confirm: intent === 'erase' ? 'DELETE' : undefined,
+      });
+      if (intent === 'erase') {
+        await clearGuest(false);
+        setDeleted(true);
+      } else if (result) {
+        await saveGuest(result.token);
+        await forgetPush().catch(() => {});
+        await restore(true, []);
+      }
+    }, 'identity');
+
   async function play(move: Move, circleId?: string) {
     if (!guest || guest.token !== current.current?.token) return;
     const { token } = guest;
@@ -217,6 +261,15 @@ export function useSession() {
     operation,
     pending,
     busy: !!operation || pending.size > 0,
+    identity,
+    initialized,
+    cancelIdentity: () => authorization.current?.abort(),
+    signOut: () =>
+      run(async () => {
+        if (!guest || guest.solo || guest.token !== current.current?.token) return;
+        await request('identity/sign-out', guest.token, {});
+        await clearGuest(false);
+      }, 'sign-out'),
     recover: (code: string) =>
       run(async () => {
         const { token } = await request<{ token: string }>('sessions/recover', undefined, { code });

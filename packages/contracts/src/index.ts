@@ -79,3 +79,5 @@ export {
 } from './activity.ts';
 export * from './billing.ts';
 export * from './diagnostics.ts';
+
+export * from './identity.ts';

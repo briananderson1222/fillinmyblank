@@ -15,6 +15,14 @@ const app = pool
   ? pilot(
       pool,
       {
+        IDENTITY_API_ORIGIN: process.env.IDENTITY_API_ORIGIN,
+        IDENTITY_WEB_ORIGIN: process.env.IDENTITY_WEB_ORIGIN,
+        GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+        APPLE_SERVICE_ID: process.env.APPLE_SERVICE_ID,
+        APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+        APPLE_KEY_ID: process.env.APPLE_KEY_ID,
+        APPLE_PRIVATE_KEY: process.env.APPLE_PRIVATE_KEY,
         MATCHING_PLAYERS: process.env.MATCHING_PLAYERS,
         MATCHING_QUEUE: process.env.MATCHING_QUEUE,
         ACTIVITY_DELIVERY: process.env.ACTIVITY_DELIVERY,

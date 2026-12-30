@@ -16,6 +16,7 @@ import { useReducedMotion, mint, gold, paper } from '../src/card-motion';
 import { Button, SeatPanel, s } from '../src/home/play';
 import { Dashboard } from '../src/home/dashboard';
 import { pastedInvite, useInvitation } from '../src/social/Invites';
+import { SignIn } from '../src/identity';
 import { useSession } from '../src/home/use-session';
 
 export default function Home() {
@@ -121,8 +122,8 @@ export default function Home() {
               Delete your account
             </Text>
             <Text style={s.light}>
-              Recover your profile first. This signs out your old session and uses the code once.
-              You’ll review the account before deleting it.
+              Sign in or recover your profile first. This signs out your old session. You’ll review
+              the account before deleting it.
             </Text>
             <Text style={s.light}>
               Still signed in elsewhere? Open Profile &amp; invites there to delete directly or
@@ -193,6 +194,7 @@ export default function Home() {
         )}
         {!guest && (
           <>
+            <SignIn session={session} returnOnly={deleting} />
             <TextInput
               secureTextEntry
               autoCapitalize="none"

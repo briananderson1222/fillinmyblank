@@ -11,7 +11,7 @@ export interface HomeGame {
 }
 export interface HomeFeed {
   pilot?: { matching: boolean };
-  profile: { id: string; name: string };
+  profile: { id: string; name: string; provider?: import('./identity.ts').Provider };
   games: HomeGame[];
   nextCursor?: string;
 }

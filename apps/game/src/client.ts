@@ -3,19 +3,19 @@ import { feedback } from './feedback';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { origin } from './origin';
+import { protect, restoreSession } from './identity/web-session';
 import { report } from './diagnostics';
 const key = 'fimb.guest.v1';
 const practiceKey = 'fimb.practice.v1';
 export const readGuest = (practice = false) => {
   const slot = practice ? practiceKey : key;
-  return Platform.OS === 'web'
-    ? window.sessionStorage.getItem(slot)
-    : SecureStore.getItemAsync(slot);
+  return Platform.OS === 'web' ? restoreSession(slot) : SecureStore.getItemAsync(slot);
 };
 export async function saveGuest(token: string | null, practice = false) {
   const slot = practice ? practiceKey : key;
   if (Platform.OS === 'web') {
-    if (token) window.sessionStorage.setItem(slot, token);
+    if (token)
+      window.sessionStorage.setItem(slot, token.startsWith('id1.') ? await protect(token) : token);
     else window.sessionStorage.removeItem(slot);
   } else if (token) await SecureStore.setItemAsync(slot, token);
   else await SecureStore.deleteItemAsync(slot);
@@ -49,6 +49,13 @@ export async function request<T>(
   try {
     const response = await fetch(`${origin}/v1/${path}`, {
       method,
+      ...(path.startsWith('identity')
+        ? {
+            credentials: 'omit' as const,
+            referrerPolicy: 'no-referrer' as const,
+            redirect: 'error' as const,
+          }
+        : {}),
       signal: controller.signal,
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),

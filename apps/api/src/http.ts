@@ -14,20 +14,25 @@ export function api(
   local = false,
   clock: () => number = Date.now,
   invited?: readonly string[],
+  webOrigin?: string,
 ) {
   const app = new Hono();
   app.use(
     '*',
     cors({
       origin: local
-        ? ['http://localhost:8081', 'http://127.0.0.1:8081']
-        : ['https://fillinmyblank.com'],
+        ? ['http://localhost:8081', 'http://127.0.0.1:8081', ...(webOrigin ? [webOrigin] : [])]
+        : [webOrigin ?? 'https://fillinmyblank.com'],
     }),
   );
   app.get('/health', (c) => c.json({ ok: true }));
   app.use('/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (!store) return c.json({ error: 'Game storage unavailable' }, 503);
+    // Social bearers include an absolute deadline covered by the stored
+    // digest. Enforce it for every service, including matching and billing.
+    const expires = /^Bearer id1\.(\d+)\./i.exec(c.req.header('Authorization') ?? '')?.[1];
+    if (expires && Number(expires) <= clock()) return c.json({ error: 'Session expired' }, 401);
     await next();
   });
   app.use('/v1/*', bodyLimit({ maxSize: 2048 }));
@@ -38,6 +43,7 @@ export function api(
     return c.json({ error: 'Try again later' }, 500);
   });
   if (!store) return app;
+  if (!invited) app.get('/v1/identity', (c) => c.json({ providers: [] }));
   diagnostics(app, clock);
   app.route('/v1', social(store, clock, invited));
   app.post('/v1/sessions', async (c) => {
