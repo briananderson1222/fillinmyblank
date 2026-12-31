@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Contact, ContactReport, HomeFeed, Provider } from '@fimb/contracts';
 import {
   bucket,
@@ -335,7 +336,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         [digest, page.cursor ?? zero, page.limit + 1],
       );
       const player = human(rows[0]);
-      return feed(
+      const home = feed(
         {
           id: player.player,
           name: player.name,
@@ -349,6 +350,12 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         page.limit,
         clock(),
       );
+      if (!player.practice)
+        home.supportRef = createHash('sha256')
+          .update('support:' + player.player)
+          .digest('hex')
+          .slice(0, 16);
+      return home;
     },
     async group(digest, id, action, clock) {
       if (action === 'read') {

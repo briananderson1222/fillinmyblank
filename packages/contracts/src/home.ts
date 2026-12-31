@@ -11,6 +11,8 @@ export interface HomeGame {
   inbox: Inbox;
 }
 export interface HomeFeed {
+  /** Private lookup hint for support. Never a login or recovery credential. */
+  supportRef?: string;
   pilot?: { matching: boolean; bots?: true };
   quickPlayRequiresLink?: true;
   profile: Pick<Profile, 'id' | 'name' | 'avatar' | 'provider' | 'providers'> & {
