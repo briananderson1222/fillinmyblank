@@ -11,6 +11,7 @@ import {
 } from './safety/model.ts';
 import { ban, confirmSeat, fileReport, recheck, shared, splitGroups } from './safety/postgres.ts';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { giftSource } from './shop/gifts.ts';
 import { accessiblePacks } from './shop/catalog.ts';
 import { activeProductsSql, productIds } from './shop/postgres.ts';
 import { deleteProfile } from './social/delete.ts';
@@ -38,6 +39,13 @@ import {
 } from './social/model.ts';
 
 export type RecordEvents = (tx: PoolClient, facts: GameEvent[]) => Promise<void>;
+// Only consenting current members. One bounded projection, no per-seat requests.
+const looks = `CASE WHEN c.mode='friends' AND c.state->'players' @> '[{"shareStyle":true}]'::jsonb THEN (
+  SELECT jsonb_object_agg(w.player_id,jsonb_strip_nulls(jsonb_build_object('companion',w.avatar,'frame',w.card_back)))
+  FROM jsonb_array_elements(c.state->'players') member
+  JOIN shop_wallet w ON w.player_id=(member->>'id')::uuid
+  WHERE member @> '{"shareStyle":true}'::jsonb AND (w.avatar IS NOT NULL OR w.card_back IS NOT NULL)
+) END AS looks`;
 const fields = 'c.id,c.title,c.mode,c.state AS circle,c.invite,c.expires::float8 AS expires';
 const signIns = `s.provider, CASE WHEN s.provider IS NOT NULL THEN
   ARRAY(SELECT provider FROM identities WHERE player=s.player ORDER BY provider) END AS providers`;
@@ -91,7 +99,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
     const [row] = await query<Membership & { products?: string[] }>(
       db,
       `
-      SELECT ${fields},s.player
+      SELECT ${fields},${looks},s.player
       ${deals ? `,CASE WHEN c.mode='friends' AND NOT c.state ? 'bots' THEN ARRAY(${activeProductsSql('circle')}) END AS products` : ''}
       FROM sessions s
       JOIN memberships m ON m.player=s.player AND m.circle=${deals ? 'coalesce($2::uuid,s.home)' : id ? '$2' : 's.home'}
@@ -312,6 +320,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       });
     },
     async home(digest, page, clock) {
+      const day = new Date(clock()).toISOString().slice(0, 10);
       // Keep the method lookup on the session side of the paginated membership join.
       const rows = await query<
         Group &
@@ -320,20 +329,29 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
           SignIns & {
             player: string;
             link_until: number | null;
+            balance: number;
+            claimed: boolean;
+            recap: boolean;
+            pieces: string[];
           }
       >(
         pool,
         `
-        SELECT p.id AS player,p.name,p.practice,p.avatar,links.*,s.verified_until::float8 AS link_until,w.avatar AS companion,w.card_back AS frame,${fields}
+        SELECT p.id AS player,p.name,p.practice,p.avatar,links.*,s.verified_until::float8 AS link_until,w.avatar AS companion,w.card_back AS frame,${fields},${looks},
+          coalesce(w.balance,0) AS balance
         FROM sessions s JOIN players p ON p.id=s.player
-        CROSS JOIN LATERAL (SELECT ${signIns} OFFSET 0) links
+        CROSS JOIN LATERAL (SELECT ${signIns},
+          EXISTS(SELECT FROM progression_profiles r WHERE r.player_id=p.id::text AND
+            (r.totals->>'xp')::bigint>coalesce((r.seen->>'xp')::bigint,0)) AS recap,
+          EXISTS(SELECT FROM shop_ledger WHERE player_id=p.id AND kind='award' AND source_id=$4) AS claimed,
+          ARRAY(SELECT source_id FROM shop_ledger WHERE player_id=p.id AND kind='purchase' AND source_id IN ('owl','avatar-sprout','sunny','avatar-miso')) AS pieces OFFSET 0) links
         LEFT JOIN shop_wallet w ON w.player_id=p.id
         LEFT JOIN LATERAL (
           SELECT circle FROM memberships WHERE player=s.player AND circle > $2
           ORDER BY circle LIMIT $3
         ) m ON true LEFT JOIN circles c ON c.id=m.circle
         WHERE s.digest=$1 ORDER BY m.circle`,
-        [digest, page.cursor ?? zero, page.limit + 1],
+        [digest, page.cursor ?? zero, page.limit + 1, giftSource(day)],
       );
       const player = human(rows[0]);
       const home = feed(
@@ -350,6 +368,12 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
         page.limit,
         clock(),
       );
+      if (player.recap) home.rewardsReady = true;
+      home.wallet = {
+        balance: player.balance,
+        giftDay: player.claimed ? undefined : day,
+        pieces: player.pieces,
+      };
       if (!player.practice)
         home.supportRef = createHash('sha256')
           .update('support:' + player.player)

@@ -3,7 +3,7 @@
     "name": "Fill in my Blank",
     "slug": "fillinmyblank",
     "scheme": "fillinmyblank",
-    "version": "0.1.0",
+    "version": "1.0",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "ios": {
@@ -18,6 +18,14 @@
         "NSPrivacyTracking": false,
         "NSPrivacyTrackingDomains": [],
         "NSPrivacyCollectedDataTypes": [
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmailAddress",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
           {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePurchaseHistory",
             "NSPrivacyCollectedDataTypeLinked": true,

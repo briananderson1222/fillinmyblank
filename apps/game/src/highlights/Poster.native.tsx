@@ -3,12 +3,12 @@ import { View, Image, Text, StyleSheet, Platform } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 import { Directory, File, Paths } from 'expo-file-system';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
-import { frames } from './frames';
+import { palette } from './frames';
 import { ink, paper, Preview } from '../card-motion';
 import { privateLine, type ImageProps } from './image';
 
-export function Poster({ card, frame, ref, onReady }: ImageProps) {
-  const { art, color, accent } = frames[frame];
+export function Poster({ tint, card, frame, ref, onReady }: ImageProps) {
+  const { art, color, accent } = palette(frame, tint);
   const poster = useRef<ComponentRef<typeof View>>(null);
   useImperativeHandle(
     ref,

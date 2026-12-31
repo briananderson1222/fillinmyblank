@@ -41,6 +41,14 @@ test('build identifiers and platform versions agree', () => {
       },
     ]);
     assert.equal(ios.privacyManifests.NSPrivacyTracking, false);
+    const email = ios.privacyManifests.NSPrivacyCollectedDataTypes.find(
+      (entry) => entry.NSPrivacyCollectedDataType === 'NSPrivacyCollectedDataTypeEmailAddress',
+    );
+    assert.equal(email.NSPrivacyCollectedDataTypeLinked, true);
+    assert.equal(email.NSPrivacyCollectedDataTypeTracking, false);
+    assert.deepEqual(email.NSPrivacyCollectedDataTypePurposes, [
+      'NSPrivacyCollectedDataTypePurposeAppFunctionality',
+    ]);
   } finally {
     if (previous === undefined) delete process.env.FIMB_BUILD_NUMBER;
     else process.env.FIMB_BUILD_NUMBER = previous;

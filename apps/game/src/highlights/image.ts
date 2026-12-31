@@ -9,6 +9,7 @@ export type ExportImage = { share: () => Promise<void>; download?: () => void };
 export type ImageProps = {
   card: ShareCard;
   frame: Frame;
+  tint?: import('@fimb/contracts').HomeFeed['profile']['frame'];
   ref: Ref<ExportImage>;
   onReady: () => void;
 };

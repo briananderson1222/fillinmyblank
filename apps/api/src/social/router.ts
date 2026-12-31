@@ -145,18 +145,25 @@ export function social(store: Store, clock: Clock, invited?: readonly string[], 
     await store.throttle(session, 'groups', clock());
     return c.json(await store.enter({ session, ...input.data }, clock), 201);
   });
-  app.post('/groups/:id/sharing', async (c) => {
-    const id = identifier.safeParse(c.req.param('id'));
-    const input = lineSharing.safeParse(await json(c));
-    if (!id.success || !input.success) return invalid(c);
-    await store.group(
-      await sessionDigest(c),
-      id.data,
-      input.data.allow ? 'allowLines' : 'hideLines',
-      clock,
-    );
-    return c.body(null, 204);
-  });
+  for (const kind of ['sharing', 'style'])
+    app.post(`/groups/:id/${kind}`, async (c) => {
+      const id = identifier.safeParse(c.req.param('id'));
+      const input = lineSharing.safeParse(await json(c));
+      if (!id.success || !input.success) return invalid(c);
+      await store.group(
+        await sessionDigest(c),
+        id.data,
+        kind === 'style'
+          ? input.data.allow
+            ? 'showStyle'
+            : 'hideStyle'
+          : input.data.allow
+            ? 'allowLines'
+            : 'hideLines',
+        clock,
+      );
+      return c.body(null, 204);
+    });
   for (const [method, path, action] of [
     ['GET', '/groups/:id', 'read'],
     ['POST', '/groups/:id/invite', 'rotate'],

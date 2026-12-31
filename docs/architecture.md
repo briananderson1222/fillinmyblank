@@ -38,7 +38,7 @@ The Quality check exports web assets, Android and iOS JavaScript bytecode and th
 PRs compare budgets to their base commit, and CI enforces absolute limits. Reduce ceilings after stable improvements. Treat any new performance envelope as an explicit design decision. Use sampled timings to investigate trends. Use deterministic SQL counts, payload and bytes to block regressions.
 
 
-The rewards projection reads totals, this week and the most recent play run in one SQL statement. CI checks both a new player and a decade of weekly records against the same byte and query limits. The route also authenticates and may settle up to eight pending events, which have separate costs. Keep the shop and rankings out of the turn read. Home joins only the viewer’s equipped sidekick and frame through the wallet primary key.
+The rewards projection reads totals, this week and the most recent play run in one SQL statement. CI checks both a new player and a decade of weekly records against the same byte and query limits. The route also authenticates and may settle up to eight pending events, which have separate costs. Home reads the viewer’s coin balance, daily claim, collection pieces and unseen XP with indexed lookups in the existing statement. It never settles events. Each friends group can project up to eight explicitly shared sidekicks and frames via wallet primary keys. These decorations are added to the response after audience checks, never to saved results or ballot entries. No ranking, inventory list or reward processing runs on a turn read.
 
 ## Game links and history
 

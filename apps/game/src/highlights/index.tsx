@@ -113,6 +113,7 @@ function Reveal({ round, reduce }: { round: Highlight; reduce: boolean }) {
 }
 
 type Props = {
+  tint?: import('./image').ImageProps['tint'];
   circleId: string;
   playerId: string;
   request: HighlightsRequest;
@@ -120,9 +121,10 @@ type Props = {
 };
 
 // Mount in a scrolling surface with a stable authenticated request callback.
-export function Highlights({ playerId, circleId, request, setSharing }: Props) {
+export function Highlights({ tint, playerId, circleId, request, setSharing }: Props) {
   return (
     <History
+      tint={tint}
       key={`${playerId}/${circleId}`}
       circleId={circleId}
       request={request}
@@ -131,7 +133,7 @@ export function Highlights({ playerId, circleId, request, setSharing }: Props) {
   );
 }
 
-function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
+function History({ tint, circleId, request, setSharing }: Omit<Props, 'playerId'>) {
   const client = useMemo(() => highlightsClient(circleId, request), [circleId, request]);
   const [rounds, setRounds] = useState<Highlight[]>([]);
   const [selected, select] = useState<string>();
@@ -143,6 +145,7 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
   const [consent, setConsent] = useState(false);
   const [warning, warn] = useState('');
   const poster = useRef<ExportImage>(null);
+  const [personal, setPersonal] = useState(false);
   const [ready, setReady] = useState(false);
   const reduce = useReducedMotion();
   const [frame, setFrame] = useState<Frame>('classic');
@@ -278,7 +281,8 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
         <Text style={s.title}>Share card preview</Text>
         <View style={s.artwork}>
           <Poster
-            key={`${frame}-${card.redacted}`}
+            tint={personal ? tint : undefined}
+            key={`${frame}-${personal}-${tint}-${card.redacted}`}
             ref={poster}
             frame={frame}
             card={card}
@@ -286,6 +290,16 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
           />
           {ready && !reduce && frame !== 'classic' && <Flourish key={play} frame={frame} />}
         </View>
+        {tint && frame === 'classic' && (
+          <Button
+            disabled={busy}
+            label={personal ? 'Use classic colors' : 'Use my card colors'}
+            press={() => {
+              setReady(false);
+              setPersonal(!personal);
+            }}
+          />
+        )}
         {owned ? (
           <>
             <Text style={s.label}>Choose a postcard frame</Text>

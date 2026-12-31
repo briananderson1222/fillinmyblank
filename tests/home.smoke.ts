@@ -513,6 +513,51 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   expect(writes).toBe(2);
 });
 
+test('the phone dock keeps a draft across a shop visit and wraps large text', async (t) => {
+  const feed: HomeFeed = {
+    profile,
+    games: [game('one', 'Weekend', true)],
+    pilot: { matching: false },
+    wallet: { balance: 8, giftDay: '2026-12-31', pieces: [] },
+  };
+  const service = shopService(
+    new MemoryShop(),
+    { isPlayer: async () => true, members: async () => [] },
+    () => Date.UTC(2026, 11, 31),
+  );
+  await service.award(profile.id, 8, 'earned');
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, feed);
+    if (url.pathname === '/v1/shop') {
+      expect(route.request().method()).toBe('GET');
+      return reply(route, await service.shop(profile.id));
+    }
+    return reply(route, {});
+  });
+  const nav = (name: string) => page.getByRole('button', { name, exact: true });
+  await nav('Play next').click();
+  await nav('a marching band').click();
+  await expect(nav('Crown a winner')).toBeInViewport();
+  await nav('Shop').click();
+  await nav('Sidekicks').click();
+  await nav('Miso, 10 coins').click();
+  await expect(page.getByText('Earn 2 more coins to unlock.')).toBeInViewport();
+  await expect(nav('Claim 3 Laugh Coins')).toBeInViewport();
+  await expect(nav('Pipkin, 20 coins')).toBeInViewport({ ratio: 0.95 });
+  await page.addStyleTag({
+    content: '[dir="auto"] {font-size:23px !important;line-height:1.32 !important}',
+  });
+  for (const label of ['Play', 'Daily Blank', 'Rewards & standings', 'Shop']) {
+    await expect(nav(label)).toBeInViewport();
+    const clipped = await nav(label).evaluate(
+      (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+    );
+    expect(clipped).toBe(false);
+  }
+  await page.goBack();
+  await expect(nav('a marching band')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('earned pins stay on the player’s own Rewards page and off anonymous ballots', async (t) => {
   const target = game('one', 'Weekend', true);
   const service = shopService(new MemoryShop(), {

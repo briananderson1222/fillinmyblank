@@ -112,6 +112,27 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
     const peer = await send<HomeFeed>('home', players[1]);
     assert.equal(peer.profile.companion, undefined);
     assert.equal(peer.profile.frame, undefined);
+    assert.equal(peer.games[0].inbox.seats[0].look, undefined);
+    if (!i) {
+      const consent = async (allow: boolean) => {
+        const response = await app.request(`/v1/groups/${circleId}/style`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ allow }),
+        });
+        assert.equal(response.status, 204);
+      };
+      await consent(true);
+      const visible = await send<HomeFeed>('home', players[1]);
+      assert.equal(visible.games[0].inbox.sharingStyle, undefined);
+      assert.deepEqual(visible.games[0].inbox.seats[0].look, {
+        companion: 'miso',
+        frame: 'eclipse',
+      });
+      assert.equal((await send<Inbox>('inbox', token)).sharingStyle, true);
+      await consent(false);
+      assert.equal(JSON.stringify(await send<Inbox>('inbox', players[1])).includes('miso'), false);
+    }
     const view = await send<Inbox>('inbox', players[1]);
     for (const [index, seat] of view.seats.entries()) {
       await send(`games/${circleId}/moves`, players[index], {

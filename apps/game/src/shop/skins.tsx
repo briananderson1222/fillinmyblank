@@ -1,6 +1,6 @@
-import { StyleSheet, View } from 'react-native';
-import { gold, ink, mint, paper } from '../card-motion';
-import type { ShopBadge } from '@fimb/contracts';
+import { Animated, StyleSheet, View } from 'react-native';
+import { gold, ink, mint, paper, useEntrance } from '../card-motion';
+import type { TableStyle, ShopBadge } from '@fimb/contracts';
 import { ProfileBadge } from './badge';
 
 type Props = { id: string | null };
@@ -32,11 +32,16 @@ export function ShopAvatar({ id }: Props) {
           />
         ))}
       <View style={[s.head, { backgroundColor }, sun && s.sun]}>
+        <View style={s.shine} />
+        {cat && <View style={s.stripes} />}
         <View style={s.eyes}>
-          <View style={s.eye} />
-          <View style={[s.eye, sun && s.wink]} />
+          <View style={s.eye}>
+            <View style={s.glint} />
+          </View>
+          <View style={[s.eye, sun && s.wink]}>{!sun && <View style={s.glint} />}</View>
         </View>
         <View style={[s.mouth, cat && s.nose]} />
+        {pip && <View style={s.tooth} />}
         {[-1, 1].map((side) => (
           <View key={side} style={[s.blush, { transform: [{ translateX: side * 13 }] }]} />
         ))}
@@ -70,6 +75,53 @@ export function CardBack({ id }: Props) {
     </View>
   );
 }
+export function TableLook({ look, reduce }: { look?: TableStyle; reduce: boolean }) {
+  if (!look?.frame && !look?.companion) return null;
+  return (
+    <View
+      aria-hidden
+      style={{
+        width: look.frame && look.companion ? 58 : 40,
+        height: 43,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {look.frame && (
+        <View style={{ transform: [{ scale: 0.62 }, { rotate: '-9deg' }] }}>
+          <CardBack id={look.frame} />
+        </View>
+      )}
+      {look.companion && (
+        <Sidekick key={look.companion} id={look.companion} reduce={reduce} inset={!!look.frame} />
+      )}
+    </View>
+  );
+}
+function Sidekick({ id, reduce, inset }: { id: string; reduce: boolean; inset: boolean }) {
+  const t = useEntrance(!reduce, 480);
+  const inputRange = [0, 0.32, 0.58, 0.84, 1];
+  return (
+    <Animated.View
+      style={{
+        marginLeft: inset ? -34 : 0,
+        transform: [
+          { translateY: t.interpolate({ inputRange, outputRange: [0, -7, 1, -3, 0] }) },
+          { scale: 0.64 },
+          {
+            rotate: t.interpolate({
+              inputRange,
+              outputRange: ['0deg', '12deg', '-6deg', '3deg', '0deg'],
+            }),
+          },
+        ],
+      }}
+    >
+      <ShopAvatar id={id} />
+    </Animated.View>
+  );
+}
 export function Swatch({ item }: { item: ShopBadge }) {
   if (item.slot === 'avatar') return <ShopAvatar id={item.id.slice(7)} />;
   if (item.slot === 'cardBack') return <CardBack id={item.id} />;
@@ -99,6 +151,43 @@ const s = StyleSheet.create({
     borderBottomWidth: 4,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  shine: {
+    position: 'absolute',
+    top: 3,
+    left: 7,
+    backgroundColor: '#ffffff9a',
+    width: 9,
+    height: 3,
+    borderRadius: 3,
+    transform: [{ rotate: '-25deg' }],
+  },
+  glint: {
+    width: 2,
+    height: 2,
+    borderRadius: 1,
+    marginLeft: 1,
+    marginTop: 1,
+    backgroundColor: paper,
+  },
+  stripes: {
+    position: 'absolute',
+    width: 8,
+    top: 0,
+    height: 6,
+    borderLeftWidth: 2,
+    borderRightWidth: 2,
+    borderColor: '#ad463b',
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
+  },
+  tooth: {
+    position: 'absolute',
+    height: 4,
+    width: 5,
+    bottom: 6,
+    backgroundColor: paper,
+    borderRadius: 1,
   },
   sun: { marginTop: 0, width: 43, height: 43 },
   eyes: { flexDirection: 'row', alignItems: 'center', gap: 10 },

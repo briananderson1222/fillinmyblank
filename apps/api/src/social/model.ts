@@ -50,6 +50,7 @@ export const random: Random = {
 };
 export type Actor = Profile & { practice: boolean };
 export type Group = {
+  looks?: Record<string, import('@fimb/contracts').TableStyle>;
   id: string;
   title: string;
   mode: GameMode;
@@ -67,7 +68,8 @@ export type Entry = {
   title?: string;
   name?: string;
 };
-export type GroupAction = 'allowLines' | 'hideLines' | 'read' | 'rotate' | 'revoke' | 'leave';
+export type GroupAction =
+  'showStyle' | 'hideStyle' | 'allowLines' | 'hideLines' | 'read' | 'rotate' | 'revoke' | 'leave';
 export type Clock = () => number;
 // Builds before the picker promise Pip and Dot and send no count.
 export const legacyBotCount = 2;
@@ -118,6 +120,12 @@ export function info(group: Group, player: string, now: number): GroupInfo {
   };
 }
 export function changeGroup(row: Membership, action: GroupAction, now: number) {
+  if (action === 'showStyle' || action === 'hideStyle') {
+    const me = row.circle.players.find((p) => p.id === row.player);
+    if (!me || row.mode !== 'friends' || row.circle.bots) return missing();
+    if (action === 'showStyle') me.shareStyle = true;
+    else delete me.shareStyle;
+  }
   if (action === 'allowLines' || action === 'hideLines') {
     const me = row.circle.players.find((p) => p.id === row.player);
     if (!me || row.mode !== 'friends' || row.circle.bots) return missing();
@@ -159,7 +167,22 @@ export function eraseGroup(group: Group, player: string, now: number) {
 }
 
 export function view(row: Membership, now: number) {
-  return inbox(row.circle, row.player, info(row, row.player, now).invite, now);
+  const box = inbox(row.circle, row.player, info(row, row.player, now).invite, now);
+  if (row.mode !== 'friends' || row.circle.bots) return box;
+  const visible = new Set(row.circle.players.filter((p) => p.shareStyle).map((p) => p.id));
+  if (visible.has(row.player)) box.sharingStyle = true;
+  // Decorate the authorized view only. Never attach style to a submission or stored result.
+  box.seats.forEach((seat, i) => {
+    const { owner, lastWinner } = row.circle.seats[i];
+    if (seat.turn.kind === 'judge') return;
+    if (visible.has(owner) && row.looks?.[owner]) seat.look = row.looks[owner];
+    if (seat.last && lastWinner) {
+      if (lastWinner === row.player) seat.wonLast = true;
+      if (visible.has(lastWinner) && row.looks?.[lastWinner])
+        seat.last = { ...seat.last, look: row.looks[lastWinner] };
+    }
+  });
+  return box;
 }
 export function feed(
   profile: HomeFeed['profile'],
@@ -184,6 +207,7 @@ export function feed(
       name: profile.name,
       ...(profile.avatar && { avatar: profile.avatar }),
       ...(profile.companion && { companion: profile.companion }),
+
       ...(profile.frame && { frame: profile.frame }),
       ...(profile.provider
         ? { provider: profile.provider, providers: profile.providers, linkUntil: profile.linkUntil }

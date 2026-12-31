@@ -25,14 +25,26 @@ import { Button, SeatPanel, Tool, s } from './play';
 
 type Props = HomeFeatureProps;
 
-export function Daily({ feed, token, returnToRewards }: Props & { returnToRewards?: () => void }) {
+export function Daily({
+  feed,
+  token,
+  refresh,
+  returnToRewards,
+}: Props & { returnToRewards?: () => void }) {
   const client = useMemo(
     () => dailyClient((path, body) => request(path.slice('/v1/'.length), token, body)),
     [token],
   );
-  return <DailyScreen sessionId={feed.profile.id} client={client} onBack={returnToRewards} />;
+  return (
+    <DailyScreen
+      onPlayed={refresh}
+      sessionId={feed.profile.id}
+      client={client}
+      onBack={returnToRewards}
+    />
+  );
 }
-export function Shop({ feed, token, refresh, portrait, visit }: Props) {
+export function Shop({ feed, onWallet, token, refresh, portrait, visit }: Props) {
   const send = useCallback(
     async (command?: ShopCommand) => {
       const result = await request<ShopView>('shop', token, command);
@@ -43,6 +55,7 @@ export function Shop({ feed, token, refresh, portrait, visit }: Props) {
   );
   return (
     <ShopScreen
+      onWallet={onWallet}
       visit={visit}
       portrait={portrait && { ...portrait, profile: feed.profile }}
       token={token}
@@ -127,6 +140,7 @@ export function History({ feed, token, initialCircle }: Props) {
       />
       {selected && feed.games.some((g) => g.circleId === selected) && (
         <Highlights
+          tint={feed.profile.frame}
           circleId={selected}
           playerId={feed.profile.id}
           request={send}
@@ -137,10 +151,14 @@ export function History({ feed, token, initialCircle }: Props) {
   );
 }
 
-export function Awards({ token, feed, reduce, openGame, visit }: Props) {
+export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit }: Props) {
   const daily = () => visit?.('daily');
   const [revision, refreshed] = useState(0);
   const [profile, setProfile] = useState<ProfileRewards>();
+  const hasRecap = profile && !!profile.recap;
+  useEffect(() => {
+    if (hasRecap !== undefined) onRecap?.(hasRecap);
+  }, [hasRecap, onRecap]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -223,7 +241,7 @@ export function Awards({ token, feed, reduce, openGame, visit }: Props) {
           save={run}
           error={error}
           pending={pending}
-          wallet={<Wallet key={revision} token={token} visit={visit} />}
+          wallet={<Wallet onWallet={onWallet} key={revision} token={token} visit={visit} />}
           play={play}
         >
           <Standings token={token} games={games} revision={revision} />
@@ -247,13 +265,16 @@ export function Awards({ token, feed, reduce, openGame, visit }: Props) {
 }
 
 // The profile read settles challenge payouts first. A wallet outage shouldn't hide ribbons.
-function Wallet({ token, visit }: Pick<Props, 'token' | 'visit'>) {
+function Wallet({ token, visit, onWallet }: Pick<Props, 'token' | 'visit' | 'onWallet'>) {
   const [shop, setShop] = useState<ShopView | null>();
   useEffect(() => {
     let active = true;
     request<ShopView>('shop', token)
       .then((result) => {
-        if (active) setShop(result);
+        if (active) {
+          setShop(result);
+          onWallet?.(result);
+        }
       })
       .catch(() => {
         if (active) setShop(null);
@@ -261,8 +282,11 @@ function Wallet({ token, visit }: Pick<Props, 'token' | 'visit'>) {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, onWallet]);
   const badge = shop?.badges.find((b) => b.id === shop.equipped);
+  const next = shop?.badges
+    .filter((b) => !shop.owned.includes(b.id))
+    .sort((a, b) => a.price - b.price)[0];
   return shop ? (
     <>
       {(shop.avatar || shop.cardBack) && (
@@ -275,7 +299,13 @@ function Wallet({ token, visit }: Pick<Props, 'token' | 'visit'>) {
       <Text style={s.label}>
         {shop.balance} Laugh Coin{shop.balance === 1 ? '' : 's'}
       </Text>
-      <Text style={s.body}>XP levels you up. Coins unlock pins, sidekicks and card backs.</Text>
+      <Text style={s.body}>
+        {next
+          ? shop.balance >= next.price
+            ? `You can afford ${next.name} · ${next.price} coins`
+            : `${next.price - shop.balance} more for ${next.name} · ${next.price} coins`
+          : 'Collection complete!'}
+      </Text>
       {visit && (
         <Tool
           label={shop.gift && !shop.gift.claimed ? 'Open daily gift' : 'Visit shop'}

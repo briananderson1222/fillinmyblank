@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Choice, Preview, gold, ink, mint, paper, useReducedMotion } from '../card-motion';
+import { feedback } from '../feedback';
 import { Crown } from '../crown';
 import { Button } from '../home/play';
 
@@ -21,12 +22,12 @@ export function dailyClient(
   };
 }
 
-type Props = { sessionId: string; client: DailyClient; onBack?: () => void };
+type Props = { onPlayed?: () => void; sessionId: string; client: DailyClient; onBack?: () => void };
 export function DailyScreen(props: Props) {
   return <DailyPage key={props.sessionId} {...props} />;
 }
 
-function DailyPage({ client, onBack }: Props) {
+function DailyPage({ client, onBack, onPlayed }: Props) {
   const [feed, setFeed] = useState<DailyFeed>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
@@ -43,12 +44,14 @@ function DailyPage({ client, onBack }: Props) {
       try {
         if (move) {
           const update = await client.submit(move);
-          if (version.current === request)
-            setFeed((old) => {
-              if (old?.today.id === update.id) return { ...old, today: update };
-              if (old?.ballot?.id === update.id) return { ...old, ballot: update };
-              return old;
-            });
+          if (version.current !== request) return;
+          feedback('confirmed');
+          onPlayed?.();
+          setFeed((old) => {
+            if (old?.today.id === update.id) return { ...old, today: update };
+            if (old?.ballot?.id === update.id) return { ...old, ballot: update };
+            return old;
+          });
         } else {
           const next = await client.load();
           if (version.current === request) setFeed(next);
@@ -76,7 +79,7 @@ function DailyPage({ client, onBack }: Props) {
         }
       }
     },
-    [client],
+    [client, onPlayed],
   );
 
   useEffect(() => {
@@ -105,7 +108,9 @@ function DailyPage({ client, onBack }: Props) {
             <Text style={s.linkText}>‹ Back to rewards</Text>
           </Pressable>
         ) : (
-          <View />
+          <Text accessibilityRole="header" style={s.title}>
+            Daily Blank
+          </Text>
         )}
         <Pressable
           accessibilityRole="button"
@@ -116,9 +121,11 @@ function DailyPage({ client, onBack }: Props) {
           <Text style={s.linkText}>{busy ? 'Updating…' : 'Refresh'}</Text>
         </Pressable>
       </View>
-      <Text accessibilityRole="header" style={s.title}>
-        Daily Blank
-      </Text>
+      {onBack && (
+        <Text accessibilityRole="header" style={s.title}>
+          Daily Blank
+        </Text>
+      )}
       {!!error && (
         <Text accessibilityRole="alert" style={s.intro}>
           {error}
@@ -268,7 +275,10 @@ function Panel({
                   selected={pick === c.id}
                   disabled={busy}
                   reduce={reduce}
-                  onPress={() => setPick(pick === c.id ? undefined : c.id)}
+                  onPress={() => {
+                    feedback('pick');
+                    setPick(pick === c.id ? undefined : c.id);
+                  }}
                 />
               ))}
               <Button
@@ -305,23 +315,23 @@ const s = StyleSheet.create({
     width: '100%',
     maxWidth: 560,
     alignSelf: 'center',
-    gap: 12,
-    paddingBottom: 40,
+    gap: 8,
+    paddingBottom: 6,
   },
   nav: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap' },
   link: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 6 },
   linkText: { fontSize: 16, color: mint, fontWeight: '900' },
-  title: { fontFamily: 'Slab', fontSize: 31, color: paper },
+  title: { fontFamily: 'Slab', fontSize: 25, color: paper, alignSelf: 'center' },
   intro: { color: paper, fontSize: 16, lineHeight: 23 },
   panel: {
     backgroundColor: paper,
     borderRadius: 18,
     borderBottomWidth: 5,
     borderColor: mint,
-    padding: 14,
-    gap: 12,
+    padding: 11,
+    gap: 7,
   },
-  body: { fontSize: 16, lineHeight: 23, color: ink, fontWeight: '600' },
+  body: { fontSize: 15, lineHeight: 20, color: ink, fontWeight: '600' },
   label: { fontSize: 17, fontWeight: '900', color: ink },
   deadline: { fontSize: 14, fontWeight: '700', color: '#31545c', alignSelf: 'center' },
 });
