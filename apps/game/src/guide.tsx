@@ -1,5 +1,6 @@
 import { actionTarget } from './action-target';
-import { useEffect, useState } from 'react';
+import { available, enabled, subscribe, toggleUsage } from './usage';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   Modal,
   Platform,
@@ -30,6 +31,7 @@ const controls = [
 
 export function FeedbackSettings() {
   const prefs = usePreferences();
+  const usage = useSyncExternalStore(subscribe, enabled, enabled);
   return (
     <View style={s.panel}>
       {controls.map(([key, label]) => (
@@ -63,6 +65,30 @@ export function FeedbackSettings() {
         Diagnostics share launches, error types, device type and app version. Names, cards and error
         details stay private.
       </Text>
+      {available && (
+        <>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="Share web analytics"
+            aria-checked={usage}
+            onPress={toggleUsage}
+            style={s.control}
+          >
+            <Text style={[s.tabName, { flex: 1 }]}>Share web analytics</Text>
+            <View
+              aria-hidden
+              style={[s.track, usage && { backgroundColor: '#13806c', alignItems: 'flex-end' }]}
+            >
+              <View style={s.thumb} />
+            </View>
+          </Pressable>
+          <Text style={s.copy}>
+            Let Google Analytics count visits to the game home page using a random browser ID for 30
+            days. Google receives browser and network information. No names or cards. Turn off here
+            at any time.
+          </Text>
+        </>
+      )}
       <Text style={s.copy}>
         Settings stay on this device. We also respect your system’s Reduce Motion setting.
       </Text>

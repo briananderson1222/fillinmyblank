@@ -577,6 +577,10 @@ test('diagnostics require consent and omit account data, error text and referrer
     return reply(route, {});
   });
   await button(page, /Settings/).click();
+  if (!process.env.EXPO_PUBLIC_GAME_GA4) {
+    await expect(page.getByRole('switch', { name: 'Share web analytics' })).toHaveCount(0);
+    await expect(page.locator('iframe[src="/usage.html"]')).toHaveCount(0);
+  }
   const opt = page.getByRole('switch', { name: 'Share app diagnostics' });
   await expect(opt).not.toBeChecked();
   const fault = () =>
