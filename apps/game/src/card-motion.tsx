@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import type { Result } from '@fimb/contracts';
 import { usePreferences } from './feedback/preferences';
+import { BotFace, type Bot } from './matching/cast';
 import { CardFace, Crown } from './crown';
 
 export const ink = '#142736',
@@ -343,7 +344,15 @@ const scraps = [
   [48, -23, '#ff826c'],
 ] as const;
 
-function Reveal({ result, reduce, stars }: { result: Result; reduce: boolean; stars?: number }) {
+type RevealProps = {
+  result: Result;
+  reduce: boolean;
+  stars?: number;
+  bot?: Bot;
+  remark?: string;
+};
+
+function Reveal({ result, reduce, stars, bot, remark }: RevealProps) {
   const progress = useEntrance(!reduce, 1220);
   const inputRange = [0, 0.19, 0.36, 0.52, 0.66, 1];
   const translateY = progress.interpolate({ inputRange, outputRange: [0, 7, -18, 3, -2, 0] });
@@ -376,7 +385,25 @@ function Reveal({ result, reduce, stars }: { result: Result; reduce: boolean; st
             aria-hidden
             style={!reduce && { transform: [{ translateY }, { rotate }, { scale }] }}
           >
-            <Crown width={94} />
+            {bot ? (
+              <View
+                style={{ width: 84, height: 90, justifyContent: 'flex-end', alignItems: 'center' }}
+              >
+                <BotFace bot={bot} size={74} />
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: -6,
+                    right: -2,
+                    transform: [{ rotate: '15deg' }],
+                  }}
+                >
+                  <Crown width={42} />
+                </View>
+              </View>
+            ) : (
+              <Crown width={94} />
+            )}
           </Animated.View>
           {!reduce &&
             scraps.map(([x, y, backgroundColor]) => {
@@ -411,7 +438,10 @@ function Reveal({ result, reduce, stars }: { result: Result; reduce: boolean; st
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={s.overline}>LAST ROUND</Text>
           <Animated.View style={!reduce && { opacity: show, transform: [{ scale: pop }] }}>
-            <Text style={s.winner}>{result.winner} won!</Text>
+            <Text style={[s.winner, bot && { fontSize: 19, lineHeight: 26 }]}>
+              {result.winner} won!
+            </Text>
+            {remark && <Text style={s.initial}>{bot ? `“${remark}”` : remark}</Text>}
             {stars !== undefined && (
               <Text style={s.initial}>
                 Your score · {stars} {stars === 1 ? 'star' : 'stars'}
@@ -432,15 +462,8 @@ function Reveal({ result, reduce, stars }: { result: Result; reduce: boolean; st
   );
 }
 
-export function WinningLine({
-  result,
-  reduce,
-  stars,
-}: {
-  result: Result;
-  reduce: boolean;
-  stars?: number;
-}) {
+export function WinningLine(props: RevealProps) {
+  const { result, reduce } = props;
   const [replay, setReplay] = useState(0);
   const line = `${result.winner} won! ${result.prompt.replace('____', () => result.card)}`;
   useEffect(() => {
@@ -448,7 +471,7 @@ export function WinningLine({
   }, [line]);
   return (
     <View style={s.result}>
-      <Reveal key={replay} result={result} stars={stars} reduce={reduce} />
+      <Reveal key={replay} {...props} />
       {!reduce && (
         <Pressable
           accessibilityRole="button"

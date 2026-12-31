@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Tool, s as shared } from './home/play';
+import { BotFace, botFor } from './matching/cast';
 import { Avatar } from './home/avatar';
 import { SymbolIcon } from './home/system';
 import { feedback, toggle } from './feedback';
@@ -233,19 +234,15 @@ export function PracticeGuide({
   );
   if (!box.practice) return null;
   const players = box.practice.scores;
-  const avatar = (i: number) =>
-    players[i].bot ? (
-      <View aria-hidden style={[s.initial, { backgroundColor: i % 2 ? gold : mint }]}>
-        <Text style={s.tabName}>{players[i].name[0]}</Text>
-      </View>
-    ) : (
-      <Avatar id="sprout" size={32} />
-    );
+  const avatar = (i: number) => {
+    const bot = players[i].bot && botFor(players[i].name);
+    return bot ? <BotFace bot={bot} size={42} /> : <Avatar id="sprout" size={42} />;
+  };
   return (
     <View style={s.practice}>
       <View style={s.row}>
         <Text accessibilityRole="header" style={s.eyebrow}>
-          OTHER BLANKS
+          {index ? 'SWITCH BLANKS' : 'PLAY FOR A STAR'}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -264,10 +261,14 @@ export function PracticeGuide({
       </View>
       {scores && (
         <View style={s.scoreboard}>
+          <Text style={s.copy}>Win a bot’s vote for a star. Three stars make a hat trick.</Text>
           {players.map((player, i) => (
             <View style={s.score} key={player.name}>
               {avatar(i)}
-              <Text style={[s.copy, { flex: 1 }]}>{player.bot ? player.name : 'You'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={s.tabName}>{player.bot ? player.name : 'You'}</Text>
+                {player.bot && <Text style={s.copy}>{botFor(player.name)?.taste}</Text>}
+              </View>
               <Text style={s.tabName}>★ {player.stars}</Text>
             </View>
           ))}
@@ -276,7 +277,11 @@ export function PracticeGuide({
       <View style={s.tabs}>
         {players.map((player, i) => {
           if (i === index) return null;
-          const label = player.bot ? player.name.split(' ·')[0] : 'My blank';
+          const label = player.bot
+            ? player.name.split(' ·')[0]
+            : box.seats[i].turn.kind === 'judge'
+              ? 'Judge now'
+              : 'My blank';
           return (
             <Pressable
               key={player.name}
@@ -355,14 +360,7 @@ const s = StyleSheet.create({
   },
   scoresLabel: { fontSize: 14, fontWeight: '600', color: paper, flexShrink: 1 },
   scoreboard: { backgroundColor: paper, borderRadius: 16, padding: 12, marginBottom: 10 },
-  score: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
-  initial: {
-    minWidth: 30,
-    minHeight: 30,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 15,
-  },
+  score: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56 },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tab: {
     flexBasis: 132,

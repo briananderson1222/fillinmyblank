@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { resolve, sep } from 'node:path';
 import { chromium, expect, type Page } from '@playwright/test';
 import { api } from '../apps/api/src/http.ts';
+import { botNames } from '@fimb/contracts/bots';
 import { Memory } from '../apps/api/src/store.ts';
 
 async function circle(t: TestContext) {
@@ -331,6 +332,75 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   await button(friend, 'Exit practice').click();
   await expect(friend.getByText(/^Invite code/)).toHaveText(before);
   await expect(friend.getByText(/Friend ★ 0/)).toBeVisible();
+});
+
+test('practice shows the entire cast, keeps votes anonymous and lets the winner judge next', async (t) => {
+  const { context } = await circle(t);
+  const page = await context.newPage();
+  let moves = 0;
+  page.on('request', (req) => {
+    if (req.url().endsWith('/v1/moves')) moves++;
+  });
+  await page.goto('https://game.fillinmyblank.com/');
+  const portraits = page.locator('img[src*="bots."]');
+  await expect(portraits).toHaveCount(4);
+  for (let i = 4; i < 7; i++) await button(page, 'Add a bot').click();
+  await expect(portraits).toHaveCount(7);
+  await button(page, /Practice with 7 bots/).click();
+  await expect(page.getByText('You judge. The bots answer right away.')).toBeVisible();
+  await button(page, 'Practice scores').click();
+  for (const taste of [
+    'Animal antics',
+    'Food disasters',
+    'Space oddities',
+    'Sports chaos',
+    'School drama',
+    'Royal nonsense',
+    'Showbiz mayhem',
+  ]) {
+    await expect(page.getByText(taste, { exact: true })).toBeVisible();
+  }
+  const offsets = new Set<string>();
+  for (const name of botNames) {
+    const portrait = button(page, `Play ${name} · BOT`).locator('img');
+    await expect
+      .poll(() => portrait.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+    offsets.add(await portrait.locator('..').evaluate((el) => getComputedStyle(el).left));
+  }
+  expect(offsets.size).toBe(7);
+  await button(page, 'Practice scores').click();
+  await choices(page).first().click();
+  await button(page, 'Post my blank').click();
+  await expect(choices(page)).toHaveCount(7);
+  await expect(choices(page).locator('img')).toHaveCount(0);
+  await expect(button(page, /Answer .*blank/)).toHaveCount(0);
+  await button(page, /Play Lou/).click();
+  await expect(page.getByText('Make Lou laugh')).toBeVisible();
+  await expect(
+    page.getByText(/^“(Give me a showstopper|I need a new band name|Make it loud)/),
+  ).toBeVisible();
+  await button(page, /Judge my blank/).click();
+  await expect(choices(page)).toHaveCount(7);
+  expect(moves).toBe(1);
+  await choices(page).first().click();
+  await button(page, 'Crown a winner').click();
+  const winner = (await page.getByText(/ · BOT won!/).innerText()).split(' ')[0];
+  const quote = await page.getByText(/^“/).innerText();
+  await button(page, /Replay reveal/).click();
+  await expect(page.getByText(quote)).toBeVisible();
+  await button(page, `Answer ${winner}’s blank`).click();
+  await expect(page.getByText(`Make ${winner} laugh`)).toBeVisible();
+  expect(moves).toBe(2);
+  await choices(page).last().click();
+  await expect(page.getByText(`Win a star if ${winner} picks your card.`)).toBeVisible();
+  await button(page, 'Send my card').click();
+  await expect(page.getByText(/won!/)).toBeVisible();
+  expect(moves).toBe(3);
+  await page.addStyleTag({
+    content: '[dir="auto"] { font-size: 24px !important; line-height: 1.35 !important }',
+  });
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
 });
 
 test('a horizontal pull previews once, Undo clears the pick, and a failed verdict awards nothing', async (t) => {

@@ -884,6 +884,7 @@ export function Dashboard({
                 </View>
               )}
               <BotStart
+                reduce={reduce}
                 practice
                 play={session.soloGame}
                 busy={busy}

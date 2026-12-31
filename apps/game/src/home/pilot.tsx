@@ -18,6 +18,7 @@ import { ActivityScreen } from '../activity/ActivityScreen';
 import { DailyScreen, dailyClient } from '../daily';
 import { Highlights } from '../highlights';
 import { ProfileAwards } from '../progression/ProfileAwards';
+import { BotRoster } from '../matching/cast';
 import { BotSeats, MatchingLobby, MatchSafety } from '../matching';
 import type { HomeFeatureProps } from './features';
 import { Button, SeatPanel, Tool, s } from './play';
@@ -498,6 +499,7 @@ function SessionMatches({ token, reduce, refresh }: Props) {
           </>
         )}
       </Text>
+      {!game.solo && <BotRoster names={game.bots} />}
       {feedback && (
         <Text accessibilityLiveRegion="polite" style={s.light}>
           {feedback}
@@ -540,6 +542,10 @@ function SessionMatches({ token, reduce, refresh }: Props) {
             ) : (
               <SeatPanel
                 key={seat.id}
+                practice={
+                  game.solo ? { box: game.inbox, select: choose, persistent: true } : undefined
+                }
+                quickBots={game.bots}
                 seat={seat}
                 ready={game.mode === 'quick' || game.people >= 3}
                 players={game.people}

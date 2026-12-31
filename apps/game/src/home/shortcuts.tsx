@@ -1,33 +1,8 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { gold, ink, mint, paper } from '../card-motion';
+import { ink, mint, paper } from '../card-motion';
 import { CardFace, Crown } from '../crown';
 import type { Feature } from './features';
-
-function Pair() {
-  return (
-    <View style={styles.pair} aria-hidden>
-      {[mint, gold].map((color, i) => (
-        <View
-          key={color}
-          style={[
-            styles.head,
-            {
-              backgroundColor: color,
-              borderRadius: i ? 18 : 8,
-              transform: [{ rotate: i ? '10deg' : '-10deg' }],
-            },
-          ]}
-        >
-          <View style={styles.stem} />
-          <View style={styles.signal} />
-          <View style={styles.eye} />
-          <View style={[styles.eye, i === 1 && { height: 2 }]} />
-          <View style={styles.smile} />
-        </View>
-      ))}
-    </View>
-  );
-}
+import { cast, Lineup } from '../matching/cast';
 
 const links = [
   ['highlights', 'Winning moments', 'Moments'],
@@ -54,7 +29,7 @@ export function Extras({
           style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
         >
           <View style={styles.icon} aria-hidden>
-            {bots ? <Pair /> : <CardFace laughing width={40} />}
+            {bots ? <Lineup bots={cast.slice(0, 2)} size={34} /> : <CardFace laughing width={40} />}
           </View>
           <Text style={styles.label}>{bots ? 'Bots' : 'Quick play'}</Text>
         </Pressable>
@@ -96,36 +71,6 @@ export function Extras({
 }
 
 const styles = StyleSheet.create({
-  pair: { flexDirection: 'row', alignItems: 'center', paddingTop: 6 },
-  head: {
-    width: 31,
-    height: 28,
-    borderWidth: 2,
-    borderColor: ink,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 6,
-  },
-  stem: { position: 'absolute', top: -7, width: 2, height: 6, backgroundColor: paper },
-  signal: {
-    position: 'absolute',
-    top: -10,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#ff957b',
-  },
-  eye: { width: 4, height: 6, borderRadius: 3, backgroundColor: ink },
-  smile: {
-    position: 'absolute',
-    width: 8,
-    height: 3,
-    bottom: 3,
-    borderBottomLeftRadius: 4,
-    borderBottomRightRadius: 4,
-    backgroundColor: ink,
-  },
   tools: {
     flexDirection: 'row',
     flexWrap: 'wrap',

@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { gold, ink, mint, paper } from '../card-motion';
 import { feedback } from '../feedback';
+import { cast, Lineup } from './cast';
+import { Bounce } from '../home/avatar';
 import { SymbolIcon } from '../home/system';
 
 export function BotStart({
@@ -11,12 +13,14 @@ export function BotStart({
   dealing = false,
   practice = false,
   featured = false,
+  reduce = true,
 }: {
   play: (botCount: number) => void;
   busy: boolean;
   dealing?: boolean;
   practice?: boolean;
   featured?: boolean;
+  reduce?: boolean;
 }) {
   const [count, setCount] = useState<number>(defaultBotCount);
   const action = practice ? 'Practice' : 'Play';
@@ -46,40 +50,37 @@ export function BotStart({
   }
 
   return (
-    <View style={styles.row}>
-      <View style={styles.stepper}>
-        {step(-1)}
-        <Text accessibilityLiveRegion="polite" style={styles.count}>
-          {count} bots
-        </Text>
-        {step(1)}
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={
-          featured && !dealing
-            ? `Play now. Practice with ${count} bots`
-            : dealing
-              ? 'Dealing…'
-              : `${action} with ${count} bots`
-        }
-        disabled={busy}
-        onPress={() => play(count)}
-        style={({ pressed }) => [
-          styles.play,
-          (!practice || featured) && styles.primary,
-          (pressed || busy) && styles.dim,
-        ]}
-      >
-        <SymbolIcon name="play.fill" color={color} size={14}>
-          <Text aria-hidden allowFontScaling={false} style={{ color }}>
-            ▶
+    <View style={{ alignItems: 'center', gap: 4 }}>
+      <Bounce key={count} reduce={reduce}>
+        <Lineup bots={cast.slice(0, count)} size={36} />
+      </Bounce>
+      <View style={styles.row}>
+        <View style={styles.stepper}>
+          {step(-1)}
+          <Text accessibilityLiveRegion="polite" style={styles.count}>
+            {count} bots
           </Text>
-        </SymbolIcon>
-        <Text style={[styles.label, { color }]}>
-          {dealing ? 'Dealing…' : featured ? 'Play now' : action}
-        </Text>
-      </Pressable>
+          {step(1)}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={dealing ? 'Dealing…' : `${action} with ${count} bots`}
+          disabled={busy}
+          onPress={() => play(count)}
+          style={({ pressed }) => [
+            styles.play,
+            (!practice || featured) && styles.primary,
+            (pressed || busy) && styles.dim,
+          ]}
+        >
+          <SymbolIcon name="play.fill" color={color} size={14}>
+            <Text aria-hidden allowFontScaling={false} style={{ color }}>
+              ▶
+            </Text>
+          </SymbolIcon>
+          <Text style={[styles.label, { color }]}>{dealing ? 'Dealing…' : action}</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import {
+  botNames,
   defaultBotCount,
   minBotCount,
   maxBotCount,
@@ -7,7 +8,7 @@ import {
   type Result,
   type Turn,
 } from '@fimb/contracts';
-import { selectPacks } from './evergreen.ts';
+import { packs, selectPacks } from './evergreen.ts';
 import { draw } from './draw.ts';
 export { packCatalog, selectPacks } from './evergreen.ts';
 
@@ -226,46 +227,52 @@ export function inbox(state: Circle, actor: string, invite: string, now: number)
   };
 }
 
-// Position is the persona in saved games. Preserve the original Pip and Dot order.
-const personas = [
-  { name: 'Pip', taste: /pigeon|goose|dog|horse|dads|raccoon|santa|alien|fairy|mayor|mom|ghost/i },
-  {
-    name: 'Dot',
-    taste:
-      /cake|cheese|gravy|fry|food|lasagna|olive|ravioli|egg|snack|hotel|fridge|kitchen|haircut/i,
-  },
-  {
-    name: 'Kit',
-    taste:
-      /space|moon|rocket|orbit|planet|star|asteroid|galax|robot|laser|satellite|mars|cosmic|gravity/i,
-  },
-  {
-    name: 'Ace',
-    taste:
-      /coach|trophy|score|team|ball|medal|race|stadium|helmet|sport|gym|game|champion|goal|skate/i,
-  },
-  {
-    name: 'Bea',
-    taste:
-      /school|teacher|homework|class|book|lesson|report|desk|test|library|principal|recess|pencil/i,
-  },
-  {
-    name: 'Max',
-    taste: /king|queen|castle|dragon|knight|wizard|throne|crown|royal|magic|treasure|sword|potion/i,
-  },
-  {
-    name: 'Lou',
-    taste:
-      /stage|show|band|sing|song|music|dance|party|concert|parade|piano|drum|movie|comedy|audience/i,
-  },
-];
+// Each bot recognizes its themed deck as well as related cards in the house mix.
+// Build the index once from shipped text, never from players' hands or identities.
+function preference(packId: string, taste: RegExp) {
+  const pack = packs.find(({ id }) => id === packId);
+  if (!pack) throw new Error('Missing bot deck');
+  const theme = new Set([...pack.prompts, ...pack.answers]);
+  return (card: string) => theme.has(card) || taste.test(card);
+}
+
+const preferences = {
+  Pip: preference(
+    'paws',
+    /pigeon|goose|dog|horse|raccoon|squirrel|hamster|parrot|kitten|puppy|\bcat\b/i,
+  ),
+  Dot: preference(
+    'leftovers',
+    /cake|cheese|gravy|fry|fries|food|lasagna|olive|ravioli|egg|snack|fridge|kitchen/i,
+  ),
+  Kit: preference(
+    'space',
+    /space|moon|rocket|orbit|planet|star|asteroid|galax|robot|laser|satellite|mars|cosmic|gravity|alien/i,
+  ),
+  Ace: preference(
+    'sports',
+    /coach|trophy|score|team|ball|medal|race|stadium|helmet|sport|gym|game|champion|goal|skate/i,
+  ),
+  Bea: preference(
+    'school',
+    /school|teacher|homework|class|book|lesson|report|desk|test|library|principal|recess|pencil/i,
+  ),
+  Max: preference(
+    'castle',
+    /king|queen|castle|dragon|knight|wizard|throne|crown|royal|magic|treasure|sword|potion/i,
+  ),
+  Lou: preference(
+    'show',
+    /stage|show|band|sing|song|music|dance|party|concert|parade|piano|drum|movie|comedy|audience/i,
+  ),
+} satisfies Record<(typeof botNames)[number], (card: string) => boolean>;
 
 // A single human and sessionless computer players. Freeze their clock between turns.
 export function startPractice(state: Circle, random: Random, count = defaultBotCount) {
   if (state.players.length !== 1) throw new RuleError('Practice requires a new game');
   if (!Number.isInteger(count) || count < minBotCount || count > maxBotCount)
     throw new RuleError('Choose 2 to 7 bots.');
-  state.bots = personas.slice(0, count).map(({ name }) => {
+  state.bots = botNames.slice(0, count).map((name) => {
     const id = random.id();
     join(state, id, `${name} · BOT`, random);
     return id;
@@ -275,8 +282,8 @@ export function startPractice(state: Circle, random: Random, count = defaultBotC
 
 // Ranking sees only the available text. A ballot never carries author information.
 export function favorite(cards: string[], persona: number, random: Random) {
-  const { taste } = personas[persona];
-  const weights = cards.map((card) => 1 + random.index(5) + (taste.test(card) ? 4 : 0));
+  const likes = preferences[botNames[persona]];
+  const weights = cards.map((card) => 1 + random.index(5) + (likes(card) ? 4 : 0));
   const best = Math.max(...weights);
   const ties = weights.flatMap((weight, i) => (weight === best ? [i] : []));
   return ties[random.index(ties.length)];
