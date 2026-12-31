@@ -77,7 +77,7 @@ test('web visit card remembers either choice and honors withdrawal across tabs',
       no.x >= 0 &&
       yes.x + yes.width <= 320,
   ).toBe(true);
-  await large.evaluate((el) => el.remove());
+  await large.evaluate((el) => el.parentNode?.removeChild(el));
   await page.getByRole('button', { name: /What we collect/ }).click();
   await expect(page.getByText(/IP address/)).toBeVisible();
   expect(await stored()).toBeNull();
