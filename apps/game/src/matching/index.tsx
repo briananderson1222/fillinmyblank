@@ -1,6 +1,7 @@
 import type { MatchingCommand, MatchingView, MatchGame } from '@fimb/contracts';
 import { useState, type ReactNode } from 'react';
 import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { BotRoster } from './cast';
 import { BotCard } from './Bots';
 export { BotSeats } from './Bots';
 import { Button, Tool } from '../home/play';
@@ -103,6 +104,7 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                 {game.people} {game.people === 1 ? 'person' : 'people'}
                 {game.bots.length ? ` + ${game.bots.join(', ')}` : ''}
               </Text>
+              <BotRoster names={game.bots} />
               {game.waiting ? (
                 <Text style={s.body}>Looking for players! We’ll hold your blank for 24 hours.</Text>
               ) : game.mode === 'quick' && seat.prompt ? (
@@ -159,10 +161,13 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                   {new Date(quick.expiresAt).toLocaleString()}.
                 </Text>
                 {quick.latest && (
-                  <Text style={s.body}>
-                    {quick.latest.winner} won!{' '}
-                    {quick.latest.prompt.replace('____', quick.latest.card)}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {quick.botFill && <BotRoster names={[quick.latest.winner]} />}
+                    <Text style={[s.body, { flexShrink: 1 }]}>
+                      {quick.latest.winner} won!{' '}
+                      {quick.latest.prompt.replace('____', quick.latest.card)}
+                    </Text>
+                  </View>
                 )}
                 <Text style={s.body}>Leaving cancels your quick play rounds.</Text>
                 <Action

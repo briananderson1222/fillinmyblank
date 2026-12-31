@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { bundledWorker, type Dispatch } from './pilot-fixture.ts';
-import { defaultBotCount, type Inbox, type Session } from '@fimb/contracts';
+import { botNames, defaultBotCount, type Inbox, type Session } from '@fimb/contracts';
 import { empty, favorite, inbox, join, playTurn, RuleError, startPractice } from '@fimb/engine';
 import budgets from '../scripts/budgets.json' with { type: 'json' };
 import { api } from '../apps/api/src/http.ts';
@@ -178,6 +178,25 @@ async function round(dispatch: Dispatch) {
   assert.equal((await request('moves', b, renew)).status, 409);
   assert.equal((await read(b)).seats.find((s) => s.mine)?.turn.kind, 'choose');
 }
+test('the seven practice characters favor their own themed cards even without keywords', () => {
+  const random = { id: () => crypto.randomUUID(), index: () => 0 };
+  const themed = [
+    'double whiskers',
+    'a tactical crouton',
+    'a suit full of air',
+    'a lucky shin guard',
+    'a chalky handprint',
+    'my trusty mule',
+    'a mic drop dent',
+  ];
+  assert.deepEqual(botNames, ['Pip', 'Dot', 'Kit', 'Ace', 'Bea', 'Max', 'Lou']);
+  for (const [i, card] of themed.entries()) {
+    assert.equal(favorite(['a tiny door', card], i, random), 1);
+    assert.equal(favorite([card, 'a tiny door'], i, random), 0);
+    assert.equal(favorite(['a tiny door', card], (i + 1) % botNames.length, random), 0);
+  }
+});
+
 test('practice sizes keep anonymous hands frozen through other verdicts and long breaks', () => {
   const random = { id: () => crypto.randomUUID(), index: () => 0 };
   const state = empty();

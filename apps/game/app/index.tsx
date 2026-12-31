@@ -90,6 +90,10 @@ export default function Home() {
       if (!guest) nickname.current?.focus();
     }
   }, [afterPractice, busy, guest]);
+  function switchBlank(index: number) {
+    setGame(index);
+    top();
+  }
   const cancel = useCallback(() => {
     window.history.replaceState(null, '', '/');
     setDeleting(false);
@@ -304,6 +308,7 @@ export default function Home() {
                   </View>
                   <BotStart
                     featured
+                    reduce={reduce}
                     practice
                     play={soloGame}
                     busy={busy}
@@ -453,7 +458,13 @@ export default function Home() {
                 Invite code{'\n'}
                 {box.invite}
               </Text>
-              <BotStart practice play={soloGame} busy={busy} dealing={operation === 'practice'} />
+              <BotStart
+                reduce={reduce}
+                practice
+                play={soloGame}
+                busy={busy}
+                dealing={operation === 'practice'}
+              />
             </>
           )}
           {(box.practice ? [box.seats[game]] : [...box.seats])
@@ -461,15 +472,11 @@ export default function Home() {
             .map((seat) => (
               <SeatPanel
                 key={seat.owner}
-                practiceBots={box.practice ? box.seats.length - 1 : undefined}
-                seat={
-                  box.practice && seat.last?.winner === box.name
-                    ? { ...seat, last: { ...seat.last, winner: 'You' } }
-                    : seat
-                }
+                practice={box.practice ? { box, select: switchBlank } : undefined}
+                seat={seat}
                 ready={box.seats.length >= 3}
                 players={box.seats.length}
-                stars={box.stars}
+                stars={box.practice ? undefined : box.stars}
                 pending={operation}
                 reduce={reduce}
                 play={async (move) => {
@@ -479,15 +486,7 @@ export default function Home() {
               />
             ))}
           {box.practice && (
-            <PracticeGuide
-              busy={busy}
-              box={box}
-              index={game}
-              select={(next) => {
-                setGame(next);
-                top();
-              }}
-            />
+            <PracticeGuide busy={busy} box={box} index={game} select={switchBlank} />
           )}
           {box.practice && !deleting && fromStart && box.seats.some((seat) => seat.last) && (
             <View style={{ alignItems: 'center' }}>

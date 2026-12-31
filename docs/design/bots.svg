@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="784" height="112" viewBox="0 0 784 112" stroke="#142736" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="#fff9eb">
+  <title>Pip, Dot, Kit, Ace, Bea, Max and Lou</title>
+  <defs>
+    <path id="badge" d="M56 12a49 49 0 1 1-.1 0" stroke="#fff9eb" stroke-width="4"/>
+    <path id="star" d="m0-13 4 8 9 1-7 7 2 9-8-5-8 5 2-9-7-7 9-1Z"/>
+    <g id="visor">
+      <rect x="17" y="42" width="78" height="40" rx="19" fill="#142736"/>
+      <path d="M23 61q1-13 15-13h12" stroke="#445469" stroke-width="3"/>
+    </g>
+    <g id="blush" stroke="none" fill="#ff837f">
+      <ellipse cx="30" cy="68" rx="6" ry="3"/><ellipse cx="82" cy="68" rx="6" ry="3"/>
+    </g>
+  </defs>
+  <!-- Pip, wildlife scout -->
+  <g>
+    <use xlink:href="#badge" fill="#ffb45b"/>
+    <path d="M31 86q-22-2-20-19Q0 41 18 12q17 2 30 17h16Q77 14 94 12q18 29 7 55 2 17-20 19" fill="#57e2bc"/>
+    <path d="M19 37l3-15 13 10m42 0 13-10 3 15" fill="#142736"/>
+    <path d="M20 81L7 94l23 1-1 10 15-13" fill="#ff685b"/>
+    <path d="M22 76h69L78 96l-23 11-26-14Z" fill="#f15c59"/>
+    <path d="M40 92l18 7 11-5" stroke="#ffbd83" stroke-width="3" fill="none"/>
+    <use xlink:href="#visor"/>
+    <path d="M34 62v-5m34 5q5-6 10-1" stroke="#80ffda" stroke-width="6"/>
+    <use xlink:href="#blush"/>
+    <path d="M45 64q11 5 22-1-7 25-22 1" stroke="none"/>
+    <path d="M43 28l-3-10 11 6L61 9l3 20" fill="#57e2bc"/>
+  </g>
+  <!-- Dot, pastry chef -->
+  <g transform="translate(112)">
+    <use xlink:href="#badge" fill="#fd8b98"/>
+    <path d="M30 98q24-31 52 0" stroke-width="7"/>
+    <rect x="10" y="31" width="92" height="59" rx="28" fill="#ffca47"/>
+    <g transform="rotate(-9 52 35)">
+      <path d="M28 43v-8Q7 33 14 16q5-10 19-6Q45-3 58 9q23-7 22 10 0 10-11 13v11Z"/>
+      <path d="M39 35l-2-10m18 11 2-12" stroke-width="3"/>
+    </g>
+    <use xlink:href="#visor"/>
+    <path d="M30 60q5-11 11 0m30 0q5-11 11 0" stroke="#ffdb72" fill="none" stroke-width="5"/>
+    <path d="M56 64q-9-7-15 1-5 5-10 1 6 16 25 6 19 10 25-6-5 4-10-1-6-8-15-1Z" stroke="none"/>
+    <path d="M56 92q-27-19-21 11l21-5q27 17 21-14Z" fill="#f35959"/>
+    <circle cx="56" cy="95" r="6" fill="#ff927e"/>
+  </g>
+  <!-- Kit, space cadet -->
+  <g transform="translate(224)">
+    <use xlink:href="#badge" fill="#8e83f9"/>
+    <circle cx="56" cy="54" r="45" fill="#bfefff"/>
+    <path d="M18 46q8-25 32-28" stroke="#fff" stroke-width="7" fill="none"/>
+    <path d="M46 43L61 20" stroke-width="5"/><circle cx="62" cy="18" r="9" fill="#f688c4"/>
+    <rect x="13" y="35" width="86" height="54" rx="24" fill="#c59bfc"/>
+    <use xlink:href="#visor"/>
+    <path d="M32 53v9m46-9v9" stroke="#dfbaff" stroke-width="7"/>
+    <circle cx="55" cy="68" r="5" stroke="none"/>
+    <path d="M7 49h8v22H7Q1 60 7 49m98 0h-8v22h8q6-11 0-22M26 83q30 10 60 0l-2 13q-28 15-56 0Z" fill="#bfefff"/>
+    <use xlink:href="#star" transform="translate(88 22) rotate(16)" fill="#ffcc48"/>
+    <circle cx="55" cy="96" r="5" fill="#fe828b"/>
+  </g>
+  <!-- Ace, racing champ -->
+  <g transform="translate(336)">
+    <use xlink:href="#badge" fill="#74dbef"/>
+    <path d="M26 98q30-39 60 0l-30 9Z" fill="#ff795a"/>
+    <rect x="12" y="24" width="88" height="65" rx="24" fill="#ff8d5f"/>
+    <path d="M12 47Q8 11 48 8q36-1 41 28Z" fill="#ff5c55"/>
+    <path d="M35 32Q79 10 106 31L74 44l-58 3Z" fill="#ffe070"/>
+    <path d="M27 17l5 6 11-8" fill="none" stroke="#fff9eb" stroke-width="5"/>
+    <path d="M9 46h94l-6 18q-20 13-36-5l-5-8-5 8Q35 77 15 64Z" fill="#142736"/>
+    <path d="M21 58l8-8m3 10 8-8m31 5 7-7m3 10 9-9" stroke="#81ebed"/>
+    <path d="M40 71q16 5 32-2-10 23-32 2Z" stroke-width="3"/>
+    <path d="M39 95l17 8 16-8" stroke="#fff9eb" fill="none" stroke-width="5"/>
+  </g>
+  <!-- Bea, head librarian -->
+  <g transform="translate(448)">
+    <use xlink:href="#badge" fill="#9ce9d8"/>
+    <circle cx="56" cy="19" r="16" fill="#f584a7"/>
+    <path d="M27 13l65 16 6 6-9 1-64-14Z" fill="#ffca36" stroke-width="3"/>
+    <path d="M25 94q30-35 62 0l-30 13Z" fill="#725abe"/>
+    <path d="M30 85l13 18 13-13 13 13 13-18"/>
+    <rect x="11" y="26" width="90" height="63" rx="24" fill="#ffa6bb"/>
+    <path d="M45 55q11-9 22 0" fill="none"/>
+    <g fill="#142736">
+      <circle cx="33" cy="54" r="19"/><circle cx="79" cy="54" r="19"/>
+    </g>
+    <path d="M25 46l5-4m41 4 5-4" stroke="#a9ebff" stroke-width="3"/>
+    <path d="M36 50v9m40-9v9" stroke-width="6" stroke="#ffda75"/>
+    <path d="M49 74q7 8 15-2" fill="none"/>
+    <path d="M14 75h8m68 0h8" stroke="#dc4978"/>
+  </g>
+  <!-- Max, wizard -->
+  <g transform="translate(560)">
+    <use xlink:href="#badge" fill="#ffc961"/>
+    <rect x="14" y="30" width="84" height="58" rx="20" fill="#61cbea"/>
+    <use xlink:href="#visor"/>
+    <path d="M30 58l11-2m29 0 11 2" stroke="#8cf4ff" stroke-width="5"/>
+    <path d="M19 68q13 6 25 0l12 6 13-6q11 6 24 0L80 92l-6-6-18 22-18-22-6 6Z"/>
+    <path d="M49 81l7 8 8-8" fill="#142736"/>
+    <path d="M6 47l23-14L58 5l30 5-19 9 15 14 22 14Z" fill="#8567dc"/>
+    <path d="M29 33h55" stroke-width="7"/>
+    <use xlink:href="#star" transform="translate(54 29) scale(.82)" fill="#ffda48"/>
+    <circle cx="89" cy="12" r="6" fill="#ffda48" stroke-width="3"/>
+  </g>
+  <!-- Lou, headliner -->
+  <g transform="translate(672)">
+    <use xlink:href="#badge" fill="#ff92b6"/>
+    <path d="M13 53C9-4 101-4 99 53" stroke-width="10" fill="none"/>
+    <path d="M31 40L20 9l23 11L55 3l11 16 25-9-10 33Z" fill="#fa608b"/>
+    <path d="M27 92q29-32 58 0l-29 14Z" fill="#6e4a9c"/>
+    <rect x="14" y="32" width="84" height="59" rx="25" fill="#ffcf55"/>
+    <path d="M9 45h9v32H9Q0 59 9 45m94 0h-9v32h9q9-18 0-32" fill="#69f1c1"/>
+    <g fill="#142736">
+      <use xlink:href="#star" transform="translate(36 54) scale(1.23)"/>
+      <use xlink:href="#star" transform="translate(76 54) scale(1.23)"/>
+    </g>
+    <path d="M30 53l6-5m34 5 6-5" stroke="#fff9eb" stroke-width="3"/>
+    <path d="M43 69q13 3 26 0-13 27-26 0" fill="#ff628e"/>
+    <path d="M101 75Q94 89 75 85" fill="none"/><rect x="67" y="79" width="13" height="9" rx="4" fill="#142736"/>
+  </g>
+</svg>

@@ -11,6 +11,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { FoldPreview, SymbolIcon } from './system';
+import { BotFace, botFor, lineFor, type Bot } from '../matching/cast';
+import { Bounce } from './avatar';
 import { Crown } from '../crown';
 import { feedback } from '../feedback';
 import { useDismissOnBack } from '../feedback/back';
@@ -160,7 +162,11 @@ function Hand({
   reduce,
   draft,
   split,
+  practice,
+  opponent,
 }: {
+  practice: boolean;
+  opponent?: Bot;
   split: boolean;
   draft?: Draft;
   seat: Seat;
@@ -215,16 +221,26 @@ function Hand({
   }
   const locked = !selected || (busy && !sending);
   const judge = turn.kind === 'judge';
-  const hint = judge
-    ? `${choices.length} anonymous replies` +
-      (turn.closesAt
+  function hint() {
+    if (turn.kind === 'judge') {
+      const deadline = turn.closesAt
         ? ` · Judge by ${new Date(turn.closesAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
-        : '')
-    : !selected
-      ? 'Tap or slide a card to try it'
-      : turn.kind === 'choose'
-        ? 'Ready to post. Last chance to look wise.'
-        : 'Only you can see your cards';
+        : '';
+      return `${choices.length} anonymous replies${deadline}`;
+    }
+    if (opponent)
+      return selected
+        ? `Win a star if ${opponent.name} picks your card.`
+        : `“${lineFor(opponent.hints, id)}”`;
+    if (practice && turn.kind === 'choose')
+      return selected
+        ? 'Post it to see the bots’ replies.'
+        : 'You judge. The bots answer right away.';
+    if (!selected) return 'Tap or slide a card to try it';
+    return turn.kind === 'choose'
+      ? 'Ready to post. Last chance to look wise.'
+      : 'Only you can see your cards';
+  }
   if (!choices.length || (judge && choices.length < 2)) {
     return <Text style={s.light}>The deck drew a blank. Refresh in a bit for cards.</Text>;
   }
@@ -235,15 +251,24 @@ function Hand({
     <View style={[table.column, split && table.split]}>
       <View style={[table.column, split && table.pane]}>
         <View style={[table.header, !!seat.last && { marginTop: 8 }]}>
-          <Text accessibilityRole="header" style={table.heading}>
-            {heading}
+          <Text
+            accessibilityRole="header"
+            style={[table.heading, opponent && !split && { fontSize: 22 }]}
+          >
+            {opponent ? `Make ${opponent.name} laugh` : heading}
           </Text>
           <View style={table.face}>
-            <Reaction
-              key={sending ? 'pending' : (pick ?? 'blank')}
-              picked={!!selected && !sending}
-              reduce={reduce}
-            />
+            {opponent ? (
+              <Bounce key={pick ?? 'ready'} reduce={reduce}>
+                <BotFace bot={opponent} size={64} />
+              </Bounce>
+            ) : (
+              <Reaction
+                key={sending ? 'pending' : (pick ?? 'blank')}
+                picked={!!selected && !sending}
+                reduce={reduce}
+              />
+            )}
           </View>
         </View>
         {!showLine && (seat.prompt || (split && choosing)) && (
@@ -270,7 +295,7 @@ function Hand({
           </View>
         )}
         <View style={table.caption}>
-          <Text style={table.hint}>{hint}</Text>
+          <Text style={table.hint}>{hint()}</Text>
           {selected && !passing && <TableLink label="Undo" disabled={busy} act={() => preview()} />}
         </View>
       </View>
@@ -293,7 +318,9 @@ function Hand({
         {turn.kind === 'answer' && passing ? (
           <View style={table.confirm}>
             <Text accessibilityLiveRegion="polite" style={s.body}>
-              Passing is final. If fewer than two friends reply, this round wraps up with no star.
+              {practice
+                ? 'Skip this hand? You’ll get new cards and won’t earn a star this round.'
+                : 'Passing is final. If fewer than two friends reply, this round wraps up with no star.'}
             </Text>
             <View style={s.actionRow}>
               <Button
@@ -364,6 +391,73 @@ function ReplyMark({ reduce }: { reduce: boolean }) {
   );
 }
 
+type Practice = { box: Inbox; select: (index: number) => void; persistent?: boolean };
+
+function turnLabel(seat: Seat, practice?: Practice, opponent?: Bot) {
+  if (opponent) return `${opponent.name.toUpperCase()} · BOT JUDGE`;
+  if (!seat.mine) return `${seat.owner}’s blank`;
+  if (canJudge(seat)) return 'READY TO JUDGE';
+  if (practice && !practice.persistent)
+    return `SOLO PRACTICE · ${practice.box.seats.length - 1} BOTS`;
+  return 'YOUR BLANK';
+}
+
+function PracticeScore({ score, reduce }: { score: number; reduce: boolean }) {
+  const hatTrick = score > 0 && score % 3 === 0;
+  const goal = score + 3 - (score % 3);
+  return (
+    <Bounce key={score} reduce={reduce || !score}>
+      <Text
+        accessibilityLabel={
+          hatTrick ? `Hat trick! ${score} stars` : `Practice goal: ${score} of ${goal} stars`
+        }
+        style={{ color: gold, fontWeight: '800', fontSize: 14 }}
+      >
+        {hatTrick ? `★ ${score} · Hat trick!` : `★ ${score}/${goal}`}
+      </Text>
+    </Bounce>
+  );
+}
+
+// Practice keeps the player in the first seat. Switch only on a tap, never
+// moving a player away from a verdict or submitting a card along the way.
+function SwitchRole({ box, select, seat, busy }: Practice & { seat: Seat; busy: boolean }) {
+  const { seats } = box;
+  const readyToJudge = seats[0].turn.kind === 'judge';
+  if (seat.mine && readyToJudge) return null;
+  if (!seat.last && !readyToJudge) return null;
+  let nextIndex = 0;
+  if (seat.mine) {
+    nextIndex = seats.findIndex((other) => other.owner === seat.last?.winner);
+  } else if (!readyToJudge) {
+    nextIndex = (seats.findIndex((other) => other.id === seat.id) + 1) % seats.length;
+  }
+  const next = seats[nextIndex];
+  if (!next) return null;
+  const target = botFor(next.owner);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={busy}
+      onPress={() => {
+        feedback('pick');
+        select(nextIndex);
+      }}
+      style={({ pressed }) => [table.swap, (pressed || busy) && { opacity: 0.65 }]}
+    >
+      {target ? <BotFace bot={target} size={36} /> : <Crown width={34} />}
+      <Text style={table.linkText}>
+        {target
+          ? `Answer ${target.name}’s blank`
+          : readyToJudge
+            ? 'Judge my blank'
+            : 'Post my own blank'}{' '}
+        →
+      </Text>
+    </Pressable>
+  );
+}
+
 export function SeatPanel({
   seat,
   ready,
@@ -373,9 +467,11 @@ export function SeatPanel({
   reduce,
   draft,
   stars,
-  practiceBots,
+  practice,
+  quickBots,
 }: {
-  practiceBots?: number;
+  quickBots?: string[];
+  practice?: Practice;
   draft?: Draft;
   seat: Seat;
   ready: boolean;
@@ -385,7 +481,17 @@ export function SeatPanel({
   reduce: boolean;
   stars?: number;
 }) {
-  const { turn, mine, last } = seat;
+  const { turn, mine } = seat;
+  // Keep the last winner and their taste out of the next anonymous ballot.
+  const last =
+    practice && turn.kind === 'judge'
+      ? undefined
+      : practice && seat.last?.winner === practice.box.name
+        ? { ...seat.last, winner: 'You' }
+        : seat.last;
+  const opponent = practice && !mine ? botFor(seat.owner) : undefined;
+  const victor =
+    last && (practice || quickBots?.includes(last.winner)) ? botFor(last.winner) : undefined;
   // The safe area, navigation and parent panel have already taken their share.
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
@@ -401,27 +507,38 @@ export function SeatPanel({
           accessibilityLiveRegion="polite"
           style={[s.kicker, table.owner, canJudge(seat) && { color: gold }]}
         >
-          {practiceBots !== undefined
-            ? mine
-              ? `SOLO PRACTICE · ${practiceBots} BOTS`
-              : `SOLO PRACTICE · ${seat.owner.split(' ·')[0]}’s blank`
-            : mine
-              ? canJudge(seat)
-                ? 'READY TO JUDGE'
-                : 'YOUR BLANK'
-              : `${seat.owner.replace(' · BOT', '')}’s blank${seat.owner.includes(' · BOT') ? '   /   BOT' : ''}`}
+          {turnLabel(seat, practice, opponent)}
         </Text>
         <View style={table.rule} />
+        {practice && <PracticeScore score={practice.box.stars} reduce={reduce} />}
       </View>
       <View
         style={[table.readable, !last && { marginBottom: -12 }]}
         accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'}
         aria-atomic
       >
-        {last && <WinningLine key={seat.id} result={last} reduce={reduce} stars={stars} />}
+        {last && (
+          <WinningLine
+            key={seat.id}
+            result={last}
+            reduce={reduce}
+            stars={stars}
+            bot={victor}
+            remark={
+              victor
+                ? lineFor(victor.wins, seat.id)
+                : opponent && last.winner === 'You'
+                  ? `${opponent.name}: “${opponent.cheers}”`
+                  : undefined
+            }
+          />
+        )}
       </View>
+      {practice && <SwitchRole seat={seat} {...practice} busy={!!pending} />}
       {active ? (
         <Hand
+          practice={!!practice}
+          opponent={opponent}
           key={seat.id + turn.kind}
           split={split}
           seat={seat}
@@ -562,6 +679,17 @@ const table = StyleSheet.create({
     marginVertical: -6,
   },
   hint: { flex: 1, color: '#c4dadb', fontWeight: '700', fontSize: 14, lineHeight: 20 },
+  swap: {
+    ...actionTarget,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    backgroundColor: '#243f50',
+    borderRadius: 24,
+    paddingLeft: 6,
+    paddingRight: 14,
+  },
   action: {
     ...actionTarget,
     alignSelf: 'center',
@@ -584,7 +712,7 @@ const table = StyleSheet.create({
     alignSelf: 'center',
     alignItems: 'center',
   },
-  linkText: { color: mint, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  linkText: { flexShrink: 1, color: mint, fontSize: 16, fontWeight: '700', textAlign: 'center' },
   note: { fontSize: 14, lineHeight: 20, color: '#c4dadb', textAlign: 'center' },
   confirm: { padding: 14, borderRadius: 16, gap: 10, backgroundColor: paper },
   rest: { padding: 16, borderRadius: 16, gap: 12, backgroundColor: paper },
