@@ -18,28 +18,30 @@ function start(event) {
   )
     return;
   window.removeEventListener('message', start);
+  // Opaque documents throw even on reads. Keep the tag cookieless.
+  Object.defineProperty(document, 'cookie', { get: () => '', set: () => undefined });
   window.dataLayer = [];
   function tag() {
     window.dataLayer.push(arguments);
   }
   tag('consent', 'default', {
-    analytics_storage: 'granted',
+    analytics_storage: 'denied',
     ad_storage: 'denied',
     ad_user_data: 'denied',
     ad_personalization: 'denied',
   });
-  tag('js', new Date());
-  tag('config', stream, {
+  // Set overrides before initialization. The first hit may precede config.
+  tag('set', {
     client_id: client,
     client_storage: 'none',
-    send_page_view: false,
     allow_google_signals: false,
     allow_ad_personalization_signals: false,
     page_location: origin + '/',
     page_referrer: '',
     page_title: 'Fill in my Blank',
   });
-  tag('event', 'page_view', { send_to: stream });
+  tag('js', new Date());
+  tag('config', stream);
   const script = document.createElement('script');
   script.src = 'https://www.googletagmanager.com/gtag/js?id=' + stream;
   script.referrerPolicy = 'no-referrer';
