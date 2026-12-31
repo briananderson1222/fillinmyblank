@@ -1,0 +1,28 @@
+--- Podfile.lock
++++ Podfile.lock
+@@ -106,4 +106,6 @@
+   - FBLazyVector (0.88.2):
+     - React-Core-prebuilt
++  - FimbGameCenter (1.0.0):
++    - ExpoModulesCore
+   - fmt (12.1.0):
+     - ReactNativeDependencies
+@@ -1972,4 +1974,5 @@
+   - fast_float (from `build/rndeps-facades/fast_float`)
+   - FBLazyVector (from `build/rncore-facades/FBLazyVector`)
++  - FimbGameCenter (from `fimb-modules/game-services/ios`)
+   - fmt (from `build/rndeps-facades/fmt`)
+   - glog (from `build/rndeps-facades/glog`)
+@@ -2116,4 +2119,6 @@
+   FBLazyVector:
+     :path: build/rncore-facades/FBLazyVector
++  FimbGameCenter:
++    :path: fimb-modules/game-services/ios
+   fmt:
+     :path: build/rndeps-facades/fmt
+@@ -2317,4 +2322,5 @@
+   fast_float: 7c925d1cebf8328d4018d061f49377e9f887e3b4
+   FBLazyVector: cda44267cd9e00fbd5ee24a235285661196430b9
++  FimbGameCenter: 2bcf71b8aed4f0d77920eedcb76906483b46c494
+   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
+   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
