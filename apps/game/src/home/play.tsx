@@ -223,10 +223,10 @@ function Hand({
     : !selected
       ? 'Tap or slide a card to try it'
       : turn.kind === 'choose'
-        ? 'Ready to post'
+        ? 'Ready to post. Last chance to look wise.'
         : 'Only you can see your cards';
   if (!choices.length || (judge && choices.length < 2)) {
-    return <Text style={s.light}>No cards ready yet. Refresh in a bit to check!</Text>;
+    return <Text style={s.light}>The deck drew a blank. Refresh in a bit for cards.</Text>;
   }
   // Keep both panes mounted when a fold or rotation changes the layout.
   // Changing only the direction preserves the focused card, pick and pass state.
@@ -447,8 +447,14 @@ export function SeatPanel({
               </Text>
             </>
           )}
-          {turn.kind === 'idle' && <Text style={s.body}>Waiting on them to post a new blank.</Text>}
-          {turn.kind === 'passed' && <Text style={s.body}>You passed this round.</Text>}
+          {turn.kind === 'idle' && (
+            <Text style={s.body}>
+              Waiting for their next blank. Genius takes time. So does this.
+            </Text>
+          )}
+          {turn.kind === 'passed' && (
+            <Text style={s.body}>You passed this round. A rare display of restraint.</Text>
+          )}
           {turn.kind === 'expired' && (
             <>
               <Text style={s.h2}>Round closed</Text>
@@ -506,7 +512,7 @@ export function SeatPanel({
               <Text style={s.kicker}>CARD SENT</Text>
               <Preview prompt={seat.prompt ?? '____'} card={turn.card} reduce={reduce} />
               <Text style={s.body}>
-                Waiting on the judge. Your name stays hidden until a winner is crowned.
+                Waiting on the judge. Your name stays hidden until the verdict. Act natural.
               </Text>
             </>
           )}

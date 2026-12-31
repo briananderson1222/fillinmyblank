@@ -16,6 +16,7 @@ import { BotStart } from '../src/matching/BotStart';
 import { Guide, PracticeGuide } from '../src/guide';
 import { readGuest } from '../src/client';
 import { useDismissOnBack } from '../src/feedback/back';
+import { UsageNotice } from '../src/UsageNotice';
 import { Sample } from '../src/home/welcome';
 import { AvatarPicker, parseAvatar, useAvatar, type AvatarId } from '../src/home/avatar';
 import { useReducedMotion, ink, mint, gold, paper } from '../src/card-motion';
@@ -337,8 +338,8 @@ export default function Home() {
                   </Text>
                   <Text style={s.light}>
                     {pending || step === 'join'
-                      ? 'Join as a guest. Pick a nickname your friends will see.'
-                      : 'Pick a nickname and share an invite with your friends.'}
+                      ? 'Join as a guest. Pick a nickname your friends will see. Choose your alibi wisely.'
+                      : 'Pick a nickname. Invite the friends who know too much.'}
                   </Text>
                   <Text style={s.light}>
                     {Platform.OS === 'web'
@@ -417,6 +418,7 @@ export default function Home() {
               )}
             </View>
           </View>
+          {intro && !busy && <UsageNotice />}
           {intro ? (
             <View style={s.actionRow}>
               <Guide reduce={reduce} recover={() => changeStep('recover')} busy={busy} />

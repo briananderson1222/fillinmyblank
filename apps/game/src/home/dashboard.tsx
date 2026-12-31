@@ -1,3 +1,4 @@
+import { UsageNotice } from '../UsageNotice';
 import { actionTarget } from '../action-target';
 import { QuickPlayLink, SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
@@ -763,12 +764,12 @@ export function Dashboard({
                   </Text>
                   <Text style={s.body}>
                     {!feed.games.length
-                      ? 'Start a group with friends or paste an invite code.'
+                      ? 'Start a group or paste an invite code. Three raccoons in a coat still count as one player.'
                       : short
                         ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}.`
                         : setup
                           ? 'Ask the host to invite friends. Play starts with 3 people.'
-                          : 'You’re caught up. Refresh when you come back.'}
+                          : 'You’re free to go. The tiny lawyer got you out early. Refresh when you come back.'}
                   </Text>
                   {!feed.games.length && (
                     <Button title="Create or join →" act={() => navigate('profile')} color={gold} />
@@ -888,6 +889,7 @@ export function Dashboard({
                 busy={busy}
                 dealing={operation === 'practice'}
               />
+              <UsageNotice />
               <Guide reduce={reduce} />
             </View>
           </View>

@@ -151,10 +151,10 @@ function DailyPage({ client, onBack }: Props) {
 
 const notes = {
   entered: 'You’re in! Voting opens as soon as three different answers are in. Refresh to check.',
-  voted: 'Vote’s in! We’ll show the leaders once enough people have voted.',
+  voted: 'Vote’s in! Democracy has had stranger days. Leaders appear after enough votes.',
   withdrawn: 'This blank was pulled.',
   missed: 'You didn’t enter this round.',
-  full: 'Today’s round is full. Try tomorrow’s blank.',
+  full: 'Today’s round is full. Even the folding chairs are taken. Try tomorrow’s blank.',
   unranked: 'Too few answers or votes to rank this round.',
 };
 

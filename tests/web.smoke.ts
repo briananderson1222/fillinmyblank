@@ -1,3 +1,4 @@
+import './usage.smoke.ts';
 import './admin.smoke.ts';
 import './identity.smoke.ts';
 import './pilot.smoke.ts';
@@ -277,6 +278,7 @@ test('solo tutorial plays both roles, survives reload, and returns to a real gue
   const solo = await context.newPage();
   await solo.goto('https://game.fillinmyblank.com/');
   await button(solo, /How to play/).click();
+  await expect(solo.getByText(/While they overthink it/)).toBeVisible();
   await expect(solo.getByText('Everyone gets to judge')).toBeVisible();
   await button(solo, 'Done').click();
   await expect(solo.getByText('Everyone gets to judge')).toHaveCount(0);

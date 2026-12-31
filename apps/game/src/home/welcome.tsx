@@ -76,7 +76,11 @@ export function Sample({ reduce }: { reduce: boolean }) {
         </Bounce>
         <View style={styles.perforation} />
         <Text style={styles.instruction}>
-          {pick ? 'Tap again to undo' : 'Tap a card to fill the blank'}
+          {pick === answers[0]
+            ? 'Objection? Tap again to undo.'
+            : pick
+              ? 'Too many paws? Tap again to undo.'
+              : 'Tap a card to fill the blank'}
         </Text>
         <View style={styles.options}>
           {answers.map((answer) => (

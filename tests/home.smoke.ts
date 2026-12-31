@@ -635,9 +635,11 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   const sample = page.getByText(/^My plus-one is/);
   await button(page, 'a tiny lawyer').click();
   await expect(sample).toContainText('a tiny lawyer');
+  await expect(page.getByText('Objection? Tap again to undo.')).toBeVisible();
   await expect(sample.locator('..')).toHaveCSS('transform', 'none');
   await button(page, 'three raccoons').click();
   await expect(sample).toContainText('three raccoons');
+  await expect(page.getByText('Too many paws? Tap again to undo.')).toBeVisible();
   await button(page, 'three raccoons').click();
   await expect(sample).toContainText('____');
   await expect(page.getByPlaceholder('Your nickname')).toHaveCount(0);

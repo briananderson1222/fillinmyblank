@@ -187,17 +187,17 @@ export function Guide({
                   <View style={s.panel}>
                     <Text style={s.title}>Everyone gets to judge</Text>
                     <Text style={s.copy}>
-                      Pick a blank for your friends. While they think it over, fill in theirs.
+                      Pick a blank for your friends. While they overthink it, fill in theirs.
                     </Text>
                     <Text style={s.title}>Play your worst card</Text>
                     <Text style={s.copy}>
-                      Tap a card to try it out. Send the one that makes you laugh, or pass. Take
+                      Tap a card to try it out. Send the one that makes you snort, or pass. Take
                       your next turn whenever you like.
                     </Text>
                     <Text style={s.title}>Crown a winner</Text>
                     <Text style={s.copy}>
                       Only you judge your blank. Names stay hidden until you pick a winner. They get
-                      a star and you get three fresh blanks.
+                      a star. You get three fresh blanks and absolutely no oversight.
                     </Text>
                     <Text style={s.title}>When can I judge?</Text>
                     <Text style={s.copy}>

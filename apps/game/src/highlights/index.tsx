@@ -389,10 +389,10 @@ function History({ circleId, request, setSharing }: Omit<Props, 'playerId'>) {
       {!round && !busy && (
         <Text accessibilityLiveRegion="polite" style={s.label}>
           {failed
-            ? 'Couldn’t load winning moments. Try refreshing.'
+            ? 'The highlight reel jammed. Refresh to load winning moments.'
             : favoritesOnly && rounds.length
               ? 'No saved moments in this group yet.'
-              : 'Winning lines show up here once a round has a winner.'}
+              : 'The first winning line goes here. Future historians, we’re sorry.'}
         </Text>
       )}
       {round && (

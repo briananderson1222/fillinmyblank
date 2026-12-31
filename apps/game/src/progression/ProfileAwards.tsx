@@ -268,7 +268,8 @@ export function ProfileAwards({
               Your collection · {achievements.length}
             </Text>
             <Text style={s.note}>
-              Pin a favorite ribbon to the top of your Rewards page (just for you).
+              Pin a ribbon to the top of your Rewards page. Only you can see it. Wear it to formal
+              occasions.
             </Text>
             {achievements.map((ribbon) => {
               const selected = featured === ribbon.id;
