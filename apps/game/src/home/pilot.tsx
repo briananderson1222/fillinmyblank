@@ -344,14 +344,16 @@ function RankingRows({ token, current }: { token: string; current: string }) {
           Couldn’t load standings right now. Refresh rewards or pick another board.
         </Text>
       ) : !board ? (
-        <Text style={s.body}>Loading scores…</Text>
+        <Text style={s.body}>Counting stars. Carry the one…</Text>
       ) : (
         <>
           <Text style={s.label}>
             {board.season} ·{' '}
             {current === 'friends' ? 'Friends top 20' : current ? 'Group' : 'Season'}
           </Text>
-          {!board.entries.length && <Text style={s.body}>No scores this month yet.</Text>}
+          {!board.entries.length && (
+            <Text style={s.body}>No scores this month yet. First place is wide open.</Text>
+          )}
           {board.entries.map((e, i) => (
             <Text
               key={[i, e.rank, e.score].join('/')}

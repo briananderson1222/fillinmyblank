@@ -11,7 +11,7 @@ const labels: Record<ActivityItem['kind'], string> = {
   verdict: 'A winner was crowned',
   answered: 'You sent a card',
   judged: 'You picked a winner',
-  won: 'Your card won!',
+  won: 'Your card won! Try to stay humble.',
   reaction_received: 'Someone reacted to your card',
   daily_completed: 'You entered the Daily Blank',
   turn_ready: 'It’s your turn',
@@ -324,7 +324,11 @@ function Panel({ token, request, onOpen }: Props) {
           <Text accessibilityRole="header" style={s.title}>
             Last two weeks
           </Text>
-          {!feed.items.length && <Text style={s.body}>Your turns and wins will appear here.</Text>}
+          {!feed.items.length && (
+            <Text style={s.body}>
+              Quiet enough to hear a card drop. Your turns and wins will appear here.
+            </Text>
+          )}
           {feed.items.map(({ kind, circleId, occurredAt }, i) => {
             const content = (
               <>

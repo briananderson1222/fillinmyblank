@@ -6,16 +6,20 @@ export const available =
   !!stream &&
   /^G-[A-Z0-9]{10}$/.test(stream);
 const key = 'fimb.usage.v1';
+// Remember a refusal without keeping a browser identifier.
+const declined = 'fimb.usage.declined';
 const lifetime = 30 * 86400000;
 // Snapshot this before navigation can remove a private challenge or invite.
 const cleanLaunch = location.href === 'https://game.fillinmyblank.com/';
 const listeners = new Set<() => void>();
 let frame: HTMLIFrameElement | undefined;
-let client = '';
+// undefined means no decision. An empty string means analytics is off.
+let client: string | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 function saved() {
   try {
+    if (localStorage.getItem(declined)) return '';
     const entry = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (
       entry?.stream === stream &&
@@ -32,12 +36,12 @@ function saved() {
     }
     if (entry) localStorage.removeItem(key);
   } catch {
-    // A blocked or invalid preference cannot authorize collection.
+    // Blocked or invalid storage cannot authorize collection.
+    return '';
   }
-  return '';
 }
 
-function update(value: string) {
+function update(value: string | undefined) {
   if (client === value) return;
   if (!value) clearTimeout(expiry);
   frame?.remove();
@@ -64,39 +68,46 @@ function update(value: string) {
   document.body.appendChild(child);
 }
 
+export const shouldAsk = () => available && cleanLaunch && client === undefined;
 export const enabled = () => !!client;
 export function subscribe(notify: () => void) {
   listeners.add(notify);
   return () => listeners.delete(notify);
 }
-export function toggleUsage() {
+export function chooseUsage(allow: boolean) {
   if (!available) return;
-  const off = enabled();
-  if (off) update('');
+  if (!allow) update('');
   try {
-    if (off) localStorage.removeItem(key);
-    else {
+    if (!allow) {
+      localStorage.removeItem(key);
+      localStorage.setItem(declined, '1');
+    } else {
       const entry = {
         stream,
         client: crypto.randomUUID().replaceAll('-', ''),
         until: Date.now() + lifetime,
       };
       localStorage.setItem(key, JSON.stringify(entry));
+      localStorage.removeItem(declined);
       update(saved());
     }
   } catch {
     window.alert(
-      off
-        ? 'Off for this visit. Clear site data to remove the saved choice.'
-        : 'Web analytics stayed off. This browser could not save your choice.',
+      allow
+        ? 'Web analytics stayed off. This browser could not save your choice.'
+        : 'Off for this visit. Clear site data to remove the saved choice.',
     );
   }
+}
+
+export function toggleUsage() {
+  chooseUsage(!enabled());
 }
 
 if (available) {
   const refresh = () => update(saved());
   window.addEventListener('storage', (event) => {
-    if (!event.key || event.key === key) refresh();
+    if (!event.key || event.key === key || event.key === declined) refresh();
   });
   window.addEventListener('pageshow', refresh);
   window.addEventListener('pagehide', () => update(''));

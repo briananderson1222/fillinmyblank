@@ -173,7 +173,7 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   await button(/React hilarious/).click();
   await expect(button(/React hilarious/)).toBeDisabled();
   await page.evaluate("window.show('late')");
-  await expect(page.getByText(/show up here once/)).toBeVisible();
+  await expect(page.getByText(/The first winning line goes here/)).toBeVisible();
   done();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await expect(page.getByText(/pigeon/)).toHaveCount(0);

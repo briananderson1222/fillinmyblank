@@ -440,7 +440,8 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
               {cursor && <InlineAction disabled={busy} title="← Back to top" act={refresh} />}
               {!cursor && page?.contacts.length === 0 && (
                 <Text style={s.text}>
-                  No friends here yet! Swap friend codes privately to build your crew.
+                  No friends here yet. Swap friend codes privately with someone who gets your jokes.
+                  Or pretends to.
                 </Text>
               )}
             </>
