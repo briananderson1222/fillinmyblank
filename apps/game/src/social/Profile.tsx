@@ -84,6 +84,7 @@ export function ProfileEditor({
           key={feed.profile.name}
           session={session}
           name={feed.profile.name}
+          supportRef={feed.supportRef}
           token={token}
           remove={remove}
         />
@@ -207,9 +208,10 @@ export function ProfileEditor({
 function Account({
   session,
   name,
+  supportRef,
   token,
   remove,
-}: Pick<Details, 'session' | 'token' | 'remove'> & { name: string }) {
+}: Pick<Details, 'session' | 'token' | 'remove'> & { name: string; supportRef?: string }) {
   const [nickname, setNickname] = useState(name);
   return (
     <>
@@ -235,6 +237,17 @@ function Account({
       <Connections key={token} session={session} />
       {linked(session) && <GameConnections token={token} busy={session.busy} />}
       {!linked(session) && <Recovery session={session} token={token} />}
+      {supportRef && (
+        <View style={styles.form}>
+          <Text style={styles.summary}>Support reference</Text>
+          <Text selectable style={styles.heading}>
+            {supportRef}
+          </Text>
+          <Text style={styles.summary}>
+            Share this with support to find your profile. Keep sign-in and recovery codes private.
+          </Text>
+        </View>
+      )}
       <View style={styles.section}>
         <PrivacyLink compact />
         <InlineAction

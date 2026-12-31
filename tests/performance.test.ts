@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api } from '../apps/api/src/http.ts';
@@ -123,6 +124,12 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   queries = 0;
   const page = await send<HomeFeed>('home?limit=8', token);
   assert.equal(queries, budget.inboxQueries);
+  const reference = createHash('sha256')
+    .update('support:' + initial.profile.id)
+    .digest('hex')
+    .slice(0, 16);
+  assert.equal(page.supportRef, reference);
+  assert.equal(JSON.stringify(page.games).includes(reference), false);
   assert.equal(page.quickPlayRequiresLink, true);
   assert.equal(page.profile.companion, 'miso');
   assert.equal(page.profile.frame, 'eclipse');
@@ -145,6 +152,7 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   queries = 0;
   const linked = await send<HomeFeed>('home?limit=8', token);
   assert.equal(queries, budget.inboxQueries);
+  assert.equal(linked.supportRef, reference);
   assert.deepEqual(linked.games, page.games);
   assert.equal(linked.nextCursor, undefined);
   assert.equal(linked.quickPlayRequiresLink, undefined);

@@ -102,6 +102,27 @@ const reply = (route: Route, json: unknown, status = 200) =>
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
 
+test('the support reference stays inside the private account panel', async (t) => {
+  const supportRef = '1234567890abcdef';
+  const feed: HomeFeed = { profile, supportRef, games: [game('one', 'Book club', true)] };
+  const page = await browserFixture(t, async (route, url) =>
+    reply(route, url.pathname === '/v1/home' ? feed : { providers: [] }),
+  );
+  await button(page, /Profile & invites/).click();
+  const ref = page.getByText(supportRef, { exact: true });
+  await expect(ref).toHaveCount(0);
+  await button(page, 'Account & privacy').click();
+  await expect(ref).toBeVisible();
+  const note = page.getByText(/Keep sign-in and recovery codes private/);
+  await expect(note).toBeVisible();
+  for (const element of [ref, note]) {
+    const bounds = await element.boundingBox();
+    expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 320).toBe(true);
+  }
+  await button(page, 'Account & privacy').click();
+  await expect(ref).toHaveCount(0);
+});
+
 test('actions fit their labels and keep a full tap target on a narrow phone', async (t) => {
   const feed: HomeFeed = { profile, games: [game('one', 'Book club', true)] };
   const page = await browserFixture(t, async (route) => reply(route, feed));
