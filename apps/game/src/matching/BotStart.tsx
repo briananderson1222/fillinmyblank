@@ -70,6 +70,7 @@ export function BotStart({
           style={({ pressed }) => [
             styles.play,
             (!practice || featured) && styles.primary,
+            pressed && !busy && { transform: [{ translateY: 2 }, { scale: 0.97 }] },
             (pressed || busy) && styles.dim,
           ]}
         >
@@ -120,6 +121,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   primary: {
+    borderBottomColor: '#c8821c',
     backgroundColor: gold,
     borderRadius: 16,
     paddingHorizontal: 14,

@@ -8,6 +8,11 @@ export const frames = {
   encore: { name: 'Encore', art: require('./encore.png'), color: '#911e40', accent: gold },
 };
 export type Frame = keyof typeof frames;
+export function palette(frame: Frame, tint?: import('./image').ImageProps['tint']) {
+  if (frame !== 'classic' || !tint) return frames[frame];
+  const color = { ripple: '#87e3ff', eclipse: '#c0b2ff', sundae: '#ff9479' }[tint];
+  return { ...frames.classic, color, accent: paper };
+}
 
 // Only this transparent layer moves. It sits above the finished PNG or
 // native capture target, so even a mid-animation export is complete.

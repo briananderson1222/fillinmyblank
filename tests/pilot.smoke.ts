@@ -293,6 +293,9 @@ test(
     await button(restored, /Pick a winner/).click();
     await restored.locator('[aria-pressed]').first().click();
     await button(restored, 'Crown a winner').click();
+    await button(restored, 'Show sidekick & frame here').click();
+    await button(restored, 'Hide sidekick & frame here').click();
+    await expect(button(restored, 'Show sidekick & frame here')).toBeEnabled();
     await button(restored, 'See winning moments').click();
     await button(restored, /React hilarious/)
       .first()
@@ -328,7 +331,9 @@ test(
     await button(restored, 'Rewards & standings').click();
     await expect(restored.getByText('Level 1')).toBeVisible();
     await expect(restored.getByText(/Unlocked The Decider · Hot Off the Press/)).toBeVisible();
+    await expect(restored.getByTestId('reward-ready')).toHaveCount(1);
     await button(restored, 'Nice!').click();
+    await expect(restored.getByTestId('reward-ready')).toHaveCount(0);
     await expect(button(restored, 'Nice!')).toHaveCount(0);
     await button(restored, 'Ribbons').click();
     await button(restored, /Wear The Decider/).click();
@@ -346,10 +351,17 @@ test(
     await back(restored);
     await button(restored, 'Shop').click();
     await expect(button(restored, /Mint condition/)).toBeVisible();
+    for (const category of ['Sidekicks', 'Card backs', 'Pins']) {
+      await button(restored, category).click();
+      await expect(button(restored, /^Claim /)).toHaveCount(1);
+      await expect(restored.getByTestId('gift-ready')).toHaveCount(1);
+    }
     await button(restored, /^Claim [1-3] Laugh Coin/).click();
+    await expect(restored.getByTestId('gift-ready')).toHaveCount(0);
     await expect(restored.getByText(/added · Next gift at/)).toHaveCount(1);
     await button(restored, 'Sidekicks').click();
     await button(restored, /Sprout, 5 coins/).click();
+    await expect(restored.getByText(/added · Next gift at/)).toHaveCount(1);
     await expect(restored.getByText(/Preview · Sprout/)).toBeVisible();
     await expect(restored.getByText(/A sidekick sits beside/)).toBeVisible();
     await button(restored, /How to earn/).click();

@@ -345,6 +345,8 @@ const scraps = [
 ] as const;
 
 type RevealProps = {
+  look?: import('react').ReactNode;
+  burst?: string[];
   result: Result;
   reduce: boolean;
   stars?: number;
@@ -352,7 +354,7 @@ type RevealProps = {
   remark?: string;
 };
 
-function Reveal({ result, reduce, stars, bot, remark }: RevealProps) {
+function Reveal({ look, burst, result, reduce, stars, bot, remark }: RevealProps) {
   const progress = useEntrance(!reduce, 1220);
   const inputRange = [0, 0.19, 0.36, 0.52, 0.66, 1];
   const translateY = progress.interpolate({ inputRange, outputRange: [0, 7, -18, 3, -2, 0] });
@@ -406,7 +408,7 @@ function Reveal({ result, reduce, stars, bot, remark }: RevealProps) {
             )}
           </Animated.View>
           {!reduce &&
-            scraps.map(([x, y, backgroundColor]) => {
+            scraps.map(([x, y, backgroundColor], i) => {
               const translateX = progress.interpolate({
                 inputRange: [0, 0.22, 0.56, 1],
                 outputRange: [0, 0, x, x * 1.18],
@@ -425,18 +427,36 @@ function Reveal({ result, reduce, stars, bot, remark }: RevealProps) {
                   aria-hidden
                   style={[
                     s.scrap,
+                    burst && { width: 24, height: 24, borderWidth: 0 },
                     {
-                      backgroundColor,
+                      backgroundColor: burst ? 'transparent' : backgroundColor,
                       opacity,
                       transform: [{ translateX }, { translateY: lift }, { rotate: spin }],
                     },
                   ]}
-                />
+                >
+                  {burst && (
+                    <Text
+                      allowFontScaling={false}
+                      style={{ color: i % 2 ? ink : '#85265b', fontSize: 21 }}
+                    >
+                      {burst[i % burst.length]}
+                    </Text>
+                  )}
+                </Animated.View>
               );
             })}
         </View>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={s.overline}>LAST ROUND</Text>
+          <View style={s.row}>
+            <Text style={s.overline}>LAST ROUND</Text>
+            {burst && (
+              <Text aria-hidden style={s.initial}>
+                {burst.join(' ')}
+              </Text>
+            )}
+            {look}
+          </View>
           <Animated.View style={!reduce && { opacity: show, transform: [{ scale: pop }] }}>
             <Text style={[s.winner, bot && { fontSize: 19, lineHeight: 26 }]}>
               {result.winner} won!
@@ -496,25 +516,25 @@ const s = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: ink,
   },
-  sentence: { fontFamily: 'Slab', fontSize: 21, lineHeight: 30, color: ink },
+  sentence: { fontFamily: 'Slab', fontSize: 20, lineHeight: 27, color: ink },
   blank: { color: '#0b806b' },
   fill: { color: '#056353', backgroundColor: '#bbf6df' },
   choice: {
     flexDirection: 'row',
     gap: 12,
     alignItems: 'center',
-    minHeight: 56,
+    minHeight: 50,
     borderColor: ink,
     borderWidth: 2,
     borderBottomWidth: 4,
     borderBottomColor: '#091a28',
     borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
     backgroundColor: paper,
   },
   selected: { backgroundColor: mint, borderBottomColor: '#118471' },
-  promptChoice: { minHeight: 75, paddingVertical: 14 },
+  promptChoice: { minHeight: 60, paddingVertical: 9 },
   promptText: { fontFamily: 'Slab', color: ink, fontSize: 17, lineHeight: 24, flex: 1 },
   pressed: { borderBottomWidth: 2, marginTop: 2 },
   choiceText: { fontSize: 16, fontWeight: '800', color: ink, flex: 1 },

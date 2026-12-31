@@ -535,9 +535,10 @@ test(
   async (t) => {
     const { guest, home, pool, call, read, proof, finish, fixture } = await setup(t, true);
     let { token } = await guest();
-    const original = await home(token);
-    const id = original.profile.id;
+    const id = (await home(token)).profile.id;
     await pool.query('INSERT INTO shop_wallet(player_id,balance) VALUES ($1,73)', [id]);
+    const original = await home(token);
+    assert.equal(original.wallet?.balance, 73);
     async function change(intent: 'link' | 'verify' | 'disconnect', provider: Provider) {
       const previous = token;
       token = (await finish(await proof(intent, provider, 'web', previous), previous)).token;

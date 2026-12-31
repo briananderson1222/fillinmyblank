@@ -106,6 +106,14 @@ export default function Fixture(){
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await earn.click();
   await expect(page.getByText('Three answers today pay for a 5-coin pin.')).toHaveCount(0);
+  await expect(btn(/Mint condition/)).toBeInViewport();
+  await btn(/Win effects/).click();
+  await expect(page.getByText(/All sets stay available/)).toBeVisible();
+  await btn(/First bloom.*Preview/).click();
+  await expect(page.getByText('Preview · Sprout')).toBeVisible();
+  await expect(btn('Sprout, 5 coins')).toHaveAttribute('aria-pressed', 'true');
+  await btn(/Close/).click();
+  await btn('Pins').click();
   await btn(/Mint condition/).click({ timeout: 5000 });
   await expect(page.getByText('Earn 5 more coins to unlock.')).toBeVisible();
   await service.award(playerId, 5, '1');

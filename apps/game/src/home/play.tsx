@@ -1,3 +1,4 @@
+import { TableLook } from '../shop/skins';
 import { canJudge } from './feed';
 import { actionTarget } from '../action-target';
 import { useContext, useEffect, useState } from 'react';
@@ -459,6 +460,7 @@ function SwitchRole({ box, select, seat, busy }: Practice & { seat: Seat; busy: 
 }
 
 export function SeatPanel({
+  burst,
   seat,
   ready,
   players,
@@ -471,6 +473,7 @@ export function SeatPanel({
   quickBots,
 }: {
   quickBots?: string[];
+  burst?: string[];
   practice?: Practice;
   draft?: Draft;
   seat: Seat;
@@ -484,7 +487,7 @@ export function SeatPanel({
   const { turn, mine } = seat;
   // Keep the last winner and their taste out of the next anonymous ballot.
   const last =
-    practice && turn.kind === 'judge'
+    turn.kind === 'judge'
       ? undefined
       : practice && seat.last?.winner === practice.box.name
         ? { ...seat.last, winner: 'You' }
@@ -513,13 +516,15 @@ export function SeatPanel({
         {practice && <PracticeScore score={practice.box.stars} reduce={reduce} />}
       </View>
       <View
-        style={[table.readable, !last && { marginBottom: -12 }]}
+        style={[table.readable, !last && { marginBottom: -8 }]}
         accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'}
         aria-atomic
       >
         {last && (
           <WinningLine
             key={seat.id}
+            look={<TableLook reduce={reduce} look={last.look} />}
+            burst={seat.wonLast ? burst : undefined}
             result={last}
             reduce={reduce}
             stars={stars}
@@ -641,11 +646,11 @@ export function SeatPanel({
 }
 
 const table = StyleSheet.create({
-  panel: { gap: 12, width: '100%' },
-  column: { gap: 10 },
+  panel: { gap: 8, width: '100%' },
+  column: { gap: 7 },
   split: { flexDirection: 'row', alignItems: 'flex-start', gap: 24 },
   pane: { flexBasis: 0, flexGrow: 1, flexShrink: 1, minWidth: 0 },
-  cards: { gap: 8 },
+  cards: { gap: 6 },
   readable: { width: '100%', maxWidth: 620, alignSelf: 'center' },
   openSheet: { minHeight: 162, justifyContent: 'center', paddingHorizontal: 22 },
   cardBack: { alignItems: 'center', gap: 12 },
@@ -665,7 +670,7 @@ const table = StyleSheet.create({
   sheet: {
     ...(Platform.OS === 'ios' && { borderCurve: 'continuous' }),
     paddingHorizontal: 16,
-    paddingVertical: 18,
+    paddingVertical: 13,
     backgroundColor: paper,
     borderRadius: 16,
     borderBottomWidth: 2,
@@ -735,7 +740,7 @@ export const s = StyleSheet.create({
     alignSelf: 'center',
     padding: 21,
     gap: 16,
-    paddingBottom: 64,
+    paddingBottom: 12,
   },
   logo: { fontFamily: 'Slab', fontSize: 26, color: paper, marginVertical: 18, textAlign: 'center' },
   h2: { fontFamily: 'Slab', fontSize: 22, color: ink, lineHeight: 32 },

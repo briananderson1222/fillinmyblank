@@ -3,6 +3,7 @@ import type { HomeFeed, ShopCommand, ShopView } from '@fimb/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
+  ScrollView,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,12 +12,14 @@ import {
   View,
 } from 'react-native';
 
-import { gold, ink, mint, paper } from '../card-motion';
+import { gold, ink, mint, paper, useReducedMotion } from '../card-motion';
 import { RewardedOffer } from '../ads';
+import { Balance, Showcase, Collections } from './Showcase';
 import { DailyGift } from './Gift';
 import { Billing } from '../billing';
 import { RefreshIcon } from '../home/navigation';
 import { SymbolIcon } from '../home/system';
+import { feedback as cue } from '../feedback';
 import { useDismissOnBack } from '../feedback/back';
 import { ProfileBadge } from './badge';
 
@@ -31,6 +34,7 @@ interface Props {
   portrait?: { id: AvatarId; photo?: string; profile: HomeFeed['profile'] };
   token?: string;
   request: (command?: ShopCommand) => Promise<ShopView>;
+  onWallet?: (shop: ShopView) => void;
   onClose?: () => void;
 }
 
@@ -59,8 +63,8 @@ export function ShopScreen(props: Props) {
   return <Counter key={props.playerId} {...props} />;
 }
 
-function Counter({ request, onClose, token, portrait, visit }: Props) {
-  const { fontScale } = useWindowDimensions();
+function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) {
+  const { height, fontScale, width: screenWidth } = useWindowDimensions();
   const [view, setView] = useState<ShopView>();
   const [tab, setTab] = useState<'equipped' | 'avatar' | 'cardBack'>('equipped');
   const [selected, setSelected] = useState<string>();
@@ -69,10 +73,14 @@ function Counter({ request, onClose, token, portrait, visit }: Props) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [claiming, setClaiming] = useState(false);
-  useDismissOnBack(!!selected, () => setSelected(undefined));
+
   const updates = useRef<BroadcastChannel | null>(null);
   const pending = useRef(false);
   const generation = useRef(0);
+  const report = useRef(onWallet);
+  useEffect(() => {
+    report.current = onWallet;
+  }, [onWallet]);
   const send = useCallback(
     async (command?: ShopCommand, billing?: (current: () => boolean) => Promise<string>) => {
       if (pending.current) return;
@@ -99,12 +107,15 @@ function Counter({ request, onClose, token, portrait, visit }: Props) {
         });
         if (current !== generation.current) return;
         setView(next);
+        report.current?.(next);
         if (feedback) setMessage(feedback);
         if (command?.kind === 'gift') {
+          if (next.gift?.credited) cue('confirmed');
           if (next.gift?.claimed) updates.current?.postMessage('refresh');
           if (next.gift?.day === command.day && !next.gift.claimed)
             setMessage('Gift still available. Try again.');
         } else if (command) {
+          cue('confirmed');
           const name = next.badges.find((b) => b.id === command.itemId)?.name;
           if (command.kind === 'buy') setMessage(`Unlocked ${name}! Ready to equip.`);
           else {
@@ -176,8 +187,29 @@ function Counter({ request, onClose, token, portrait, visit }: Props) {
     return () => clearTimeout(timer);
   }, [gift, busy, send]);
   const items = view?.badges.filter((b) => (b.slot ?? 'equipped') === tab) ?? [];
+  // Lead with an illustrated pin and keep the equipped item selected.
+  const egg = items.findIndex((b) => b.id === 'sunny');
+  if (egg > 0) items.unshift(...items.splice(egg, 1));
   const wearing = items.find((b) => b.id.replace(/^avatar-/, '') === view?.[tab]);
-  const preview = items.find((item) => item.id === selected);
+  const preview = items.find((item) => item.id === selected) ?? wearing ?? items[0];
+  const small = height < 800;
+  const owned = preview && view?.owned.includes(preview.id);
+  const short = (preview?.price ?? 0) - (view?.balance ?? 0);
+  const shelf = useRef<import('react').ComponentRef<typeof ScrollView>>(null);
+  const [centers, setCenters] = useState<Record<string, number>>({});
+  const [width, setWidth] = useState(0);
+  const reduce = useReducedMotion();
+  const focus = preview && centers[preview.id];
+  useEffect(() => {
+    if (focus && width)
+      shelf.current?.scrollTo({ x: Math.max(0, focus - width / 2), animated: !reduce });
+  }, [focus, width, reduce]);
+  const choose = (item: ShopView['badges'][number]) => {
+    cue('pick');
+    setTab(item.slot ?? 'equipped');
+    setMessage('');
+    setSelected(item.id);
+  };
   const frame = tab === 'cardBack' && preview ? preview.id : view?.cardBack;
   const companion = tab === 'avatar' && preview ? preview.id.slice(7) : view?.avatar;
   const mode = process.env.EXPO_PUBLIC_BILLING_MODE;
@@ -195,9 +227,20 @@ function Counter({ request, onClose, token, portrait, visit }: Props) {
           onPress={() => setEarning(!earning)}
           style={({ pressed }) => [s.earn, pressed && s.dim]}
         >
-          <Text style={s.title}>
-            {view ? `${view.balance} Laugh Coin${view.balance === 1 ? '' : 's'}` : 'Laugh Coins'}
-          </Text>
+          {screenWidth >= 380 * fontScale && (
+            <Text style={s.coin} allowFontScaling={false}>
+              ★
+            </Text>
+          )}
+          {view ? (
+            <Balance
+              reduce={reduce}
+              key={view.gift?.credited ? view.gift.day : 'wallet'}
+              view={view}
+            />
+          ) : (
+            <Text style={s.label}>Laugh Coins</Text>
+          )}
           <View style={s.hint}>
             <Text style={s.label}>How to earn</Text>
             <SymbolIcon name={earning ? 'chevron.up' : 'chevron.down'} color={ink} size={14}>
@@ -214,9 +257,10 @@ function Counter({ request, onClose, token, portrait, visit }: Props) {
         >
           <RefreshIcon color={ink} />
         </Pressable>
-        <Text style={s.note}>Daily Blank +2 · Answer 3 today +5 · Judge 3 this week +20</Text>
+
         {earning && (
           <View style={s.rules}>
+            <Text style={s.note}>Daily Blank +2 · Answer 3 today +5 · Judge 3 this week +20</Text>
             <Text style={s.rule}>Three answers today pay for a 5-coin pin.</Text>
             <Text style={s.note}>
               Play a card in Daily Blank or finish a goal in Rewards. Coins land automatically.
@@ -242,173 +286,187 @@ function Counter({ request, onClose, token, portrait, visit }: Props) {
       )}
       {gift && (
         <DailyGift
-          key={gift.day}
+          key={`gift-${gift.day}`}
           gift={gift}
           claiming={claiming}
           busy={busy}
-          open={() => send({ kind: 'gift', day: gift.day })}
+          open={() => {
+            setEarning(false);
+            void send({ kind: 'gift', day: gift.day });
+          }}
         />
       )}
       {token && view && (
         <RewardedOffer
-          key={gift?.day}
+          key={`offer-${gift?.day}`}
           token={token}
           disabled={busy}
           refresh={send}
           supporter={view.products?.includes('supporter') ?? false}
         />
       )}
-      <View style={s.tabs}>
-        {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
-          <Pressable
-            key={slot}
-            accessibilityRole="button"
-            accessibilityState={{ selected: slot === tab }}
-            disabled={busy}
-            onPress={() => {
-              setTab(slot);
-              setMessage('');
-              setSelected(undefined);
-            }}
-            style={[s.tab, slot === tab && { backgroundColor: mint }]}
-          >
-            <Text style={[s.label, slot !== tab && s.light]}>
-              {['Pins', 'Sidekicks', 'Card backs'][i]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      <View style={s.row}>
-        {preview && tab === 'equipped' && (
-          <View style={{ maxWidth: '100%' }} aria-hidden>
-            <ProfileBadge badge={preview} />
-          </View>
-        )}
-        {portrait && tab !== 'equipped' && (
-          <View style={s.preview} aria-hidden>
-            <Portrait
-              {...portrait}
-              size={62}
-              profile={{
-                ...portrait.profile,
-                companion: parseAvatar(companion),
-                frame:
-                  frame === 'ripple' || frame === 'eclipse' || frame === 'sundae'
-                    ? frame
-                    : undefined,
+      {!!view?.badges.length && (
+        <View style={s.tabs}>
+          {(['equipped', 'avatar', 'cardBack'] as const).map((slot, i) => (
+            <Pressable
+              key={slot}
+              accessibilityRole="button"
+              accessibilityState={{ selected: slot === tab }}
+              disabled={busy}
+              onPress={() => {
+                setTab(slot);
+                setMessage('');
+                setSelected(undefined);
               }}
-            />
-          </View>
-        )}
-        <View style={s.copy}>
-          <Text style={s.light}>
-            {tab === 'avatar'
-              ? 'A sidekick sits beside your avatar.'
-              : tab === 'cardBack'
-                ? 'Your card back appears in Rewards and frames your avatar.'
-                : 'Wear a pin on your Rewards page.'}
-          </Text>
-          <Text style={s.guide}>
-            {preview ? 'Preview · ' + preview.name : 'Tap to preview'} · Keep it forever. Swap for
-            free. Only you see it.
-          </Text>
+              style={[s.tab, slot === tab && { backgroundColor: mint }]}
+            >
+              <Text style={[s.label, slot !== tab && s.light]}>
+                {['Pins', 'Sidekicks', 'Card backs'][i]}
+              </Text>
+            </Pressable>
+          ))}
         </View>
-      </View>
-      {wearing && (
-        <View style={[s.row, s.wearing]}>
-          <Swatch item={wearing} />
-          <View style={s.copy}>
-            <Text style={s.kicker}>EQUIPPED</Text>
-            <Text style={s.name}>{wearing.name}</Text>
+      )}
+
+      {view && preview && (
+        <>
+          <View style={s.card}>
+            <Showcase reduce={reduce} key={preview.id} item={preview} small={small}>
+              {portrait && tab !== 'equipped' && (
+                <Portrait
+                  {...portrait}
+                  size={40}
+                  profile={{
+                    ...portrait.profile,
+                    companion: parseAvatar(companion),
+                    frame:
+                      frame === 'ripple' || frame === 'eclipse' || frame === 'sundae'
+                        ? frame
+                        : undefined,
+                  }}
+                />
+              )}
+            </Showcase>
+            <View style={s.details}>
+              <Text accessibilityRole="header" style={s.name}>
+                {wearing?.id === preview.id ? 'Wearing' : 'Preview'} · {preview.name}
+              </Text>
+              <Text style={s.note}>
+                {tab === 'avatar'
+                  ? 'A sidekick sits beside your avatar.'
+                  : tab === 'cardBack'
+                    ? 'Frame your avatar and dress up your winning cards.'
+                    : 'Wear a pin on your Rewards page.'}{' '}
+                Keep forever. Swap free.
+              </Text>
+              <View style={s.row}>
+                {wearing?.id === preview.id ? (
+                  <Action
+                    label="Remove"
+                    disabled={busy}
+                    act={() => send({ kind: 'equip', slot: tab, itemId: null })}
+                  />
+                ) : owned ? (
+                  <Action
+                    label={
+                      tab === 'avatar'
+                        ? 'Equip sidekick'
+                        : tab === 'cardBack'
+                          ? 'Equip card back'
+                          : 'Equip badge'
+                    }
+                    disabled={busy}
+                    act={() => send({ kind: 'equip', itemId: preview.id })}
+                  />
+                ) : short > 0 ? (
+                  <>
+                    <View style={{ flexGrow: 1, flexBasis: 140, gap: 4 }}>
+                      <Text style={s.rule}>
+                        Earn {short} more {short === 1 ? 'coin' : 'coins'} to unlock.
+                      </Text>
+                      <View style={s.track}>
+                        <View
+                          style={{
+                            height: 6,
+                            width: `${(100 * view.balance) / preview.price}%`,
+                            backgroundColor: '#167865',
+                          }}
+                        />
+                      </View>
+                    </View>
+                    <Action
+                      label={visit ? 'View goals' : 'Earn coins'}
+                      disabled={busy}
+                      act={() => (visit ? visit('rewards') : setEarning(true))}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Text style={s.note}>{view.balance - preview.price} left after purchase</Text>
+                    <Action
+                      disabled={busy}
+                      label={`Buy for ${preview.price} coins`}
+                      act={() =>
+                        send({ kind: 'buy', itemId: preview.id, expectedPrice: preview.price })
+                      }
+                    />
+                  </>
+                )}
+              </View>
+            </View>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => send({ kind: 'equip', slot: tab, itemId: null })}
-            style={s.remove}
+          <ScrollView
+            horizontal
+            ref={shelf}
+            key={tab}
+            onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={s.gallery}
+            decelerationRate="fast"
+            snapToInterval={fontScale <= 1.2 && items.length > 4 ? 80 : undefined}
           >
-            <Text style={s.label}>Remove</Text>
-          </Pressable>
-        </View>
+            {items.map((badge) => {
+              const equipped = badge.id === wearing?.id;
+              const label = equipped
+                ? 'Equipped'
+                : view.owned.includes(badge.id)
+                  ? 'Owned'
+                  : `${badge.price} coins`;
+              return (
+                <Pressable
+                  key={badge.id}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${badge.name}, ${label}`}
+                  accessibilityState={{ selected: badge.id === preview.id }}
+                  aria-pressed={Platform.OS === 'web' ? badge.id === preview.id : undefined}
+                  onPress={() => choose(badge)}
+                  onLayout={(e) => {
+                    const { x, width } = e.nativeEvent.layout;
+                    setCenters((prev) => ({ ...prev, [badge.id]: x + width / 2 }));
+                  }}
+                  style={({ pressed }) => [
+                    s.option,
+                    items.length <= 4 &&
+                      width >= 280 &&
+                      fontScale <= 1.1 && { minWidth: Math.min(80, Math.floor((width - 18) / 4)) },
+                    preview.id === badge.id && { borderColor: gold, backgroundColor: '#36566b' },
+                    pressed && s.dim,
+                  ]}
+                >
+                  <View aria-hidden style={s.art}>
+                    <Swatch item={badge} />
+                  </View>
+                  <Text style={s.tag}>{equipped ? '✓ On' : label}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <Collections view={view} choose={choose} busy={busy} />
+        </>
       )}
       {view && (
         <>
-          <Text style={s.section}>
-            YOUR COLLECTION · {view.owned.length} / {view.badges.length}
-          </Text>
-          <View style={s.gallery}>
-            {items.map((badge) => {
-              const owned = view.owned.includes(badge.id);
-              const equipped = badge.id === wearing?.id;
-              const open = selected === badge.id;
-              const short = badge.price - view.balance;
-              const label = equipped ? 'Equipped' : owned ? 'Owned' : `${badge.price} coins`;
-              return (
-                <View
-                  key={badge.id}
-                  style={[
-                    s.card,
-                    fontScale > 1.25 && { width: '100%' },
-                    (open || equipped) && { borderColor: badge.color },
-                  ]}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: open }}
-                    accessibilityLabel={`${badge.name}, ${label}`}
-                    disabled={busy || equipped}
-                    onPress={() => {
-                      setMessage('');
-                      setSelected(open ? undefined : badge.id);
-                    }}
-                    style={({ pressed }) => [s.option, pressed && s.dim]}
-                  >
-                    <View aria-hidden style={s.art}>
-                      <Swatch item={badge} />
-                    </View>
-                    <Text style={[s.name, s.center]}>{badge.name}</Text>
-                    <View style={[s.tag, owned && { backgroundColor: mint }]}>
-                      <Text style={[s.kicker, s.center]}>{equipped ? '✓ Equipped' : label}</Text>
-                    </View>
-                  </Pressable>
-                  {open && !equipped && (
-                    <View style={s.detail}>
-                      {owned ? (
-                        <Action
-                          disabled={busy}
-                          label={
-                            tab === 'avatar'
-                              ? 'Equip sidekick'
-                              : tab === 'cardBack'
-                                ? 'Equip card back'
-                                : 'Equip badge'
-                          }
-                          act={() => send({ kind: 'equip', itemId: badge.id })}
-                        />
-                      ) : short > 0 ? (
-                        <Text style={s.label}>
-                          Earn {short} more {short === 1 ? 'coin' : 'coins'} to unlock.
-                        </Text>
-                      ) : (
-                        <>
-                          <Text style={s.kicker}>
-                            {view.balance - badge.price} left after purchase
-                          </Text>
-                          <Action
-                            disabled={busy}
-                            label={`Buy for ${badge.price} coins`}
-                            act={() =>
-                              send({ kind: 'buy', itemId: badge.id, expectedPrice: badge.price })
-                            }
-                          />
-                        </>
-                      )}
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-          </View>
           {token && (mode === 'sandbox' || mode === 'live') && (
             <Billing
               mode={mode}
@@ -435,29 +493,37 @@ function Counter({ request, onClose, token, portrait, visit }: Props) {
 }
 
 const s = StyleSheet.create({
-  page: {
-    width: '100%',
-    maxWidth: 490,
-    alignSelf: 'center',
-
-    paddingBottom: 48,
-    gap: 12,
-  },
+  page: { width: '100%', maxWidth: 490, alignSelf: 'center', gap: 7 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 6,
     flexWrap: 'wrap',
   },
-  hero: {
-    backgroundColor: gold,
-    padding: 12,
-    borderRadius: 18,
+  hero: { backgroundColor: gold, paddingHorizontal: 9, borderRadius: 18 },
+  coin: {
+    fontWeight: '900',
+    fontSize: 17,
+    color: ink,
+    borderWidth: 2,
+    borderColor: ink,
+    borderRadius: 15,
+    textAlign: 'center',
+    width: 28,
+    lineHeight: 24,
   },
-  earn: { minHeight: 48, flexShrink: 1, alignItems: 'flex-start', gap: 4 },
-  title: { fontFamily: 'Slab', fontSize: 23, color: ink },
-  hint: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  earn: {
+    minHeight: 48,
+    flex: 1,
+    flexDirection: 'row',
+    alignContent: 'center',
+    paddingVertical: 5,
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  hint: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 'auto' },
   chevron: {
     width: 8,
     height: 8,
@@ -467,19 +533,16 @@ const s = StyleSheet.create({
     transform: [{ rotate: '45deg' }],
   },
   up: { transform: [{ rotate: '225deg' }] },
-  rules: { width: '100%', gap: 5 },
-  rule: { fontSize: 16, fontWeight: '800', color: ink },
-  note: { fontSize: 15, color: ink },
-  copy: { flexGrow: 1, flexBasis: 110, gap: 5 },
-  light: { color: paper, fontSize: 16 },
-  preview: { padding: 9 },
-  guide: { color: '#bdd1d8', fontSize: 14 },
+  rules: { width: '100%', gap: 6, paddingBottom: 9 },
+  rule: { fontSize: 14, fontWeight: '800', color: ink },
+  note: { fontSize: 14, color: ink, flexShrink: 1 },
+  light: { color: paper, fontSize: 15 },
   refresh: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   tabs: {
     backgroundColor: '#243e50',
     flexDirection: 'row',
     flexWrap: 'wrap',
-    padding: 4,
+    padding: 3,
     borderRadius: 16,
   },
   tab: {
@@ -490,47 +553,36 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 13,
   },
-  section: { color: mint, fontWeight: '900', fontSize: 13, letterSpacing: 1, marginTop: 6 },
-  status: { color: gold, fontSize: 16, fontWeight: '700' },
-  wearing: { padding: 12, borderRadius: 16, backgroundColor: mint },
+  section: { color: mint, fontWeight: '900', fontSize: 13, letterSpacing: 1 },
+  status: { color: gold, fontSize: 15, fontWeight: '700' },
   remove: { ...actionTarget, padding: 5 },
-  gallery: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    rowGap: 10,
-    justifyContent: 'space-between',
-  },
-  card: {
-    width: '48.5%',
-    backgroundColor: paper,
+  gallery: { gap: 6, flexGrow: 1, justifyContent: 'center' },
+  option: {
+    minWidth: 74,
+    paddingHorizontal: 3,
+    paddingBottom: 5,
+    alignItems: 'center',
     borderRadius: 16,
-    borderWidth: 3,
-    borderColor: paper,
+    borderWidth: 2,
+    borderColor: '#36566b',
+    backgroundColor: '#203746',
   },
-  option: { padding: 8, gap: 6, alignItems: 'center', flexGrow: 1 },
-  art: { minHeight: 62, maxWidth: '100%', justifyContent: 'center' },
-  center: { textAlign: 'center', maxWidth: '100%' },
-  tag: {
-    marginTop: 'auto',
-    backgroundColor: gold,
-    borderRadius: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    maxWidth: '100%',
-  },
-  name: { fontFamily: 'Slab', fontSize: 17, color: ink },
-  kicker: { fontSize: 13, fontWeight: '800', color: '#314856' },
-  detail: { padding: 6, paddingTop: 2, gap: 5, alignItems: 'center' },
+  art: { height: 50, justifyContent: 'center', transform: [{ scale: 0.74 }] },
+  tag: { fontSize: 13, fontWeight: '800', color: paper },
+  card: { borderRadius: 21, backgroundColor: paper, overflow: 'hidden' },
+  details: { paddingHorizontal: 13, paddingVertical: 8, gap: 5 },
+  name: { fontSize: 20, fontFamily: 'Slab', color: ink },
+  track: { height: 6, borderRadius: 4, backgroundColor: '#d3dad6', overflow: 'hidden' },
   action: {
     ...actionTarget,
     alignSelf: 'center',
-    borderRadius: 14,
+    borderRadius: 15,
     backgroundColor: mint,
-    padding: 5,
+    paddingHorizontal: 12,
     borderWidth: 2,
     borderBottomWidth: 4,
     borderColor: ink,
   },
-  dim: { opacity: 0.6 },
-  label: { textAlign: 'center', fontSize: 16, fontWeight: '900', color: ink },
+  dim: { opacity: 0.72, transform: [{ translateY: 2 }] },
+  label: { textAlign: 'center', fontSize: 14, fontWeight: '900', color: ink },
 });

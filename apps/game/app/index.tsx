@@ -165,7 +165,7 @@ export default function Home() {
                   split && { flexGrow: 1, justifyContent: 'center', paddingBottom: 24 },
                   split && { maxWidth: 846 },
                   (expand || box?.practice) && wide && { maxWidth: 960 },
-                  { paddingTop: 12, paddingHorizontal: 16, gap: 13 },
+                  { paddingTop: 6, paddingHorizontal: 13, gap: 9 },
                 ]}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}

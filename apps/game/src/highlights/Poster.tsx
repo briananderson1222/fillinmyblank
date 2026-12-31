@@ -1,16 +1,16 @@
 import { useEffect, useImperativeHandle, useState } from 'react';
 import { Text } from 'react-native';
-import { frames, type Frame } from './frames';
+import { palette, type Frame } from './frames';
 import { ink, paper } from '../card-motion';
 import { caption, type ImageProps } from './image';
 
 // The exact PNG shown here is the only payload passed to the browser.
-async function render(line: string, frame: Frame) {
+async function render(line: string, frame: Frame, tint: ImageProps['tint']) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1080;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error();
-  const { art, color, accent } = frames[frame];
+  const { art, color, accent } = palette(frame, tint);
   const illustration = new Image();
   const source = art ?? require('../../assets/crown.png');
   illustration.src = typeof source === 'string' ? source : source.uri;
@@ -75,14 +75,14 @@ async function render(line: string, frame: Frame) {
   throw new Error();
 }
 
-export function Poster({ card, frame, ref, onReady }: ImageProps) {
+export function Poster({ tint, card, frame, ref, onReady }: ImageProps) {
   const line = caption(card);
   const [png, setPng] = useState<{ file: File; url: string }>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
     let url: string | undefined;
-    render(line, frame)
+    render(line, frame, tint)
       .then((file) => {
         if (!active) return;
         url = URL.createObjectURL(file);
@@ -95,7 +95,7 @@ export function Poster({ card, frame, ref, onReady }: ImageProps) {
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [line, frame]);
+  }, [line, frame, tint]);
   useImperativeHandle(
     ref,
     () => ({

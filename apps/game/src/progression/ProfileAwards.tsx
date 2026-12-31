@@ -220,6 +220,23 @@ export function ProfileAwards({
               <View key={period} style={s.row}>
                 <View style={s.details}>
                   <Text style={s.bold}>{goal}</Text>
+                  <View
+                    style={{
+                      height: 6,
+                      backgroundColor: '#d1dcd4',
+                      borderRadius: 4,
+                      overflow: 'hidden',
+                    }}
+                    aria-hidden
+                  >
+                    <View
+                      style={{
+                        height: 6,
+                        backgroundColor: '#167865',
+                        width: `${Math.min(100, (100 * progress) / target)}%`,
+                      }}
+                    />
+                  </View>
                   <Text style={s.note}>
                     {period === 'daily' ? 'Today' : 'This week'} · {coins} coins
                   </Text>
@@ -332,9 +349,9 @@ export function ProfileAwards({
 const edge = { borderWidth: 2, borderColor: ink };
 const s = StyleSheet.create({
   card: { backgroundColor: paper, ...edge, borderRadius: 18, overflow: 'hidden' },
-  header: { backgroundColor: mint, padding: 16, gap: 8, borderBottomWidth: 2, borderColor: ink },
+  header: { backgroundColor: mint, padding: 11, gap: 5, borderBottomWidth: 2, borderColor: ink },
   level: { fontFamily: 'Slab', fontSize: 24, color: ink },
-  body: { padding: 15, gap: 14 },
+  body: { padding: 12, gap: 9 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   details: { flex: 1, gap: 3, minWidth: 0 },
   bold: { color: ink, fontSize: 16, fontWeight: '800' },
@@ -359,10 +376,12 @@ const s = StyleSheet.create({
   },
   done: { backgroundColor: mint },
   divider: { height: 1, backgroundColor: '#14273640' },
-  recap: { backgroundColor: gold, padding: 12, gap: 8, borderBottomWidth: 2, borderColor: ink },
-  tabs: { flexDirection: 'row', backgroundColor: ink, gap: 2, paddingBottom: 2 },
+  recap: { backgroundColor: gold, padding: 9, gap: 5, borderBottomWidth: 2, borderColor: ink },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: ink, gap: 2, paddingBottom: 2 },
   tab: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 48,
+    maxWidth: '100%',
     minHeight: 48,
     backgroundColor: paper,
     justifyContent: 'center',

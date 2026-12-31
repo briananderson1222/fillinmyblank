@@ -1,3 +1,5 @@
+import { TableLook } from '../shop/skins';
+import { winBurst } from '../shop/sets';
 import { UsageNotice } from '../UsageNotice';
 import { actionTarget } from '../action-target';
 import { QuickPlayLink, SaveSeat } from '../identity';
@@ -22,7 +24,7 @@ import { pastedInvite } from '../social/Invites';
 import { ProfileEditor, GroupEditor } from '../social/Profile';
 import { SymbolIcon } from './system';
 import { Navigation } from './navigation';
-import { Avatar, AvatarPicker, Bounce, Portrait, portraitDetails, type useAvatar } from './avatar';
+import { AvatarPicker, Bounce, Portrait, portraitDetails, type useAvatar } from './avatar';
 import { PortraitEditor } from './portrait/editor';
 import { restorePortrait } from './portrait/store';
 import { Cast } from './welcome';
@@ -36,8 +38,6 @@ import { useNavigation } from './use-navigation';
 import type { Destination } from './routes';
 import { type Seat, type Target, canJudge, turns, nextTurn, waitingOn } from './feed';
 import type { useSession } from './use-session';
-
-const shortcuts = ['social', 'daily', 'rewards'] as const;
 
 function Section({ title }: { title: string }) {
   return (
@@ -158,7 +158,7 @@ function Spotlight({ target, act, reduce }: { target: Target; act: () => void; r
         <Text accessibilityLiveRegion="polite" style={styles.badge}>
           {ballot ? 'READY TO JUDGE' : answering ? 'YOUR TURN' : 'YOUR BLANK'}
         </Text>
-        <Text style={s.h2}>{answering ? 'Play a card' : summary(seat, game)} →</Text>
+        <Text style={s.h2}>{answering ? 'Play a card' : summary(seat, game)}</Text>
         <Text style={s.body}>
           {answering ? `${seat.owner} · ${game.title}` : game.title}
           {seat.turn.kind === 'judge' && ` · ${seat.turn.answers.length} answers`}
@@ -258,8 +258,8 @@ function TurnBar({
           },
         });
   return (
-    <View style={styles.bar} {...swipe?.panHandlers}>
-      <View style={[styles.dock, { flexWrap: 'wrap' }]}>
+    <View style={styles.turnBar} {...swipe?.panHandlers}>
+      <View style={styles.turnActions}>
         {ballots > 0 && (
           <Pressable
             accessibilityRole="button"
@@ -445,69 +445,35 @@ export function Dashboard({
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
   const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
   const extras = feed.pilot && <Extras open={navigate} {...feed.pilot} />;
-  const dock =
-    place === 'home' ? (
-      <View style={rail ? styles.rail : styles.bar}>
-        <View style={[styles.dock, rail && styles.vertical]}>
-          <Pressable
-            accessibilityRole="button"
-            style={({ pressed }) => [
-              styles.tab,
-              styles.go,
-              rail && styles.sideTab,
-              pressed && styles.pressed,
-            ]}
-            disabled={!!operation}
-            accessibilityLabel={next ? 'Play next' : 'Groups'}
-            onPress={advance ?? (() => navigate('profile'))}
-          >
-            <SymbolIcon name={next ? 'play.fill' : 'person.2.badge.plus.fill'} color={ink}>
-              <Text style={[styles.glyph, { color: ink }]}>{next ? '→' : '+'}</Text>
-            </SymbolIcon>
-            <Text style={styles.tabText}>{next ? 'Play next' : 'Groups'}</Text>
-          </Pressable>
-          {shortcuts.map((id) => {
-            if (!feed.pilot && id !== 'social') return null;
-            const item = features[id];
-            if (!item) return null;
-            return (
-              <Pressable
-                key={id}
-                accessibilityRole="button"
-                accessibilityLabel={item.title}
-                onPress={() => navigate(id)}
-                style={({ pressed }) => [
-                  styles.tab,
-                  rail && styles.sideTab,
-                  pressed && styles.pressed,
-                ]}
-              >
-                {id === 'social' ? (
-                  <View style={{ flexDirection: 'row' }}>
-                    <Avatar id="miso" size={28} />
-                    <View style={{ marginLeft: -5 }}>
-                      <Avatar id="sprout" size={28} />
-                    </View>
-                  </View>
-                ) : (
-                  <SymbolIcon
-                    name={id === 'daily' ? 'sun.max.fill' : 'trophy.fill'}
-                    color={id === 'daily' ? mint : gold}
-                  >
-                    <Text style={[styles.glyph, { color: id === 'daily' ? mint : gold }]}>
-                      {id === 'daily' ? '☀︎' : '★'}
-                    </Text>
-                  </SymbolIcon>
-                )}
-                <Text style={[styles.tabText, { color: paper }]}>
-                  {id === 'social' ? 'Friends' : id === 'daily' ? 'Daily' : 'Rewards'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-    ) : game && seat && !safety && !invites && advance ? (
+  const [snapshot, setSnapshot] = useState<{
+    profile: HomeFeed['profile'];
+    wallet: HomeFeed['wallet'];
+  }>();
+  const onWallet = useCallback(
+    (shop: import('@fimb/contracts').ShopView) => {
+      setSnapshot({
+        profile: feed.profile,
+        wallet: {
+          balance: shop.balance,
+          giftDay: shop.gift && !shop.gift.claimed ? shop.gift.day : undefined,
+          pieces: shop.owned,
+        },
+      });
+    },
+    [feed.profile],
+  );
+  const wallet = snapshot?.profile === feed.profile ? snapshot.wallet : feed.wallet;
+  const tabs = feed.pilot ? (['daily', 'rewards', 'shop'] as const) : (['social'] as const);
+  const [recap, setRecap] = useState<{ profile: HomeFeed['profile']; ready: boolean }>();
+  const onRecap = useCallback(
+    (ready: boolean) => setRecap({ profile: feed.profile, ready }),
+    [feed.profile],
+  );
+  const earned = recap?.profile === feed.profile ? recap.ready : feed.rewardsReady;
+  const atTable = !!(feed.pilot && game && seat && !safety && !invites);
+  const showTabs = atTable || (typeof place === 'string' && place !== 'delete' && !needsLink);
+  const turnBar =
+    game && seat && !safety && !invites && advance ? (
       <TurnBar
         advance={advance}
         ballots={otherBallots.length}
@@ -517,6 +483,119 @@ export function Dashboard({
         }}
       />
     ) : undefined;
+  const dock = showTabs ? (
+    <View style={rail ? styles.rail : styles.bar}>
+      <View style={[styles.dock, rail && styles.vertical]}>
+        <Pressable
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            styles.tab,
+            (place === 'home' || atTable) && styles.go,
+            rail && styles.sideTab,
+            pressed && styles.pressed,
+          ]}
+          disabled={!!operation}
+          accessibilityState={{ selected: place === 'home' || atTable }}
+          accessibilityLabel={place !== 'home' ? 'Play' : next ? 'Play next' : 'Groups'}
+          onPress={place !== 'home' ? home : (advance ?? (() => navigate('profile')))}
+        >
+          <SymbolIcon name="play.fill" color={place === 'home' || atTable ? ink : mint}>
+            <Text style={[styles.glyph, { color: place === 'home' || atTable ? ink : mint }]}>
+              ▶
+            </Text>
+          </SymbolIcon>
+          {(atTable ? otherBallots : ballots).length > 0 && <View aria-hidden style={styles.dot} />}
+          <Text style={[styles.tabText, place !== 'home' && !atTable && { color: paper }]}>
+            {place !== 'home' ? 'Play' : next ? 'Play next' : 'Groups'}
+          </Text>
+        </Pressable>
+        {tabs.map((id) => {
+          const selected = place === id;
+          const gift = id === 'shop' && !!wallet?.giftDay;
+          const reward = id === 'rewards' && earned;
+          const color = selected ? ink : id === 'daily' ? mint : id === 'shop' ? '#ff987f' : gold;
+          return (
+            <Pressable
+              key={id}
+              accessibilityRole="button"
+              accessibilityLabel={features[id]?.title}
+              accessibilityHint={gift ? 'Daily gift ready' : reward ? 'New rewards' : undefined}
+              accessibilityState={{ selected }}
+              onPress={() => navigate(id)}
+              style={({ pressed }) => [
+                styles.tab,
+                selected && styles.go,
+                rail && styles.sideTab,
+                pressed && styles.pressed,
+              ]}
+            >
+              <SymbolIcon
+                name={
+                  id === 'daily'
+                    ? 'sun.max.fill'
+                    : id === 'shop'
+                      ? 'bag.fill'
+                      : id === 'social'
+                        ? 'person.2.fill'
+                        : 'trophy.fill'
+                }
+                color={color}
+              >
+                {id === 'shop' ? (
+                  <View
+                    aria-hidden
+                    style={{
+                      width: 23,
+                      height: 19,
+                      marginVertical: 4,
+                      backgroundColor: color,
+                      borderRadius: 4,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <View
+                      style={{
+                        borderColor: color,
+                        borderWidth: 2,
+                        borderRadius: 7,
+                        position: 'absolute',
+                        top: -5,
+                        width: 12,
+                        height: 9,
+                      }}
+                    />
+                    <Text
+                      allowFontScaling={false}
+                      style={{ color: selected ? mint : ink, fontWeight: '900' }}
+                    >
+                      ★
+                    </Text>
+                  </View>
+                ) : id === 'rewards' ? (
+                  <Crown width={29} />
+                ) : (
+                  <Text style={[styles.glyph, { color }]}>{id === 'social' ? '☺' : '☀︎'}</Text>
+                )}
+              </SymbolIcon>
+              {reward && <View testID="reward-ready" aria-hidden style={styles.dot} />}
+              {gift && <View testID="gift-ready" aria-hidden style={styles.dot} />}
+              <Text style={[styles.tabText, !selected && { color: paper }]}>
+                {id === 'social'
+                  ? 'Friends'
+                  : id === 'daily'
+                    ? 'Daily'
+                    : id === 'shop'
+                      ? 'Shop'
+                      : 'Rewards'}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  ) : (
+    turnBar
+  );
   return frame(
     <Arrival
       key={key}
@@ -527,6 +606,8 @@ export function Dashboard({
       {needsLink && <QuickPlayLink session={session} />}
       {Screen && !needsLink && (
         <Screen
+          onWallet={onWallet}
+          onRecap={onRecap}
           initialCircle={historyGroup}
           visit={navigate}
           portrait={place === 'shop' ? { id: avatar.value, photo } : undefined}
@@ -562,6 +643,7 @@ export function Dashboard({
               seat={seat}
               ready={game.inbox.seats.length >= 3}
               players={game.inbox.seats.length}
+              burst={winBurst(feed.profile.frame, wallet?.pieces)}
               stars={game.inbox.stars}
               reduce={reduce}
               draft={{
@@ -574,6 +656,7 @@ export function Dashboard({
               pending={operation ?? pending.get(game.circleId)}
               play={(move) => play(move, game.circleId)}
             />
+            {atTable && turnBar}
             {game.mode === 'friends' &&
               seat.turn.kind === 'sent' &&
               session.offerSave &&
@@ -590,6 +673,9 @@ export function Dashboard({
             >
               {(other) => (
                 <Row
+                  art={
+                    seat.turn.kind !== 'judge' && <TableLook reduce={reduce} look={other.look} />
+                  }
                   key={other.id}
                   title={other.mine ? 'Your blank' : other.owner}
                   detail={summary(other, game)}
@@ -599,6 +685,23 @@ export function Dashboard({
               )}
             </Stack>
             <View style={styles.tools}>
+              {feed.pilot && game.mode === 'friends' && (
+                <Tool
+                  label={
+                    game.inbox.sharingStyle
+                      ? 'Hide sidekick & frame here'
+                      : 'Show sidekick & frame here'
+                  }
+                  symbol={game.inbox.sharingStyle ? 'eye.slash' : 'eye'}
+                  fallback="✦"
+                  disabled={busy}
+                  act={() =>
+                    session.edit(`groups/${game.circleId}/style`, {
+                      allow: !game.inbox.sharingStyle,
+                    })
+                  }
+                />
+              )}
               {feed.pilot && seat.last && (
                 <Tool
                   label="See winning moments"
@@ -733,7 +836,9 @@ export function Dashboard({
                   <Row
                     key={draftKey(game, seat)}
                     art={
-                      canJudge(seat) ? (
+                      seat.look && !canJudge(seat) ? (
+                        <TableLook look={seat.look} reduce={reduce} />
+                      ) : canJudge(seat) ? (
                         <Crown width={36} />
                       ) : (
                         <CardFace laughing={seat.mine} width={36} />
@@ -790,7 +895,13 @@ export function Dashboard({
                   seat.last && (
                     <Row
                       key={JSON.stringify([game.circleId, seat.id])}
-                      art={<CardFace laughing width={36} />}
+                      art={
+                        seat.last.look ? (
+                          <TableLook look={seat.last.look} reduce={reduce} />
+                        ) : (
+                          <CardFace laughing width={36} />
+                        )
+                      }
                       title={`★ ${seat.last.winner} won · ${game.title}`}
                       detail={seat.last.prompt.replace('____', seat.last.card)}
                       act={() => openSeat(game, seat)}
@@ -804,6 +915,7 @@ export function Dashboard({
                   <Row
                     key={draftKey(game, seat)}
                     quiet
+                    art={<TableLook look={seat.look} reduce={reduce} />}
                     title={`${seat.mine ? 'Your blank' : `${seat.owner}’s blank`} · ${game.title}`}
                     detail={summary(seat, game)}
                     act={() => openSeat(game, seat)}
@@ -900,6 +1012,20 @@ export function Dashboard({
     dock,
     expand,
     <Navigation
+      player={
+        showTabs && place !== 'home' && place !== 'profile'
+          ? {
+              profile: { ...feed.profile, avatar: avatar.value },
+              photo: owner ? photo : undefined,
+              open: () => navigate('profile'),
+            }
+          : undefined
+      }
+      wallet={
+        feed.pilot && place !== 'shop' && place !== 'delete' && !safety && !invites && wallet
+          ? { balance: wallet.balance, open: () => navigate('shop') }
+          : undefined
+      }
       photo={place === 'home' && owner ? photo : undefined}
       profile={place === 'home' ? { ...feed.profile, avatar: avatar.value } : undefined}
       backLabel={backLabel}
@@ -907,21 +1033,23 @@ export function Dashboard({
       title={
         place === 'profile'
           ? 'Profile & invites'
-          : game && seat && !invites && !safety
-            ? `${game.title} · ★ ${game.inbox.stars}`
-            : undefined
+          : place === 'shop'
+            ? 'Shop'
+            : game && seat && !invites && !safety
+              ? `${game.title} · ★ ${game.inbox.stars}`
+              : undefined
       }
       refresh={!Screen && place !== 'delete' ? () => refresh(true) : undefined}
       busy={!Screen && place !== 'delete' && busy}
       refreshing={operation === 'refresh'}
       wide={wide && expand}
     />,
-    rail && place === 'home',
+    rail && showTabs,
   );
 }
 
 const styles = StyleSheet.create({
-  stack: { gap: 12 },
+  stack: { gap: 8 },
   tools: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -956,9 +1084,18 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignSelf: 'flex-start',
   },
+  turnBar: { alignSelf: 'center', maxWidth: '100%', backgroundColor: '#203746', borderRadius: 19 },
   bar: { backgroundColor: '#203746', borderTopColor: '#476070', borderTopWidth: 1 },
+  turnActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 4,
+  },
   dock: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     gap: 4,
     alignItems: 'center',
@@ -966,10 +1103,30 @@ const styles = StyleSheet.create({
     maxWidth: 510,
     alignSelf: 'center',
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 5,
   },
-  tab: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: 1 },
-  go: { backgroundColor: mint, borderRadius: 16, flex: 1.25 },
+  tab: {
+    flexGrow: 1,
+    flexBasis: 'auto',
+    minWidth: 48,
+    maxWidth: '100%',
+    minHeight: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  go: { backgroundColor: mint, borderRadius: 16 },
+  dot: {
+    position: 'absolute',
+    right: 7,
+    top: 5,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: ink,
+    backgroundColor: '#ff765f',
+  },
   glyph: { fontSize: 23, fontWeight: '900', lineHeight: 28 },
   tabText: { fontSize: 13, fontWeight: '900', textAlign: 'center', color: ink },
   identity: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' },
@@ -981,8 +1138,8 @@ const styles = StyleSheet.create({
     marginRight: 4,
     overflow: 'hidden',
   },
-  vertical: { flexDirection: 'column', paddingHorizontal: 6, gap: 4 },
-  sideTab: { flex: 0, minHeight: 62, width: '100%' },
+  vertical: { flexDirection: 'column', flexWrap: 'nowrap', paddingHorizontal: 6, gap: 4 },
+  sideTab: { flexGrow: 0, minHeight: 62, width: '100%' },
   section: { color: gold, marginTop: 6 },
   sectionBar: {
     flexDirection: 'row',
@@ -996,7 +1153,7 @@ const styles = StyleSheet.create({
   spotlight: {
     backgroundColor: mint,
     borderRadius: 20,
-    padding: 16,
+    padding: 12,
     borderBottomWidth: 5,
     borderBottomColor: '#229e81',
   },

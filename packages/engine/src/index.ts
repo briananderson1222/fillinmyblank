@@ -38,7 +38,7 @@ export type Circle = {
   version: 1;
   titleAuthor?: string;
   bots?: string[];
-  players: { id: string; name: string; stars: number; shareLines?: boolean }[];
+  players: { id: string; name: string; stars: number; shareLines?: boolean; shareStyle?: true }[];
   seats: Seat[];
 };
 export type Random = { id: () => string; index: (max: number) => number };

@@ -73,7 +73,7 @@ async function panel(t: TestContext) {
       const font = new FontFace('Slab', 'url(' + slab + ')');
       document.fonts.add(font);
       const root=createRoot(document.getElementById('root'));
-      window.show = circleId => root.render(<Highlights playerId="guest" circleId={circleId} request={window.transport}/>);
+      window.show = circleId => root.render(<Highlights tint="eclipse" playerId="guest" circleId={circleId} request={window.transport}/>);
     Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
     Object.defineProperty(navigator, 'share', {
       value: async (data: ShareData) => {
@@ -139,6 +139,18 @@ test('narrow highlights panel, replay, reduced motion and a late response after 
   await expect(page.getByText(/pigeon/)).toHaveCount(0);
   const image = page.locator('img[src^="blob:"]');
   await expect(image).toBeVisible();
+  await button('Use my card colors').click();
+  await expect(image).toBeVisible();
+  assert.deepEqual(
+    await image.evaluate((img: HTMLImageElement) => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      if (!ctx) throw new Error();
+      ctx.drawImage(img, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    }),
+    [192, 178, 255, 255],
+  );
+  await expect(page.getByText(/pigeon/)).toHaveCount(0);
   await expect(page.locator('body')).not.toHaveAttribute('data-shared');
   await button('Share image').click();
   await expect(page.locator('body')).toHaveAttribute(

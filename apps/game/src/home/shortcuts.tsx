@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Avatar } from './avatar';
 import { ink, mint, paper } from '../card-motion';
 import { CardFace, Crown } from '../crown';
 import type { Feature } from './features';
@@ -6,7 +7,7 @@ import { cast, Lineup } from '../matching/cast';
 
 const links = [
   ['highlights', 'Winning moments', 'Moments'],
-  ['shop', 'Shop', 'Shop & gifts'],
+  ['social', 'Friends & requests', 'Friends'],
   ['activity', 'Activity & reminders', 'Activity'],
 ] as const;
 
@@ -39,20 +40,18 @@ export function Extras({
           key={id}
           accessibilityRole="button"
           accessibilityLabel={title}
-          accessibilityHint={id === 'shop' ? 'Daily gifts and collectibles' : undefined}
           onPress={() => open(id)}
           style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
         >
           <View style={styles.icon} aria-hidden>
             {id === 'highlights' ? (
               <Crown width={38} />
-            ) : id === 'shop' ? (
-              <View style={styles.bag}>
-                <View style={styles.handle} />
-                <View style={styles.ribbon} />
-                <Text allowFontScaling={false} style={styles.star}>
-                  ★
-                </Text>
+            ) : id === 'social' ? (
+              <View style={{ flexDirection: 'row' }}>
+                <Avatar id="miso" size={29} />
+                <View style={{ marginLeft: -7 }}>
+                  <Avatar id="sprout" size={29} />
+                </View>
               </View>
             ) : (
               <View style={styles.bubble}>
@@ -82,7 +81,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexBasis: 68,
     minWidth: 68,
-    paddingVertical: 10,
+    paddingVertical: 6,
     paddingHorizontal: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -91,29 +90,6 @@ const styles = StyleSheet.create({
   },
   label: { maxWidth: '100%', textAlign: 'center', color: paper, fontWeight: '800', fontSize: 14 },
   icon: { width: 62, height: 40, alignItems: 'center', justifyContent: 'center' },
-  bag: {
-    width: 30,
-    height: 24,
-    marginTop: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#ff967a',
-    borderRadius: 5,
-    transform: [{ rotate: '8deg' }],
-  },
-  handle: {
-    position: 'absolute',
-    width: 16,
-    height: 11,
-    top: -9,
-    borderWidth: 3,
-    borderColor: paper,
-    borderTopLeftRadius: 9,
-    borderTopRightRadius: 9,
-    borderBottomWidth: 0,
-  },
-  ribbon: { position: 'absolute', width: 8, top: 0, bottom: 0, backgroundColor: paper },
-  star: { color: ink, fontSize: 14, fontWeight: '900' },
   bubble: {
     height: 24,
     width: 34,

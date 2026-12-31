@@ -22,7 +22,14 @@ export const move = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('crown'), seat: z.uuid(), answer: z.uuid() }),
 ]);
 export type Move = z.infer<typeof move>;
-export type Result = { winner: string; prompt: string; card: string };
+export type TableStyle = Pick<import('./home.ts').HomeFeed['profile'], 'companion' | 'frame'>;
+export type Result = {
+  look?: TableStyle;
+
+  winner: string;
+  prompt: string;
+  card: string;
+};
 export type Turn =
   | { kind: 'choose'; prompts: string[] }
   | { kind: 'collect'; count: number; total: number; canJudge?: true }
@@ -38,7 +45,17 @@ export interface Inbox {
   invite: string;
   name: string;
   stars: number;
-  seats: { id: string; owner: string; mine: boolean; prompt?: string; turn: Turn; last?: Result }[];
+  sharingStyle?: true;
+  seats: {
+    look?: TableStyle;
+    id: string;
+    owner: string;
+    mine: boolean;
+    prompt?: string;
+    turn: Turn;
+    wonLast?: true;
+    last?: Result;
+  }[];
 }
 export interface Session {
   token: string;

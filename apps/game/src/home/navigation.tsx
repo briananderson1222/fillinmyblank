@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { mint, paper } from '../card-motion';
+import { gold, ink, mint, paper } from '../card-motion';
 import { SymbolIcon } from './system';
 import type { HomeFeed } from '@fimb/contracts';
 import { Portrait, type AvatarId } from './avatar';
@@ -34,6 +34,12 @@ export function useLayout(divided: boolean) {
 }
 
 type Props = {
+  player?: {
+    profile: HomeFeed['profile'] & { avatar: AvatarId };
+    photo?: string;
+    open: () => void;
+  };
+  wallet?: { balance: number; open: () => void };
   photo?: string;
   profile?: HomeFeed['profile'] & { avatar: AvatarId };
   action: () => void;
@@ -47,6 +53,8 @@ type Props = {
 
 export function Navigation({
   profile,
+  player,
+  wallet,
   photo,
   action,
   title,
@@ -84,17 +92,42 @@ export function Navigation({
       ) : (
         <Text
           accessibilityRole="header"
-          numberOfLines={1}
+          numberOfLines={2}
           adjustsFontSizeToFit
           allowFontScaling={false}
           style={[
             s.logo,
             n.wordmark,
-            { fontSize: Math.min(23, Math.max(13, (width - 154) / 10.5)) },
+            { fontSize: Math.min(23, Math.max(13, (width - (wallet ? 208 : 154)) / 10.5)) },
           ]}
         >
           FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
         </Text>
+      )}
+      {player && !refresh && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${player.profile.name} Profile & invites`}
+          onPress={player.open}
+          style={({ pressed }) => [n.target, n.avatar, pressed && n.pressed]}
+        >
+          <Portrait
+            id={player.profile.avatar}
+            profile={player.profile}
+            photo={player.photo}
+            size={40}
+          />
+        </Pressable>
+      )}
+      {wallet && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${wallet.balance} Laugh Coins, see collectibles`}
+          onPress={wallet.open}
+          style={({ pressed }) => [n.purse, pressed && n.pressed]}
+        >
+          <Text style={n.money}>★ {wallet.balance}</Text>
+        </Pressable>
       )}
       {refresh ? (
         <Pressable
@@ -108,7 +141,7 @@ export function Navigation({
           {refreshing ? <ActivityIndicator color={mint} /> : <RefreshIcon />}
         </Pressable>
       ) : (
-        <View style={n.target} />
+        !wallet && !player && <View style={n.target} />
       )}
     </View>
   );
@@ -128,6 +161,22 @@ export function RefreshIcon({ color = mint }: { color?: string }) {
 }
 
 const n = StyleSheet.create({
+  purse: {
+    minWidth: 48,
+    minHeight: 48,
+    maxWidth: '38%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  money: {
+    color: ink,
+    backgroundColor: gold,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    fontWeight: '900',
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
   bar: {
     width: '100%',
     maxWidth: 490,

@@ -18,8 +18,11 @@ export interface HomeFeed {
   profile: Pick<Profile, 'id' | 'name' | 'avatar' | 'provider' | 'providers'> & {
     companion?: Profile['avatar'];
     frame?: 'ripple' | 'eclipse' | 'sundae';
+
     linkUntil?: number;
   };
+  rewardsReady?: true;
+  wallet?: { balance: number; giftDay?: string; pieces: string[] };
   games: HomeGame[];
   nextCursor?: string;
 }

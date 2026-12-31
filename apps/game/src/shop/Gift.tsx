@@ -29,10 +29,10 @@ function OpenGift({ coins, color, reduce }: { coins: number; color: string; redu
       />
       {Array.from({ length: coins }, (_, n) => {
         const dx = (n - (coins - 1) / 2) * 19;
-        const x = t.interpolate({ inputRange, outputRange: [0, 0, dx * 0.65, dx, dx * 1.15] });
+        const x = t.interpolate({ inputRange, outputRange: [0, 0, dx * 0.65, dx, -10] });
         const y = t.interpolate({
           inputRange,
-          outputRange: [0, 0, -17, -42 + Math.abs(dx) * 0.36, -24],
+          outputRange: [0, 0, -17, -47 + Math.abs(dx) * 0.36, -74],
         });
         const scale = t.interpolate({ inputRange, outputRange: [0.35, 0.35, 1.2, 1, 0.6] });
         return (
@@ -100,35 +100,41 @@ export function DailyGift({
           )}
         </View>
       </View>
-      <View style={{ flex: 1, gap: 3 }}>
+      <View style={{ flexGrow: 1, flexBasis: 85, gap: 2 }}>
         <Text style={[s.kicker, { color }]}>{labels[theme]}</Text>
         <Text style={s.title}>{gift.title}</Text>
         {claimed ? (
           <Text style={s.note} accessibilityLiveRegion="polite">
             {reveal ? reward + ' added' : 'Already claimed'} · Next gift at {reset}
           </Text>
-        ) : (
-          <Pressable
-            onPress={open}
-            accessibilityState={{ busy: claiming }}
-            accessibilityRole="button"
-            disabled={busy}
-            style={({ pressed }) => [s.button, (pressed || busy) && { opacity: 0.6 }]}
-          >
-            <Text style={s.label}>{claiming ? 'Claiming…' : 'Claim ' + reward}</Text>
-          </Pressable>
-        )}
+        ) : null}
       </View>
+      {!claimed && (
+        <Pressable
+          onPress={open}
+          accessibilityLabel={claiming ? 'Claiming…' : `Claim ${reward}`}
+          accessibilityState={{ busy: claiming }}
+          accessibilityRole="button"
+          disabled={busy}
+          style={({ pressed }) => [s.button, (pressed || busy) && { opacity: 0.6 }]}
+        >
+          <Text style={s.label}>
+            {claiming ? 'Claiming…' : `Claim ${coins} coin${coins === 1 ? '' : 's'}`}
+          </Text>
+        </Pressable>
+      )}
     </View>
   );
 }
 const s = StyleSheet.create({
   wrap: {
     flexDirection: 'row',
-    gap: 14,
+    gap: 8,
+    zIndex: 2,
+    flexWrap: 'wrap',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
     backgroundColor: '#223d4d',
     borderRadius: 16,
   },
@@ -172,17 +178,16 @@ const s = StyleSheet.create({
   mark: { color: ink, fontSize: 20, marginTop: 5, fontWeight: '900' },
   check: { fontSize: 23, marginTop: 0 },
   kicker: { fontSize: 13, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase' },
-  title: { fontFamily: 'Slab', color: paper, fontSize: 18 },
+  title: { fontFamily: 'Slab', color: paper, fontSize: 16 },
   button: {
     ...actionTarget,
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     maxWidth: '100%',
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    marginTop: 5,
+    paddingHorizontal: 7,
     borderRadius: 12,
     backgroundColor: gold,
   },
-  label: { color: ink, fontWeight: '800', fontSize: 15, flexShrink: 1 },
+  label: { color: ink, fontWeight: '800', fontSize: 13, flexShrink: 1 },
   note: { color: paper, fontSize: 14 },
 });
