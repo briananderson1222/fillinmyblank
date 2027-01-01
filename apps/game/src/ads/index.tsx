@@ -104,7 +104,7 @@ function Offer({ token, disabled, refresh }: OfferProps) {
       if (latest.mode === config.mode && latest.claimed === true) {
         setSession({ token, signal, status: latest });
         setPhase('offer');
-        setMessage('Daily bonus confirmed.');
+        setMessage(`Daily bonus confirmed. +${status.coins} Laugh Coins.`);
         await refresh();
       } else setMessage(pending);
     } catch {
@@ -151,12 +151,12 @@ function Offer({ token, disabled, refresh }: OfferProps) {
     <View style={{ gap: 6, paddingVertical: 10 }}>
       {show && (
         <Text style={{ color: paper, fontSize: 16 }}>
-          {config.mode === 'test' ? 'Test ad · ' : ''}Finish one optional ad for {status.coins}{' '}
-          Laugh Coins after verification. Skip it and keep playing.
+          {config.mode === 'test' ? 'Test ad · ' : ''}Watch one optional video for {status.coins}{' '}
+          Laugh Coins. Once a day, after verification.
         </Text>
       )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {show && button('Watch ad', 'watch')}
+        {show && button('Watch video', 'watch')}
         {phase === 'checking' && button('Check bonus', 'check')}
         {button('Ad privacy choices', 'privacy')}
       </View>

@@ -87,3 +87,50 @@ test('Game Center lock applies with or without rewarded ads', (t) => {
     assert.equal(readFileSync(file, 'utf8'), before);
   }
 });
+
+test('achievement IDs require their matching SDK and a unique, bounded catalog', () => {
+  const ios = { FIMB_GAME_CENTER: '1', FIMB_BUILD_PLATFORM: 'ios' };
+  const play = { ...ids, FIMB_BUILD_PLATFORM: 'android' };
+  const build = (env, mapping) =>
+    configure(expo, { ...env, FIMB_ACHIEVEMENTS: JSON.stringify(mapping) }).extra.achievements;
+  assert.equal(configure(expo, ios).extra?.achievements, undefined);
+  assert.deepEqual(build(ios, { debut: 'game.wordsmith' }), {
+    provider: 'gameCenter',
+    ids: { debut: 'game.wordsmith' },
+  });
+  assert.equal(build(play, { edition: 'CgExample123' }).provider, 'playGames');
+  for (const mapping of [
+    {},
+    [],
+    null,
+    { wrong: 'bad' },
+    { winner: 42 },
+    { debut: 'one', host: 'one' },
+    { debut: '<xml>' },
+  ])
+    assert.throws(() => build(ios, mapping));
+  assert.throws(() => build(play, { edition: 'game.edition' }));
+  assert.throws(() => build({ FIMB_BUILD_PLATFORM: 'ios' }, { edition: 'game.edition' }));
+});
+
+test('sync reports each configured achievement once per tap and only for the verified profile', async () => {
+  const { syncAchievements } = await import('../../apps/game/src/game-services/achievements.ts');
+  const catalog = { provider: 'gameCenter', ids: { debut: 'game.debut', host: 'game.host' } };
+  const result = {
+    provider: 'gameCenter',
+    playerId: 'current',
+    earned: ['debut', 'debut', 'favorite', 'game.host'],
+  };
+  const calls = [];
+  const report = async (...args) => {
+    calls.push(args);
+    return true;
+  };
+  assert.equal(await syncAchievements(catalog, { ...result, earned: [] }, report), 0);
+  await assert.rejects(syncAchievements(catalog, { ...result, provider: 'playGames' }, report));
+  await assert.rejects(syncAchievements(catalog, { ...result, playerId: '' }, report));
+  assert.deepEqual(calls, []);
+  await assert.rejects(syncAchievements(catalog, result, async () => false));
+  assert.equal(await syncAchievements(catalog, result, report), 1);
+  assert.deepEqual(calls, [['current', ['game.debut']]]);
+});

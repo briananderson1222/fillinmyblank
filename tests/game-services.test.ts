@@ -283,3 +283,55 @@ test('bundled Worker verifies GameKit offline and stores only a hash', db, async
     /^[a-f0-9]{64}$/,
   );
 });
+
+test(
+  'achievement sync returns only settled ribbons for the freshly verified linked player',
+  db,
+  async (t) => {
+    const { call, pool, proof, intercept } = await setup(t);
+    const a = await seed(pool);
+    const b = await seed(pool);
+    const route = '/achievements';
+    assert.equal((await call(a.token, route, android)).status, 403);
+    assert.equal((await call(a.token, '/link', android)).status, 204);
+    assert.equal((await call(a.token, '/link', proof())).status, 204);
+    assert.equal((await call(b.token, route, android)).status, 403);
+    assert.equal((await call(a.token, route, { ...android, earned: ['legend'] })).status, 400);
+    assert.deepEqual(await (await call(a.token, route, android)).json(), {
+      provider: 'playGames',
+      playerId: 'verified',
+      earned: [],
+    });
+    const totals = { xp: 500, counts: { answered: 50 } };
+    await pool.query('INSERT INTO progression_profiles (player_id,totals) VALUES ($1,$2)', [
+      a.id,
+      totals,
+    ]);
+    const fresh = proof();
+    const result = await call(a.token, route, fresh);
+    assert.equal(result.headers.get('Cache-Control'), 'no-store');
+    assert.deepEqual(await result.json(), {
+      provider: 'gameCenter',
+      playerId: fresh.teamPlayerID,
+      earned: ['debut', 'unhinged'],
+    });
+    assert.equal((await call(a.token, route, fresh)).status, 403);
+    assert.equal((await call(a.token, route, proof('wrong'))).status, 403);
+    for (let i = 0; i < 2; i++)
+      assert.deepEqual(await (await call(a.token, route, android)).json(), {
+        provider: 'playGames',
+        playerId: 'verified',
+        earned: ['debut', 'unhinged'],
+      });
+    assert.deepEqual(
+      (await pool.query('SELECT totals FROM progression_profiles WHERE player_id=$1', [a.id])).rows,
+      [{ totals }],
+    );
+    intercept(async () => {
+      await pool.query("DELETE FROM game_identities WHERE provider='playGames' AND player=$1", [
+        a.id,
+      ]);
+    });
+    assert.equal((await call(a.token, route, android)).status, 403);
+  },
+);

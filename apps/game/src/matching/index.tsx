@@ -50,11 +50,14 @@ function QuickOptIn({ indexed, busy, send }: { indexed: boolean } & Pick<Props, 
   return (
     <>
       <Text style={s.body}>
-        Judge one blank and answer up to {indexed ? '3' : '10'} others at a time. You’ll play under
-        a temporary alias for 7 days, and you can leave anytime.
+        Play with new people. No invites or chat. We’ll give you a temporary name for 7 days. Leave,
+        block or report anytime.
       </Text>
       <Text style={s.body}>
-        Let bots fill empty seats? You may play with bots alone. Rounds with bots are unranked.
+        Judge one blank and answer up to {indexed ? '3' : '10'} others at a time.
+      </Text>
+      <Text style={s.body}>
+        Let bots fill empty seats? You might play only bots. Bot rounds are unranked.
       </Text>
       <Switch
         accessibilityLabel="Allow bot fill"
@@ -136,14 +139,6 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
       {view.nextCursor && (
         <Action title="More games" act={() => refresh(view.nextCursor)} disabled={busy} />
       )}
-      {solo && (
-        <BotCard
-          solo={solo}
-          busy={busy}
-          start={(botCount) => send({ kind: 'startBots', botCount })}
-          resume={() => (botGame ? open(botGame) : refresh(solo.circleId))}
-        />
-      )}
       {view.access !== 'bots' && (
         <>
           <Panel title="Quick play">
@@ -180,6 +175,18 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
               <QuickOptIn indexed={view.access === 'members'} busy={busy} send={send} />
             ) : null}
           </Panel>
+        </>
+      )}
+      {solo && (
+        <BotCard
+          solo={solo}
+          busy={busy}
+          start={(botCount) => send({ kind: 'startBots', botCount })}
+          resume={() => (botGame ? open(botGame) : refresh(solo.circleId))}
+        />
+      )}
+      {view.access !== 'bots' && (
+        <>
           <Panel title="Private party">
             {party ? (
               <>

@@ -46,6 +46,7 @@ if (!deletion.test(policy) || !instruction.test(policy)) {
   throw new Error('Review the updated game policy and its deletion flow for this static site.');
 }
 const privacy = policy
+  .replace(/^ +/gm, '')
   .replace(deletion, `<a class="action" href="${game}/?delete=1">Delete my account</a>`)
   .replace(
     instruction,

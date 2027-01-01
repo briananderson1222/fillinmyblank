@@ -129,6 +129,10 @@ test(
     await page.goto('https://game.fillinmyblank.com/');
     const click = (label: string) => button(page, label).click();
     await click('Quick play & parties');
+    await expect(page.getByText(/No invites or chat/)).toBeVisible();
+    const headings = await page.getByRole('heading').allTextContents();
+    expect(headings.indexOf('Quick play')).toBeGreaterThanOrEqual(0);
+    expect(headings.indexOf('Bot table')).toBeGreaterThan(headings.indexOf('Quick play'));
     const fill = page.getByRole('switch', { name: 'Allow bot fill' });
     await expect(fill).not.toBeChecked();
     await fill.click();

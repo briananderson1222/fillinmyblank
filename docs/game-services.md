@@ -20,9 +20,31 @@ The optional [22.1.0 SDK](https://dl.google.com/dl/android/maven2/com/google/and
 3. Set `GAME_CENTER_CERTIFICATES` on the server to one or two comma-separated, single-line base64 DER RSA signing leaf certificates (at least 2048 bits, at most 8192 characters each). For example, encode an independently verified DER file with `openssl base64 -A -in signing.cer`. Overlap verified old and new leaves during rotation. Monitor Apple rotation, expiry and revocation externally and remove revoked pins immediately. New or expired keys fail closed. There is no runtime certificate download or automatic trust update.
 4. This non-Arcade app requires a persistent teamPlayerID. The server verifies the GameKit signature with Node crypto on Node and Workers, binding that ID to the configured bundle ID, big-endian UInt64 millisecond timestamp and salt. Proofs expire in two minutes with ten seconds of future clock tolerance. A unique digest prevents reuse across unlink, contention and deletion. GameKit does not sign a custom challenge. Keep the proof private and send it only over HTTPS.
 
+## Optional achievement sync
+
+Connecting alone shares no achievements. On a native build with a catalog, choose **Sync achievements** under **Account & privacy** to send earned ribbons to the connected service. Open Rewards first to settle pending events. A sync only reads committed progress. It never grants coins, XP or a second in-game reward. Platform achievements remain with the platform after disconnect or account deletion.
+
+For each platform configure standard, non-incremental achievements and pass `FIMB_ACHIEVEMENTS` as a JSON object mapping a subset of these keys to unique platform achievement identifiers. Use the identifier from Game Center or the generated Play Games ID, never its localized title. The build script selects the platform. Omit the map for link-only builds.
+
+| Key | Milestone | Platform points |
+| --- | --- | ---: |
+| debut | Answer a blank | 5 |
+| host | Crown a winner | 5 |
+| edition | Enter Daily Blank | 5 |
+| winner | Win a round | 10 |
+| favorite | Receive reactions in three rounds | 15 |
+| daily | Enter seven Daily Blanks | 20 |
+| judge | Crown ten winners | 20 |
+| unhinged | Answer 25 blanks | 25 |
+| legend | Win ten rounds | 30 |
+
+`POST /v1/game-services/achievements` takes the same fresh proof as linking. It rechecks the signed-in session, owner, provider and subject after verification. One indexed join reads the linked player's totals. The private response includes only the verified platform player ID, provider and earned ribbon keys. Never log or cache either body. Check that the OS player still matches before reporting. A later edition or a retry submits the same completed achievement. No automatic sync, background task, extra storage or persistent provider token is required.
+
+Test a new account, existing awards, repeat sync, offline retry, a switched platform account, unlink during verification and account deletion. Check that each platform reports a single completion, even after a partial failure. At 500 taps per day allow 500 API calls, up to 3,500 SQL statements, 1,000 Google verification requests and at most nine platform unlocks per tap. Keep the private build and provider dashboard drafts separate from publication.
+
 ## Verification and operation
 
 - Set `EXPO_PUBLIC_API_URL` to the private HTTPS API, then run a clean Expo prebuild for the selected platform in the game workspace. Inspect the final merged Android manifest for the Games app ID, suppression flag and absence of PlayGamesInitProvider. On iOS inspect the signed entitlement and matching profile. Remove the opt-ins and clean-prebuild again to omit both modules. Never publish as a verification step.
-- With synthetic testers, check guest and practice exclusion, no prompt on launch or opening settings, cancellation, incorrect credentials, interrupted requests, disconnect with a different OS account, reconnect, contention across game profiles, final sign-in removal and account erasure. Verify on narrow devices with enlarged text. Check that ordinary sign-in, sessions, wallet and games are unchanged. No score, achievement, friend or private game content should leave the app through these connections.
+- With synthetic testers, check guest and practice exclusion, no prompt on launch or opening settings, cancellation, incorrect credentials, interrupted requests, disconnect with a different OS account, reconnect, contention across game profiles, final sign-in removal and account erasure. Verify on narrow devices with enlarged text. Check that ordinary sign-in, sessions, wallet and games are unchanged. Only an explicit sync sends achievement progress. Keep scores, friends and private game content out of platform reports.
 - GET /v1/game-services is one authenticated query on opening settings in an enabled native build. POST /v1/game-services/link and /unlink each use a fresh proof, six database statements for Google or seven for Game Center including BEGIN and COMMIT. Keep the 2048-byte request limit, no-store responses, rate limits and redaction at ingress. Both services disabled return 404. Missing sessions return 401 when configured. No scheduled work, extra pool or idle requests. At 500 players opening settings daily and changing one link each, allow 1,000 requests and at most 4,000 SQL statements per day plus up to 1,000 outbound Google requests. No new hosted service. Validate provider quotas, CPU and privacy disclosures before enabling.
 - Store only provider-scoped application and player digests in up to two connection rows per player. Expired signature digests have no player reference and are pruned in batches of up to 32 on later valid Game Center writes. They can remain at idle. Keep the application identity stable. If credentials or trust need review, remove server settings to pause verification, retain existing links and restore the same application after validation.
