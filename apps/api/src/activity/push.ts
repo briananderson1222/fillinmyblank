@@ -8,9 +8,18 @@ import {
 } from './devices.ts';
 import { provider, type Transport } from './provider.ts';
 import { socialCheck } from './social.ts';
-import { channelEnabled, drainActivity } from './worker.ts';
+import { activityKey } from './events.ts';
+import { channelEnabled, drainActivity, type Candidate } from './worker.ts';
 
 export type { PushSettings, Transport };
+
+// A private operator may narrow a pass to a single verified installation.
+// Never infer the destination from a production slot, which can be reused.
+export interface AndroidPin {
+  player: string;
+  registration: string;
+  fingerprint: string;
+}
 
 interface Destination {
   registration: string;
@@ -30,7 +39,9 @@ async function deliver(
   send: ReturnType<typeof provider>,
   key: string,
   lease: number,
+  channel: Candidate['channel'],
   now: number,
+  pin?: AndroidPin,
 ) {
   const { rows } = await db.query<Destination>(
     `WITH target AS (
@@ -40,6 +51,7 @@ async function deliver(
        WHERE q.job_key=$1 AND q.lease=$7 AND q.due>$2 AND d.project=$3 AND d.app=$4
          AND CASE WHEN $8::int=0 THEN d.production_slot IS NULL AND d.player=ANY($5::uuid[])
                   ELSE d.production_slot<=$8 END
+         ${pin ? "AND d.platform='android' AND d.player=$9 AND d.registration=$10 AND d.fingerprint=$11" : ''}
          AND d.consented>$6 AND d.consented<=e.happened
          AND NOT p.muted AND ${channelEnabled}
          AND (p.last_push IS NULL OR (p.last_push<=$2::bigint-900000 AND
@@ -65,11 +77,14 @@ async function deliver(
       now - consentLifetime,
       lease,
       config.cap,
+      ...(pin ? [pin.player, pin.registration, pin.fingerprint] : []),
     ],
   );
   const device = rows[0];
   if (!device) return;
-  const outcome = await send(device.platform, openAddress(config, device), now);
+  const token = openAddress(config, device);
+  if (pin && activityKey(token) !== pin.fingerprint) throw new Error('Device changed');
+  const outcome = await send(device.platform, token, now, channel);
   if (outcome === 'limited') {
     // Only explicit rejection makes a retry safe. An ambiguous timeout or a
     // crash after acceptance leaves the reservation intact across leases.
@@ -109,11 +124,15 @@ export async function drainPush(
   settings: PushSettings,
   clock: () => number,
   transport: Transport,
+  pin?: AndroidPin,
 ) {
   const config = pushConfig(settings);
   if (!config) return { claimed: 0, receipts: 0 };
   const send = provider(config, settings, transport);
-  await pruneDevices(db, clock());
+  if (pin !== undefined) {
+    if (!pin?.player || !pin.registration || !/^[0-9a-f]{64}$/.test(pin.fingerprint))
+      throw new Error('Invalid device pin');
+  } else await pruneDevices(db, clock());
   const check = socialCheck(db, clock);
   // A previous provider request may have taken seconds. Recheck the live
   // hand and blocks before reserving each individual send.
@@ -123,11 +142,13 @@ export async function drainPush(
     {
       async send({ key }, job) {
         send.check();
-        if ((await check([job])).has(key)) await deliver(db, config, send, key, job.lease, clock());
+        if ((await check([job])).has(key))
+          await deliver(db, config, send, key, job.lease, job.channel, clock(), pin);
       },
     },
     clock,
     4,
+    pin?.player,
   );
   // Both providers answer synchronously. Acceptance does not prove display.
   send.check();

@@ -1,6 +1,6 @@
 import type { ActivityFeed, ActivityItem, NotificationPreferences } from '@fimb/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { enablePush, forgetPush, supportsPush } from './push';
 import { Crown } from '../crown';
 import { Button } from '../home/play';
@@ -289,6 +289,18 @@ function Panel({ token, request, onOpen }: Props) {
           )}
           {offer && (
             <>
+              <Text style={s.body}>
+                Turns can pop up and play a sound. Recaps stay quiet. Your phone controls sounds and
+                banners.
+              </Text>
+              <InlineAction
+                title="Phone settings"
+                act={() =>
+                  void Linking.openSettings().catch(() =>
+                    setStatus('Open notification settings on your phone.'),
+                  )
+                }
+              />
               {!canEnable && (
                 <Text style={s.body}>
                   Turn on at least one alert (with Mute off) and hit Save before enabling this

@@ -4,8 +4,10 @@ import { test, type TestContext } from 'node:test';
 import type { PushDevice } from '@fimb/contracts';
 import { Pool } from 'pg';
 import { runBatch } from '../apps/api/src/drain.ts';
-import { activityBatch } from '../apps/api/src/activity/events.ts';
+import { activityBatch, activityKey } from '../apps/api/src/activity/events.ts';
 import { drainPush, type PushSettings } from '../apps/api/src/activity/push.ts';
+import { pushConfig } from '../apps/api/src/activity/devices.ts';
+import { provider } from '../apps/api/src/activity/provider.ts';
 import { directTransport } from '../apps/api/src/activity/transport.ts';
 import { activityRouter } from '../apps/api/src/activity/router.ts';
 import { socialViewer } from '../apps/api/src/activity/social.ts';
@@ -669,3 +671,78 @@ test('push transport rejects alternate hosts, non-device paths and redirects bef
     }),
   );
 });
+
+test('only a turn requests sound on Apple, with the same private Activity tap', async () => {
+  const settings = {
+    ACTIVITY_DELIVERY: 'direct-production',
+    ACTIVITY_DEVICE_CAP: '1',
+    PUSH_APP_ID: offer.appId,
+    PUSH_PROJECT_ID: offer.projectId,
+    PUSH_STORAGE_KEY: address(),
+    FCM_PROJECT_ID: 'test-project',
+    APNS_PROVIDER_TOKEN: 'test.signing.token',
+    FCM_ACCESS_TOKEN: address(),
+  };
+  const config = pushConfig(settings);
+  assert.ok(config);
+  for (const channel of ['turn', 'digest', 'reminder', 'verdict'] as const) {
+    const send = provider(config, settings, async (_, init) => {
+      const { aps, body } = JSON.parse(String(init.body));
+      assert.equal(aps.sound, channel === 'turn' ? 'default' : undefined);
+      assert.deepEqual(body, { screen: 'activity' });
+      return new Response(null);
+    });
+    assert.equal(await send('ios', address(), start, channel), 'accepted');
+  }
+});
+
+test(
+  'a pinned pass skips other players, replaced registrations, different tokens and Apple',
+  pg,
+  async (t) => {
+    const { player, other, db, device, settings, activate, daily, clock, deliveries, call } =
+      await fixture(t);
+    device.platform = 'android';
+    device.token = 'android-test:' + uuid();
+    const registration = await activate();
+    const pin = { player, registration, fingerprint: activityKey(device.token) };
+    const sent: string[] = [];
+    const pass = (target = pin) =>
+      drainPush(
+        db,
+        settings,
+        clock,
+        async (_, init) => {
+          sent.push(JSON.parse(String(init.body)).message.token);
+          return Response.json({ name: 'projects/test-project/messages/test' });
+        },
+        target,
+      );
+    await daily();
+    await assert.rejects(pass({ ...pin, fingerprint: '' }), /Invalid device/);
+    assert.equal((await pass({ ...pin, player: other })).claimed, 0);
+    await pass({ ...pin, registration: uuid() });
+    await daily();
+    await pass({ ...pin, fingerprint: address() });
+    await daily();
+    const replacement = await call('/device', device);
+    assert.equal(replacement.status, 200);
+    await pass();
+    assert.deepEqual(sent, []);
+    assert.deepEqual(await deliveries(), []);
+    const renewed = (await replacement.json()) as { registration: string };
+    await daily();
+    await pass({ ...pin, registration: renewed.registration });
+    assert.deepEqual(sent, [device.token]);
+    const token = address();
+    const apple = await call('/device', { ...device, platform: 'ios', token });
+    assert.equal(apple.status, 200);
+    await daily();
+    await pass({
+      ...pin,
+      fingerprint: activityKey(token),
+      registration: ((await apple.json()) as { registration: string }).registration,
+    });
+    assert.deepEqual(sent, [device.token]);
+  },
+);
