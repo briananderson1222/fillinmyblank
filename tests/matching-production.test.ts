@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { Client } from 'pg';
 import type { Contacts, GroupInfo, HomeFeed, MatchingView, Session } from '@fimb/contracts';
 import { pilot, type PilotSettings } from '../apps/api/src/pilot.ts';
 import { finish } from '../apps/api/src/identity/store.ts';
@@ -290,6 +291,58 @@ test(
     assert.deepEqual(testerHome.pilot, { matching: true });
     assert.ok(!('quickPlayRequiresLink' in testerHome));
     assert.ok((await match(disconnected.token, join)).quick);
+  },
+);
+
+test(
+  'one read without a ticket or party preserves private blocks and the bot table',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, tick, request } = await fixture(t);
+    enable(members);
+    const { token, id } = await create();
+    const query = t.mock.method(Client.prototype, 'query');
+    async function visit() {
+      query.mock.resetCalls();
+      const view = await match(token);
+      assert.equal(query.mock.callCount(), 1);
+      return view;
+    }
+    const empty = await visit();
+    assert.equal(empty.queue, 'available');
+    assert.deepEqual(empty.blocked, []);
+    assert.equal(empty.moreBlocks, false);
+    const { rows } = await pool.query<{ block_ref: string }>(
+      `WITH peers AS (
+       INSERT INTO players(id,name) SELECT gen_random_uuid(),'Peer' FROM generate_series(1,6)
+       RETURNING id
+     )
+     INSERT INTO friendships(low_id,high_id,actor,status,anonymous_block,block_ref)
+     SELECT least(id,$1),greatest(id,$1),$1,'blocked',$1,gen_random_uuid() FROM peers
+     RETURNING block_ref`,
+      [id],
+    );
+    const refs = rows.map((row) => row.block_ref).sort();
+    const table = await match(token, { ...start, botCount: 7 });
+    assert.deepEqual(table.blocked, refs.slice(0, 4));
+    assert.equal(table.moreBlocks, true);
+    assert.deepEqual(await visit(), table);
+    const next = await match(token, { kind: 'moreBlocks', after: refs[3] });
+    assert.deepEqual(next.blocked, refs.slice(4));
+    assert.equal(next.moreBlocks, false);
+    await match(token, party);
+    assert.ok((await match(token)).party);
+    tick(7 * day);
+    enable({ ...members, MATCHING_QUEUE: 'paused' });
+    assert.deepEqual(await match(token), { ...table, queue: 'paused' });
+    assert.equal((await pool.query('SELECT FROM matching_parties')).rowCount, 0);
+    assert.deepEqual(await visit(), { ...table, queue: 'paused' });
+    await pool.query('INSERT INTO matching_exclusions(player) VALUES ($1)', [id]);
+    await match(token, undefined, 403);
+    const practice = await request<Session>('', 'sessions', { name: 'Solo', practice: true }, 201);
+    await match(practice.token, undefined, 403);
+    tick(23 * day);
+    await match(token, undefined, 401);
   },
 );
 
