@@ -1092,7 +1092,10 @@ test('manual refresh supersedes a held check and restores only the new account',
   expect(tokens).toEqual(['Bearer local', 'Bearer local', 'Bearer replacement']);
 });
 
-test('a dropped check keeps play available and a current 401 ends the session', async (t) => {
+const resumeDashboard = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+test('a successful resume clears a dropped check and restarts the schedule until expiry', async (t) => {
   let reads = 0;
   const page = await browserFixture(
     t,
@@ -1102,7 +1105,10 @@ test('a dropped check keeps play available and a current 401 ends the session', 
       reads++;
       if (reads === 2) return route.abort('internetdisconnected');
       if (reads === 4) return reply(route, {}, 401);
-      return reply(route, { profile, games: [game('one', 'Evening', false)] });
+      return reply(route, {
+        profile,
+        games: [game('one', reads === 1 ? 'Evening' : 'Restored', false)],
+      });
     },
     'local',
     undefined,
@@ -1114,13 +1120,53 @@ test('a dropped check keeps play available and a current 401 ends the session', 
   await expect(button(page, 'Play next')).toBeEnabled();
   await page.clock.fastForward(35000);
   expect(reads).toBe(2);
-  await button(page, 'Refresh games').click();
-  await expect(button(page, 'Refresh games')).toBeEnabled();
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await resumeDashboard(page);
+  await expect(button(page, /Bea · Restored/)).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(reads).toBe(3);
   await page.clock.fastForward(5100);
   await expect(button(page, /Play with friends/)).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
   expect(reads).toBe(4);
+});
+
+test('resuming cannot replace an unconfirmed play warning or replay the move', async (t) => {
+  let reads = 0;
+  let writes = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/games/one/moves') {
+        writes++;
+        return route.abort('internetdisconnected');
+      }
+      expect(url.pathname).toBe('/v1/home');
+      if (++reads === 2) return route.abort('internetdisconnected');
+      return reply(route, {
+        profile,
+        games: [game('one', reads === 1 ? 'Evening' : 'Restored', false)],
+      });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await button(page, 'Play next').click();
+  await button(page, card).click();
+  await button(page, 'Send my card').click();
+  const warning = page.getByRole('alert');
+  await expect(warning).toContainText('refresh before trying again');
+  await page.clock.fastForward(16000);
+  const dropped = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/home'));
+  await resumeDashboard(page);
+  await dropped;
+  await expect(warning).toContainText('refresh before trying again');
+  await resumeDashboard(page);
+  await expect(page.getByText(/Restored · ★/)).toBeVisible();
+  await expect(warning).toContainText('refresh before trying again');
+  expect(reads).toBe(3);
+  expect(writes).toBe(1);
 });
 
 test('waiting on multiple blanks shares one bounded refresh schedule', async (t) => {

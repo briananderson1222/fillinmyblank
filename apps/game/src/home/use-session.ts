@@ -48,7 +48,7 @@ export function useSession(onInvite: (code: string) => void) {
   const [initialized, setInitialized] = useState(false);
   const [saveSeat, setSaveSeat] = useState<'offer' | 'dismissed'>();
   const [deleted, setDeleted] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; automatic: boolean }>();
   const [operation, setOperation] = useState<string>();
   const exclusive = useRef(false);
   const authorization = useRef<AbortController | undefined>(undefined);
@@ -103,7 +103,7 @@ export function useSession(onInvite: (code: string) => void) {
   );
 
   const fail = useCallback(
-    async (error: unknown) => {
+    async (error: unknown, fromCheck = false) => {
       if (error instanceof Expired) {
         // Another reviewer signing in invalidates both this profile and its practice seat.
         const solo = !!current.current?.solo && !demoPlayer();
@@ -112,7 +112,12 @@ export function useSession(onInvite: (code: string) => void) {
         const token = solo && (await readGuest());
         if (token) publish({ token, solo: false });
       }
-      setError(error instanceof Error ? error.message : 'Please try again.');
+      const message = error instanceof Error ? error.message : 'Please try again.';
+      const automatic = fromCheck && !(error instanceof Expired);
+      // A background failure must never replace an unconfirmed move warning.
+      setError((prior) =>
+        automatic && prior && !prior.automatic ? prior : { message, automatic },
+      );
     },
     [clearGuest, publish],
   );
@@ -131,7 +136,7 @@ export function useSession(onInvite: (code: string) => void) {
       cancelAutomatic();
       exclusive.current = true;
       setOperation(kind);
-      setError('');
+      setError(undefined);
       try {
         await job();
       } catch (error) {
@@ -175,6 +180,8 @@ export function useSession(onInvite: (code: string) => void) {
         force,
       );
       if (signal?.aborted) return;
+      // A failed query invalidates its snapshot. Clear only its own alert after recovery.
+      if (signal) setError((prior) => (prior?.automatic ? undefined : prior));
       publish({ token, solo: !!solo, view });
       if (
         'games' in view &&
@@ -205,7 +212,7 @@ export function useSession(onInvite: (code: string) => void) {
       try {
         await restore(force, pages.current, controller.signal);
       } catch (error) {
-        if (!controller.signal.aborted) await fail(error);
+        if (!controller.signal.aborted) await fail(error, true);
       } finally {
         if (automatic.current === controller) automatic.current = undefined;
       }
@@ -368,7 +375,7 @@ export function useSession(onInvite: (code: string) => void) {
     cancelAutomatic();
     inflight.set(circleId, move.seat);
     setPending(new Map(inflight));
-    setError('');
+    setError(undefined);
     try {
       const inbox = await submit(token, move, circleId);
       const latest = current.current?.view;
@@ -459,12 +466,12 @@ export function useSession(onInvite: (code: string) => void) {
       }, 'admin'),
     offerSave: saveSeat === 'offer',
     dismissSave: () => setSaveSeat('dismissed'),
-    error,
+    error: error?.message ?? '',
     operation,
     pending,
     busy: !!operation || pending.size > 0,
     identity,
-    clearError: () => setError(''),
+    clearError: () => setError(undefined),
     sendEmail: (
       email: string,
       intent: IdentityStart['intent'],
