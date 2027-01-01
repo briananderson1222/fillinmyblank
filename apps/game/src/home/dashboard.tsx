@@ -382,7 +382,7 @@ export function Dashboard({
   }, [drafts, feed]);
   const { pending, operation, busy, play, refresh } = session;
   const sync = useCallback(() => refresh(true), [refresh]);
-  useActivityPush(feed.pilot ? token : undefined, () => navigate('activity'));
+  useActivityPush(feed.pilot && !session.demo ? token : undefined, () => navigate('activity'));
   function openGame(circleId: string, seatId?: string) {
     navigate({ circleId, seatId });
   }

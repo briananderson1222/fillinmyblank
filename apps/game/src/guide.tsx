@@ -1,4 +1,4 @@
-import { DemoKey } from './identity/Demo';
+import { ReviewPassword } from './identity/Demo';
 import { demoPlayer } from './review';
 import { actionTarget } from './action-target';
 import { available, enabled, subscribe, toggleUsage } from './usage';
@@ -106,7 +106,7 @@ export function Guide({
   reduce,
 }: {
   reduce: boolean;
-  demo?: (key: string) => void;
+  demo?: (password: string) => void;
   recover?: () => void;
   busy?: boolean;
 }) {
@@ -169,13 +169,18 @@ export function Guide({
                 </Text>
                 <Tool label="Done" color="#11544c" act={close} />
               </View>
-              <ScrollView key={panel} contentContainerStyle={{ paddingBottom: 16 }}>
+              <ScrollView
+                key={panel}
+                keyboardShouldPersistTaps="handled"
+                automaticallyAdjustKeyboardInsets
+                contentContainerStyle={{ paddingBottom: 16 }}
+              >
                 {panel === 'demo' && demo ? (
-                  <DemoKey
+                  <ReviewPassword
                     busy={!!busy}
-                    submit={(key) => {
+                    submit={(password) => {
                       close();
-                      demo(key);
+                      demo(password);
                     }}
                   />
                 ) : panel === 'rating' ? (
