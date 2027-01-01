@@ -1,3 +1,4 @@
+import { CommunityRules } from '../safety/CommunityRules';
 import { actionTarget } from '../action-target';
 import type { HomeFeed } from '@fimb/contracts';
 import { GameConnections } from '../game-services/GameConnections';
@@ -144,12 +145,16 @@ export function ProfileEditor({
             maxLength={48}
             editable={!session.busy}
           />
-          <Button
-            title="Create private group"
-            color={gold}
-            disabled={session.busy || !title.trim()}
-            act={() => session.edit('groups', { title: title.trim() }, 'POST', back)}
-          />
+          <CommunityRules busy={session.busy}>
+            {(agreed) => (
+              <Button
+                title="Create private group"
+                color={gold}
+                disabled={session.busy || !agreed || !title.trim()}
+                act={() => session.edit('groups', { title: title.trim() }, 'POST', back)}
+              />
+            )}
+          </CommunityRules>
         </View>
       )}
       {feed.games.map(({ circleId, title, inbox, mode }) => {
@@ -227,11 +232,15 @@ function Account({
           editable={!session.busy}
         />
         {nickname.trim() !== name && (
-          <Button
-            title="Save profile name"
-            disabled={session.busy || !nickname.trim()}
-            act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
-          />
+          <CommunityRules busy={session.busy}>
+            {(agreed) => (
+              <Button
+                title="Save profile name"
+                disabled={session.busy || !agreed || !nickname.trim()}
+                act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
+              />
+            )}
+          </CommunityRules>
         )}
       </View>
       <Connections key={token} session={session} />

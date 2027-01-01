@@ -10,7 +10,7 @@ export interface HomeFeatureProps {
   onRecap?: (ready: boolean) => void;
   onWallet?: (view: import('@fimb/contracts').ShopView) => void;
   portrait?: { id: import('./avatar').AvatarId; photo?: string };
-  visit?: (target: 'daily' | 'rewards' | 'shop') => void;
+  visit?: (target: 'daily' | 'rewards' | 'shop' | 'social', group?: string) => void;
   initialCircle?: string;
   token: string;
   reduce: boolean;

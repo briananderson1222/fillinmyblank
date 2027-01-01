@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const ids = { round: z.uuid(), card: z.uuid() };
 export const dailyMove = z.discriminatedUnion('kind', [

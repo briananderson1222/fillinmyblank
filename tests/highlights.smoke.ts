@@ -35,6 +35,7 @@ async function panel(t: TestContext) {
     favorite: false,
     canPreviewLine: true,
   };
+  const more: Highlight[] = [];
   let done!: () => void;
   const pending = new Promise<void>((resolve) => {
     done = resolve;
@@ -48,7 +49,7 @@ async function panel(t: TestContext) {
       return { products: server.products, owned: ['souvenir'] };
     }
     if (path.includes('/late/')) return { rounds: [] };
-    if (!action) return { rounds: [round] };
+    if (!action) return { rounds: [round, ...more] };
     if (action.kind === 'preview')
       return {
         preview:
@@ -114,7 +115,7 @@ async function panel(t: TestContext) {
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const button = (name: string | RegExp) => page.getByRole('button', { name });
   t.after(() => assert.deepEqual(errors, []));
-  return { button, page, calls, server, round, done };
+  return { button, page, calls, server, round, more, done };
 }
 
 test('narrow highlights panel, replay, reduced motion and a late response after switching', async (t) => {
@@ -309,4 +310,44 @@ test('souvenir previews and PNGs use only the approved line and current products
   await expect(button('High Tide')).toHaveCount(0);
   await button('Share image').click();
   await expect(page.locator('body')).toHaveAttribute('data-shared', /image\/png/);
+});
+
+test('most laughs follows saved moments and favorite cards stay private to the group', async (t) => {
+  const { button, page, round, more, calls } = await panel(t);
+  await expect(button('Refresh')).toBeEnabled();
+  round.favorite = true;
+  round.winner.counts = { legendary: 8 };
+  round.others = [{ ...round.winner, id: 'other', counts: { hilarious: 9 } }];
+  more.push(
+    {
+      ...round,
+      roundId: 'saved',
+      winner: { ...round.winner, author: 'River', counts: { hilarious: 2 } },
+    },
+    {
+      ...round,
+      roundId: 'unsaved',
+      favorite: false,
+      winner: { ...round.winner, author: 'Sky', counts: { hilarious: 5 }, card: 'a tiny parade' },
+    },
+  );
+  await button('Refresh').click();
+  await expect(button('Most laughs, 5')).toBeEnabled();
+  const before = calls.length;
+  await button('Most laughs, 5').click();
+  await expect(page.getByText('Sky won!')).toBeVisible();
+  await expect(button('Most laughs, 5')).toBeDisabled();
+  await button('Saved moments · 2').click();
+  await expect(page.getByText(/Favorite card .*pigeon.*2 saved moments/)).toBeVisible();
+  await button('Most laughs, 2').click();
+  await expect(page.getByText('River won!')).toBeVisible();
+  assert.equal(calls.length, before);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await button('Preview share card').click();
+  await expect(page.getByText(/stays in the group/)).toBeVisible();
+  await expect(page.getByText(/Favorite card|pigeon|River/)).toHaveCount(0);
+  await page.evaluate("window.show('late')");
+  await expect(page.getByText(/The first winning line goes here/)).toBeVisible();
+  await expect(button(/Most laughs/)).toHaveCount(0);
+  await expect(page.getByText(/Favorite card/)).toHaveCount(0);
 });

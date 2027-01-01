@@ -4,6 +4,7 @@ import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { BotRoster } from './cast';
 import { BotCard } from './Bots';
 export { BotSeats } from './Bots';
+import { canJudge } from '../home/feed';
 import { Button, Tool } from '../home/play';
 import { gold, ink, paper } from '../card-motion';
 
@@ -50,8 +51,8 @@ function QuickOptIn({ indexed, busy, send }: { indexed: boolean } & Pick<Props, 
   return (
     <>
       <Text style={s.body}>
-        Play with new people. No invites or chat. We’ll give you a temporary name for 7 days. Leave,
-        block or report anytime.
+        Join for 7 days with a temporary name at each table. No invites or chat. Leave, block or
+        report anytime. If a ballot waits 15 minutes, another player can judge.
       </Text>
       <Text style={s.body}>
         Judge one blank and answer up to {indexed ? '3' : '10'} others at a time.
@@ -77,6 +78,15 @@ function QuickOptIn({ indexed, busy, send }: { indexed: boolean } & Pick<Props, 
 
 export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Props) {
   const [code, setCode] = useState('');
+  const [showRivals, setRivals] = useState(false);
+  const priority = (game: MatchGame) =>
+    game.inbox.seats.some(canJudge)
+      ? 0
+      : game.inbox.seats.some((s) => s.turn.kind === 'answer')
+        ? 1
+        : game.waiting
+          ? 3
+          : 2;
   const { quick, party, queue, solo } = view;
   const botGame = view.games.find((g) => g.solo);
   const paused = view.access === 'members' && queue === 'paused';
@@ -89,14 +99,17 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
       )}
       {view.games
         .filter((game) => !game.solo)
+        .sort((a, b) => priority(a) - priority(b))
         .map((game) => {
           const seat = game.inbox.seats[0];
           const title =
-            game.mode === 'party'
-              ? 'Private party'
-              : seat.mine
-                ? 'Your blank'
-                : `${seat.owner}’s blank`;
+            game.relief === 'covering'
+              ? 'Stand-in judge'
+              : game.mode === 'party'
+                ? 'Private party'
+                : seat.mine
+                  ? 'Your blank'
+                  : `${seat.owner}’s blank`;
           const waiting =
             game.waiting ||
             (seat.turn.kind === 'collect' && !seat.turn.canJudge) ||
@@ -108,6 +121,9 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                 {game.bots.length ? ` + ${game.bots.join(', ')}` : ''}
               </Text>
               <BotRoster names={game.bots} />
+              {game.relief === 'waiting' && (
+                <Text style={s.body}>A stand-in is judging this blank.</Text>
+              )}
               {game.waiting ? (
                 <Text style={s.body}>Looking for players! We’ll hold your blank for 24 hours.</Text>
               ) : game.mode === 'quick' && seat.prompt ? (
@@ -163,6 +179,44 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
                       {quick.latest.prompt.replace('____', quick.latest.card)}
                     </Text>
                   </View>
+                )}
+                {!!quick.rivals?.length && (
+                  <>
+                    <Tool
+                      start
+                      color="#104e55"
+                      label="Last table"
+                      expanded={showRivals}
+                      disabled={busy}
+                      act={() => setRivals(!showRivals)}
+                    />
+                    {showRivals && (
+                      <>
+                        <Text style={s.body}>
+                          Wins at shared tables. Favorite someone privately. If they pick you too,
+                          we’ll try to seat you together. Picks reset when you stop playing
+                          together.
+                        </Text>
+                        {quick.rivals.map((r) => (
+                          <View key={r.member} style={s.join}>
+                            <Text style={s.label}>
+                              You {r.wins} · {r.name} {r.losses}
+                            </Text>
+                            <Tool
+                              color="#104e55"
+                              start
+                              label={(r.favorite ? 'Unfavorite ' : 'Favorite ') + r.name}
+                              caption={r.favorite ? '★ Favorite' : '☆ Favorite'}
+                              disabled={busy}
+                              act={() =>
+                                send({ kind: 'favorite', member: r.member, value: !r.favorite })
+                              }
+                            />
+                          </View>
+                        ))}
+                      </>
+                    )}
+                  </>
                 )}
                 <Text style={s.body}>Leaving cancels your quick play rounds.</Text>
                 <Action

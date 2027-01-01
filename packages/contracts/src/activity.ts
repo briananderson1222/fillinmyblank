@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const hour = z.int().min(0).max(23);
 export const notificationPreferences = z.strictObject({

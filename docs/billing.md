@@ -66,3 +66,7 @@ Run `npm ci` and `npm run ci` against disposable PostgreSQL 17. Tests use synthe
 ### Supporter availability
 
 A live Supporter SKU requires the live daily bonus service with all linked players eligible. Keep the service operating for owners, including web users. Pause ad requests in the client independently of supporter credit. Never sell the SKU before both flows have been verified. Standalone service invoice webhooks and unrelated Checkout completions are ignored. Use a dedicated account so unrelated subscription and dispute events stay out of this endpoint.
+
+### One-time web tax
+
+Keep `BILLING_STRIPE_TAX` unset until the merchant has confirmed applicable registrations, account address, product codes and price behavior. No taxes are enabled by this change. For a separately approved one-time catalog use `exclusive` and explicitly tax-exclusive Stripe prices. Checkout collects the billing address and requests Stripe Tax. Do not enable Club with this option. The webhook compares the item subtotal to its base price, checks the completed tax calculation and matches the full payment and capture to subtotal plus tax. Earlier payments retain their original tax treatment on restore. An active registration is required where collection is owed. Zero tax alone does not establish exemption. Verify taxed and zero-tax addresses and a refund in isolation before collecting money.

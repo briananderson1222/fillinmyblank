@@ -22,7 +22,7 @@ export interface HomeFeed {
     linkUntil?: number;
   };
   rewardsReady?: true;
-  wallet?: { balance: number; giftDay?: string; pieces: string[] };
+  wallet?: { balance: number; giftDay?: string; burstDay?: string; pieces: string[] };
   games: HomeGame[];
   nextCursor?: string;
 }

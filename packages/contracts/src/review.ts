@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { provider } from './identity.ts';
 
 export const demoLogin = z.strictObject({ key: z.string().regex(/^[A-Za-z0-9_-]{32}$/) });

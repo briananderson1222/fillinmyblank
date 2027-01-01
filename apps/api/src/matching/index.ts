@@ -149,6 +149,17 @@ function page(view: MatchingView, cursor?: string) {
     view.games.findIndex((game) => game.circleId === cursor),
   );
   const { games, ...summary } = view;
+  // Moves can return a page starting at the bot table. Carry one route back
+  // to a live hand, without including card data or growing the page limit.
+  if (view.access === 'members' && view.quick) {
+    const rest = games.filter((g) => g.mode === 'quick' && !g.solo && g.circleId !== cursor);
+    summary.nextQuick = (
+      rest.find((g) => {
+        const { turn } = g.inbox.seats[0];
+        return turn.kind === 'judge' || (turn.kind === 'collect' && turn.canJudge);
+      }) ?? rest.find((g) => g.inbox.seats[0].turn.kind === 'answer')
+    )?.circleId;
+  }
   const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
   let remaining = 6144 - bytes({ ...summary, games: [], nextCursor: games[0]?.circleId });
   const result: MatchingView = { ...summary, games: [] };

@@ -13,13 +13,15 @@ GRANT SELECT (featured, seen), UPDATE (featured, seen)
   ON progression_profiles TO app_runtime;
 ```
 
-Friends standings read players (id, name, practice), friendships (low_id, high_id, status) and progression_scores (season, scope, player_id, score). The index needs no grant. Account deletion already removes both new fields with the profile. No extra environment variables, credentials, providers, jobs or pools are needed.
+Friends standings read players (id, name, practice), friendships (low_id, high_id, status) and progression_scores (season, scope, player_id, score). The weekly cup also reads progression_weeks (player_id, week_start, days). The private profile reads activity_events (player, happened, event_key, mode, kind). The index needs no grant. Account deletion already removes both new fields with the profile. No extra environment variables, credentials, providers, jobs or pools are needed.
 
 ## API and privacy
 
 - `GET /v1/rewards` processes up to eight committed events for the viewer before returning the private profile. Opening Shop also processes up to eight events for the viewer before reading the wallet. Refresh to catch up a backlog. Personal counts, streaks, ribbon progress and recaps reflect XP-eligible events under the daily caps. No card text or reaction choices are stored here.
 - `POST /v1/rewards/display` accepts a wear command with the desired ribbon ID or null and the previously featured ID, or a dismiss command with the XP total shown. The API verifies ownership and compares the current state before writing. A retry of the same selection is safe. Refresh after a 409 or an unconfirmed write. The client cannot submit XP changes or unlocks.
 - `GET /v1/rewards/rankings` returns the anonymous monthly top 20. The `/rankings/friends` variant includes the viewer and current accepted human friends with scores, ranked across groups. The `/rankings/:circleId` variant uses visible current members and circle-local scores. Ties share a rank and sort by stable ID. No IDs, titles, stats or reply timing are returned. Only verdicts, wins and post-verdict reactions earn board points. New Daily entries and answers grant private XP.
+- `GET /v1/rewards/rankings/weekly` returns the top 20 among the viewer and current accepted human friends with a positive score. Monday at midnight UTC rotates the contest between wins, verdicts given and rounds with reactions received. Each qualifying round counts once, subject to daily XP caps. There is no additional payout.
+- Stats shows the viewer’s own win rate for settled answers in friend games from their latest 100 activity entries. Pending answers, judging, other game modes and future events are excluded. No extra history is saved. Career totals use XP-eligible counts.
 - Feed committed GameEvent facts to `rewards.consume` outside the turn transaction. Use stable event IDs per beneficiary and a unique round ID per blank or daily challenge. Mark automated activity at the source. Daily mode awards only daily_completed. Pass each CoinReward to the ledger with its original player, amount and idempotency key before acknowledging delivery. Retries return the same instructions.
 
 ## Defaults and cost

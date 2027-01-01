@@ -1,5 +1,5 @@
 {
-  "workerGzip": 240000,
+  "workerGzip": 190000,
   "webJsGzip": 360000,
   "webAssets": 250000,
   "iosBytecode": 2750000,

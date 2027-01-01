@@ -839,3 +839,162 @@ test(
       assert.equal((await match(player.token)).games[1].inbox.seats[0].id, next.seat);
   },
 );
+
+test(
+  'an overdue quick ballot leases one impartial judge and awards only a single verdict',
+  pg,
+  async (t) => {
+    const { pool, match, enable, create, tick } = await fixture(t);
+    enable(members);
+    const [owner, a, b, helper, backup] = await Promise.all(
+      Array.from({ length: 5 }, () => create()),
+    );
+    for (const p of [owner, a, b]) await match(p.token, join);
+    const { circleId, inbox } = (await match(owner.token)).games[0];
+    const seat = inbox.seats[0].id;
+    await match(owner.token, move(circleId, seat));
+    for (const p of [a, b]) await match(p.token, move(circleId, seat, 'play'));
+    for (const p of [helper, backup]) await match(p.token, join);
+    const ballot = (await match(owner.token)).games[0].inbox.seats[0].turn;
+    assert.ok(ballot.kind === 'judge');
+    const decision = crown(circleId, seat, ballot.answers[0].id);
+    tick(15 * 60000 - 1);
+    assert.equal((await match(helper.token)).games.length, 1);
+    await match(helper.token, decision, 409);
+    tick(1);
+    enable({ ...members, MATCHING_QUEUE: 'paused' });
+    assert.equal((await match(helper.token)).games.length, 1);
+    enable(members);
+    assert.equal((await match(a.token)).games[1].relief, undefined);
+    const privateTable = await match(helper.token, start);
+    assert.equal(privateTable.nextQuick, undefined);
+    const cover = await match(helper.token);
+    assert.equal(cover.nextQuick, circleId);
+    const offered = cover.games.find((g) => g.circleId === circleId);
+    assert.equal(offered?.relief, 'covering');
+    assert.deepEqual(offered?.inbox.seats[0].turn, { ...ballot, closesAt: 100 + 20 * 60000 });
+    assert.equal(offered?.inbox.seats[0].last, undefined);
+    for (const p of [owner, a, b, helper]) assert.ok(!JSON.stringify(cover).includes(p.id));
+    assert.equal((await match(owner.token)).games[0].inbox.seats[0].turn.kind, 'idle');
+    assert.equal((await match(backup.token)).games.length, 1);
+    await match(owner.token, decision, 409);
+    await match(a.token, decision, 409);
+    tick(5 * 60000);
+    await match(helper.token, decision, 409);
+    assert.ok(!(await match(helper.token)).games.some((g) => g.relief));
+    const other = await match(backup.token);
+    assert.equal(other.games[1].relief, 'covering');
+    await match(helper.token, decision, 409);
+    await match(backup.token, decision);
+    await match(backup.token, decision, 409);
+    await match(owner.token, decision, 409);
+    const next = (await match(owner.token)).games[0];
+    assert.equal(next.inbox.seats[0].turn.kind, 'choose');
+    assert.notEqual(next.inbox.seats[0].id, seat);
+    assert.ok(next.rematch);
+    assert.equal(
+      (
+        await match(owner.token, {
+          kind: 'rematch',
+          circleId,
+          seat: next.inbox.seats[0].id,
+          index: 0,
+        })
+      ).games[0].people,
+      3,
+    );
+    assert.deepEqual(
+      (await pool.query("SELECT player FROM activity_events WHERE kind='judged'")).rows,
+      [{ player: backup.id }],
+    );
+    assert.equal((await pool.query("SELECT FROM activity_events WHERE kind='won'")).rowCount, 1);
+  },
+);
+
+test('last-table favorites stay private, follow rematches and disappear on exit', pg, async (t) => {
+  const { match, enable, create } = await fixture(t);
+  enable(members);
+  const [judge, a, b, c] = await Promise.all(Array.from({ length: 4 }, () => create()));
+  const { circleId, inbox } = (await match(judge.token, join)).games[0];
+  const first = (await match(a.token, join)).quick;
+  const second = (await match(b.token, join)).quick;
+  const outsider = (await match(c.token, join)).quick;
+  assert.ok(first && second && outsider);
+  async function play(seat: string, repeat: boolean) {
+    await match(
+      judge.token,
+      repeat ? { kind: 'rematch', circleId, seat, index: 0 } : move(circleId, seat),
+    );
+    for (const p of [a, b, c]) await match(p.token, move(circleId, seat, 'play'));
+    const ballot = (await match(judge.token)).games[0].inbox.seats[0].turn;
+    assert.ok(ballot.kind === 'judge');
+    return match(judge.token, crown(circleId, seat, ballot.answers[0].id));
+  }
+  const dealt = await play(inbox.seats[0].id, false);
+  const membersList = dealt.quick?.rivals;
+  assert.equal(membersList?.length, 3);
+  assert.ok(membersList);
+  const target = membersList[0];
+  for (const other of [first, second, outsider])
+    assert.ok(!JSON.stringify(dealt).includes(other.circleId));
+  const set = { kind: 'favorite', member: target.member, value: true };
+  await match(a.token, set, 409);
+  assert.equal((await match(judge.token, set)).quick?.rivals?.[0].favorite, true);
+  assert.equal((await match(judge.token, set)).quick?.rivals?.[0].favorite, true);
+  assert.ok((await match(a.token)).quick?.rivals?.every((r) => !r.favorite));
+  const repeat = await play(dealt.games[0].inbox.seats[0].id, true);
+  assert.equal(repeat.quick?.rivals?.[0].favorite, true);
+  assert.equal(
+    repeat.quick?.rivals?.reduce((n, r) => n + r.losses, 0),
+    2,
+  );
+  await match(judge.token, set, 409);
+  await match(a.token, { kind: 'leave', circleId: first.circleId });
+  assert.equal((await match(judge.token)).quick?.rivals?.length, 2);
+  await match(a.token, join);
+  assert.equal((await match(judge.token)).quick?.rivals?.length, 2);
+});
+
+test('mutual favorites break a load tie without overriding anonymity or blocks', pg, async (t) => {
+  const { match, enable, create } = await fixture(t);
+  enable(members);
+  const [judge, a, b, c, d, newcomer] = await Promise.all(
+    Array.from({ length: 6 }, () => create()),
+  );
+  const { circleId, inbox } = (await match(judge.token, join)).games[0];
+  const seat = inbox.seats[0].id;
+  for (const p of [a, b, c, d]) await match(p.token, join);
+  await match(judge.token, move(circleId, seat));
+  for (const p of [a, b, c, d]) await match(p.token, move(circleId, seat, 'play'));
+  const table = (await match(judge.token)).games[0];
+  const ballot = table.inbox.seats[0].turn;
+  assert.ok(ballot.kind === 'judge');
+  assert.equal(ballot.answers.length, 4);
+  for (const answer of ballot.answers) {
+    assert.deepEqual(Object.keys(answer).sort(), ['card', 'id']);
+    assert.ok(table.others.every((peer) => peer.member !== answer.id));
+  }
+  const verdict = await match(judge.token, crown(circleId, seat, ballot.answers[0].id));
+  const rival = verdict.quick?.rivals?.[3];
+  const host = (await match(d.token)).quick?.rivals?.[0];
+  assert.ok(rival && host);
+  const pick = (member: string) => ({ kind: 'favorite', member, value: true });
+  await match(judge.token, pick(rival.member));
+  await match(d.token, pick(host.member));
+  await match(newcomer.token, join);
+  const next = verdict.games[0].inbox.seats[0].id;
+  const dealt = (await match(judge.token, move(circleId, next))).games[0];
+  assert.equal((await match(d.token)).games[1].circleId, circleId);
+  assert.equal((await match(c.token)).games.length, 1);
+  const blocked = await match(judge.token, {
+    kind: 'block',
+    circleId,
+    member: dealt.others[0].member,
+  });
+  assert.ok(!blocked.quick?.rivals?.some((r) => r.favorite));
+  assert.ok(!(await match(d.token)).quick?.rivals?.some((r) => r.favorite));
+  await match(d.token, pick(host.member), 409);
+  await match(judge.token, move(circleId, blocked.games[0].inbox.seats[0].id));
+  assert.equal((await match(d.token)).games.length, 1);
+  assert.equal((await match(c.token)).games[1].circleId, circleId);
+});

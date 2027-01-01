@@ -402,3 +402,79 @@ test('a decade of rewards stays within one profile read and a fixed payload', db
   assert.equal(veteran.streak.days, 1);
   assert.equal(pool.waitingCount, 0);
 });
+
+test(
+  'weekly cup rotates, resets on Monday, hides private activity and removes former friends',
+  db,
+  async (t) => {
+    const rewards = await fixture(t);
+    await rewards.pool.query(
+      "INSERT INTO friendships VALUES ($1,$2,$1,'friends'), ($1,$3,$1,'pending')",
+      [a, b, c],
+    );
+    const themes = new Set<string>();
+    for (let n = 0; n < 3; n++) {
+      const now = start + 7 * day * n;
+      const board = () => rewards.rankings(a, now, 'weekly');
+      const fresh = await board();
+      assert.deepEqual(fresh.entries, []);
+      assert.equal(fresh.endsAt, now + 7 * day);
+      assert.ok(fresh.race);
+      themes.add(fresh.race.title);
+      for (const playerId of [a, b, c]) {
+        await rewards.consume(fact('answered', { playerId, occurredAt: now }));
+        await rewards.consume(fact('daily_completed', { playerId, occurredAt: now }));
+      }
+      assert.deepEqual((await board()).entries, []);
+      for (const playerId of [a, b, c]) {
+        for (const kind of ['judged', 'won', 'reaction_received'] as const) {
+          const event = fact(kind, { playerId, occurredAt: now });
+          await rewards.consume(event);
+          await rewards.consume(event);
+        }
+      }
+      const scores = (await board()).entries;
+      assert.deepEqual(scores, [
+        { rank: 1, mine: true, score: 1, name: 'Player' },
+        { rank: 1, mine: false, score: 1, name: 'Player' },
+      ]);
+    }
+    assert.equal(themes.size, 3);
+    await rewards.pool.query(
+      "UPDATE friendships SET status='blocked' WHERE low_id=$1 AND high_id=$2",
+      [a, b],
+    );
+    assert.deepEqual((await rewards.rankings(a, start, 'weekly')).entries, [
+      { rank: 1, mine: true, score: 1, name: 'Player' },
+    ]);
+  },
+);
+
+test(
+  'private recent win rate includes only settled friend answers in a bounded history',
+  db,
+  async (t) => {
+    const { pool, profile } = await fixture(t);
+    const circle = crypto.randomUUID();
+    for (const [i, [player, kind, mode]] of [
+      [a, 'won', 'friends'],
+      [a, 'verdict', 'friends'],
+      [a, 'judged', 'friends'],
+      [a, 'answered', 'friends'],
+      [a, 'won', 'quick'],
+      [b, 'won', 'friends'],
+    ].entries()) {
+      await pool.query(
+        'INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened) VALUES($1,$1,$2,$3,$4,$5,$6)',
+        [crypto.randomUUID(), player, circle, mode, kind, start + i],
+      );
+    }
+    assert.deepEqual((await profile(a, start + day)).recent, { wins: 1, results: 2 });
+    await pool.query(
+      "INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened) SELECT i::text,i::text,$1,$2,'friends','answered',$3::bigint+i FROM generate_series(1,100) i",
+      [a, circle, start + 1000],
+    );
+    assert.deepEqual((await profile(a, start + 999)).recent, { wins: 1, results: 2 });
+    assert.equal((await profile(a, start + day)).recent, undefined);
+  },
+);

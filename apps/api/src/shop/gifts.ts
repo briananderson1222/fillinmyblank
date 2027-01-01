@@ -28,6 +28,7 @@ const weekdays = [
 export function giftAt(
   now: number,
   events: readonly (typeof calendar)[number][] = calendar,
+  reviewedBy = now,
 ): Omit<NonNullable<ShopView['gift']>, 'claimed'> {
   const date = new Date(now);
   const day = date.toISOString().slice(0, 10);
@@ -36,7 +37,7 @@ export function giftAt(
     (p) =>
       p.locale === 'en-US' &&
       p.status === 'scheduled' &&
-      Date.parse(p.reviewedAt) <= now &&
+      Date.parse(p.reviewedAt) <= reviewedBy &&
       now < Date.parse(p.expiresAt) &&
       p.eventDate === day,
   );

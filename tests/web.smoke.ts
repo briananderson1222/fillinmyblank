@@ -65,6 +65,7 @@ async function circle(t: TestContext) {
     await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill(name);
+    await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     if (invite) await page.getByPlaceholder('Invite code (optional)').fill(invite);
     await page.getByRole('button', { name: invite ? /Join friends/ : /Start a game/ }).click();
     await expect(page.getByText(/^Invite code/)).toBeVisible();

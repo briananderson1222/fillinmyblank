@@ -8,10 +8,14 @@ export interface StripeConfig extends Omit<Catalog, 'pack'> {
   webhookSecret: string;
   price: string;
   origin: string;
+  automaticTax?: boolean;
 }
 
 export function stripeStore(config: StripeConfig, client?: Stripe): Store {
   const { appId, accountId, secret, price, origin, webhookSecret, mode } = config;
+  const tax = config.automaticTax === true;
+  // Renewal invoices need their own tax reconciliation. Only one-time goods here.
+  check(!tax || !config.club);
   const live = mode === 'live';
   const sessionId = live ? /^cs_live_[a-zA-Z0-9]+$/ : /^cs_test_[a-zA-Z0-9]+$/;
   const catalog = offers({ ...config, pack: price });
@@ -59,6 +63,7 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
         !item.custom_unit_amount &&
         /^[a-z]{3}$/.test(item.currency),
     );
+    if (tax) check(item.tax_behavior === 'exclusive');
     checkBasePrice(offer, item.currency, item.unit_amount);
     return { amount: item.unit_amount, currency: item.currency };
   }
@@ -141,6 +146,9 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
           mode: club ? 'subscription' : 'payment',
           currency,
           adaptive_pricing: { enabled: false },
+          ...(tax
+            ? { automatic_tax: { enabled: true }, billing_address_collection: 'required' as const }
+            : {}),
           // Stable across retries of the same idempotency key.
           integration_identifier: 'fillinmyblank_web_vktmsqpa',
           allowed_payment_method_types: ['card'],
@@ -221,14 +229,32 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
       check(lines?.has_more === false && lines.data.length === 1 && session.client_reference_id);
       const line = lines.data[0];
       const offer = catalog.find((o) => o.sku === line.price?.id);
-      const amount = line.price?.unit_amount;
+      const base = line.price?.unit_amount;
+      check(base && Number.isSafeInteger(base) && base > 0);
+      // Use the recorded session for historical restores, independent of today's settings.
+      const taxed = session.automatic_tax?.enabled === true;
+      if (taxed) {
+        check(
+          session.mode === 'payment' &&
+            session.automatic_tax.status === 'complete' &&
+            line.price?.tax_behavior === 'exclusive' &&
+            line.amount_subtotal === base &&
+            session.amount_subtotal === base &&
+            line.amount_discount === 0 &&
+            session.total_details?.amount_discount === 0 &&
+            (session.total_details.amount_shipping ?? 0) === 0 &&
+            Number.isSafeInteger(line.amount_tax) &&
+            line.amount_tax >= 0 &&
+            line.amount_tax === session.total_details.amount_tax,
+        );
+      }
+      const amount = base + (taxed ? line.amount_tax : 0);
       check(
         offer &&
           line.price &&
           line.price.livemode === live &&
           line.quantity === 1 &&
-          amount &&
-          amount > 0 &&
+          Number.isSafeInteger(amount) &&
           session.amount_total === amount &&
           line.amount_total === amount &&
           session.currency === line.price.currency,
@@ -313,7 +339,7 @@ export function stripeStore(config: StripeConfig, client?: Stripe): Store {
           charge.refunded === (charge.amount_refunded === amount),
       );
       const refunded = revoked || charge.disputed || charge.amount_refunded > 0;
-      if (!refunded) checkBasePrice(offer, line.price.currency, amount);
+      if (!refunded) checkBasePrice(offer, line.price.currency, base);
       return {
         binding: session.client_reference_id,
         transactionId: intent.id,

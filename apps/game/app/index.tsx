@@ -1,3 +1,4 @@
+import { CommunityRules, RulesSession } from '../src/safety/CommunityRules';
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useState, useRef } from 'react';
 import {
   Platform,
@@ -267,22 +268,29 @@ export default function Home() {
   if (session.admin && !deleting) return frame(<Admin session={session} />);
   if (guest && view && 'games' in view && !deleting) {
     return (
-      <Dashboard
-        key={view.profile.id}
-        link={link}
-        consume={consume}
-        resumeMatching={matchingGuest === view.profile.id}
-        setMatchingGuest={setMatchingGuest}
-        session={session}
-        feed={view}
-        token={guest.token}
-        reduce={reduce}
-        top={top}
-        frame={frame}
-        avatar={avatar}
-        wide={wide}
-        rail={rail}
-      />
+      <RulesSession.Provider
+        value={{
+          accepted: session.rulesPlayer === view.profile.id,
+          set: (value) => session.setRulesPlayer(value ? view.profile.id : undefined),
+        }}
+      >
+        <Dashboard
+          key={view.profile.id}
+          link={link}
+          consume={consume}
+          resumeMatching={matchingGuest === view.profile.id}
+          setMatchingGuest={setMatchingGuest}
+          session={session}
+          feed={view}
+          token={guest.token}
+          reduce={reduce}
+          top={top}
+          frame={frame}
+          avatar={avatar}
+          wide={wide}
+          rail={rail}
+        />
+      </RulesSession.Provider>
     );
   }
   return frame(
@@ -390,17 +398,22 @@ export default function Home() {
                   {!pending && !!invite.trim() && !joining && (
                     <Text style={s.light}>That doesn’t look like a valid invite link or code.</Text>
                   )}
-                  <Button
-                    title={joining || step === 'join' ? 'Join friends →' : 'Start a game →'}
-                    act={start}
-                    disabled={
-                      busy ||
-                      !name.trim() ||
-                      (!!invite.trim() && !joining) ||
-                      (step === 'join' && !joining)
-                    }
-                    color={mint}
-                  />
+                  <CommunityRules busy={busy}>
+                    {(agreed) => (
+                      <Button
+                        title={joining || step === 'join' ? 'Join friends →' : 'Start a game →'}
+                        act={start}
+                        disabled={
+                          busy ||
+                          !agreed ||
+                          !name.trim() ||
+                          (!!invite.trim() && !joining) ||
+                          (step === 'join' && !joining)
+                        }
+                        color={mint}
+                      />
+                    )}
+                  </CommunityRules>
                 </>
               )}
               {(deleting || step === 'recover') && (

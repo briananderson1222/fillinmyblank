@@ -7,6 +7,7 @@ import type { Group } from '../social/model.ts';
 import type { Report } from './model.ts';
 import { ban, shared, splitGroups } from './postgres.ts';
 
+const staffReference = /^[0-9a-f]{24}$/;
 const pending = 'NOT EXISTS (SELECT FROM safety_reviews v WHERE v.report=r.id)';
 const decisions = ['dismiss', 'reset-profile', 'reset-title', 'remove', 'exclude-match'];
 const stale = () => new Error('Unavailable, already reviewed or no longer applicable.');
@@ -126,7 +127,26 @@ async function inspect(tx: PoolClient, id: string, now: number, appeal: boolean)
   return rows;
 }
 
-async function execute(tx: PoolClient, command: string, key: string | undefined, checks?: string) {
+// The portal shows only a domain-separated, truncated digest. Resolve it
+// after authorization, against retained reports, in the caller's transaction.
+// Rows can disappear between statements. Commands still recheck their target.
+async function resolveCase(tx: PoolClient, ref: string, now: number) {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM safety_reports WHERE filed > $2 AND filed <= $3
+       AND left(encode(sha256(convert_to('safety:'||id::text,'UTF8')),'hex'),24)=$1
+       LIMIT 2`,
+    [ref, now - lifetime, now],
+  );
+  if (rows.length !== 1) throw stale();
+  return rows[0].id;
+}
+
+async function execute(
+  tx: PoolClient,
+  command: string,
+  input: string | undefined,
+  checks?: string,
+) {
   const now = await authorize(tx, command);
   if (command === 'gate') return gate(await metrics(tx, now), now, checks);
   if (command === 'preview' || command === 'prune') {
@@ -152,6 +172,7 @@ async function execute(tx: PoolClient, command: string, key: string | undefined,
     ).rows[0];
   }
   if (command === 'reconcile') return reconcile(tx, now);
+  const key = input && staffReference.test(input) ? await resolveCase(tx, input, now) : input;
   if (command === 'list' || command === 'urgent') {
     return (
       await tx.query(
@@ -163,8 +184,11 @@ async function execute(tx: PoolClient, command: string, key: string | undefined,
     ).rows;
   }
   if (!key) throw stale();
-  if (command === 'show' || command === 'appeal')
-    return inspect(tx, key, now, command === 'appeal');
+  if (command === 'show' || command === 'appeal') {
+    const rows = await inspect(tx, key, now, command === 'appeal');
+    if (input !== key) for (const row of rows) row.id = input;
+    return rows;
+  }
   if (command === 'receipt')
     return (
       await tx.query(
@@ -186,7 +210,7 @@ function parse(args: string[]) {
   if (length === 1 && (single || page)) return { command, write };
   if (length !== 2 || !(page || ['show', 'appeal', 'receipt', ...decisions].includes(command)))
     throw stale();
-  return { command, write, key: identifier.parse(key) };
+  return { command, write, key: staffReference.test(key) ? key : identifier.parse(key) };
 }
 
 export async function review(pool: Pool, args: string[], checks?: string) {

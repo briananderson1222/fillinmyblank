@@ -72,7 +72,21 @@ export function Showcase({
       >
         <Swatch item={item} />
       </Animated.View>
-      {children && <View style={s.fit}>{children}</View>}
+      {children && (
+        <Animated.View
+          style={[
+            s.fit,
+            !reduce && {
+              transform: [
+                { translateX: t.interpolate({ inputRange, outputRange: [36, -3, 0] }) },
+                { rotate: t.interpolate({ inputRange, outputRange: ['19deg', '-5deg', '0deg'] }) },
+              ],
+            },
+          ]}
+        >
+          {children}
+        </Animated.View>
+      )}
     </View>
   );
 }
@@ -96,7 +110,7 @@ export function Collections({
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         onPress={() => setExpanded(!expanded)}
-        style={s.summary}
+        style={[s.summary, { alignSelf: 'flex-start', columnGap: 14 }]}
       >
         <Text style={s.set}>
           ✦ {ordered[0]?.[0]} ·{' '}

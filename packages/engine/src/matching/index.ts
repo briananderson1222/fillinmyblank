@@ -23,6 +23,16 @@ type Ticket = Room & {
   bots: string[];
   pending?: { index: number; since: number };
   latest?: Result;
+  // The last player is a temporary non-responding judge until this deadline.
+  reliefUntil?: number;
+  rivals?: {
+    peer: string;
+    member: string;
+    name: string;
+    wins: number;
+    losses: number;
+    favorite: boolean;
+  }[];
 };
 type Pair = { from: string; to: string };
 type Report = Pair & {
@@ -38,6 +48,7 @@ export type MatchingState = {
 };
 export type MatchingPolicy = {
   indexed?: boolean;
+  visiting?: boolean;
   invited: readonly string[];
   queue: MatchingView['queue'];
   // Include both directions when checking the social graph.
@@ -50,7 +61,18 @@ const owner = (room: Room) => room.circle.players[0].id;
 const contains = (room: Room, id: string) => room.circle.players.some((p) => p.id === id);
 const unavailable = () => new RuleError('Game unavailable. Refresh your games.');
 
+function relief(q: Ticket) {
+  return q.reliefUntil ? q.circle.players.at(-1)?.id : undefined;
+}
+function release(q: Ticket) {
+  if (q.reliefUntil) {
+    const judge = q.circle.players.pop();
+    if (judge) delete q.refs[judge.id];
+    delete q.reliefUntil;
+  }
+}
 function reset(q: Ticket, random: Random) {
+  delete q.reliefUntil;
   q.refs = { [owner(q)]: random.id() };
   q.circle.players.length = 1;
   q.bots = [];
@@ -80,7 +102,9 @@ function removeGuest(p: Party, id: string, random: Random) {
 export function eraseMatching(state: MatchingState, id: string, random: Random, now: number) {
   state.quick = state.quick.filter((q) => owner(q) !== id);
   for (const q of state.quick) {
+    if (relief(q) === id) release(q);
     if (contains(q, id)) cancel(q, random);
+    if (q.rivals) q.rivals = q.rivals.filter((r) => state.quick.some((t) => t.id === r.peer));
     // Only legacy tickets retain stable IDs in the previous audience.
     if (q.circle.seats.some((s) => s.lastWinner === id || s.lastAudience?.includes(id)))
       erasePlayer(q.circle, id, now);
@@ -144,6 +168,7 @@ export function match(
     join(circle, actor, player(actor).name, random);
     return { id: random.id(), refs: { [actor]: random.id() }, circle, expiresAt: now + 7 * day };
   }
+  const priorCover = state.quick.find((q) => relief(q) === actor);
   function clean() {
     state.parties = state.parties.filter((p) => p.expiresAt > now && allowed.has(owner(p)));
     for (const p of state.parties) {
@@ -155,6 +180,22 @@ export function match(
     }
     state.quick = state.quick.filter((q) => q.expiresAt > now && allowed.has(owner(q)));
     for (const q of state.quick) {
+      const helper = relief(q);
+      if (
+        helper &&
+        ((q.reliefUntil ?? 0) <= now ||
+          !ticket(helper) ||
+          !compatible(
+            helper,
+            q.circle.players.slice(0, -1).map((p) => p.id),
+          ))
+      )
+        release(q);
+      if (q.rivals)
+        q.rivals = q.rivals.filter((r) => {
+          const peer = state.quick.find((t) => t.id === r.peer);
+          return peer && !blocked(owner(q), owner(peer));
+        });
       const humans = q.circle.players.filter((p) => !q.bots.includes(p.id)).map((p) => p.id);
       if (
         humans.some((id, i) => !ticket(id) || !compatible(id, humans.slice(0, i))) ||
@@ -218,12 +259,23 @@ export function match(
     for (const q of waiting) {
       if (!q.pending) continue;
       const judge = owner(q);
+      // Prefer a reunion only when both people chose it, without displacing
+      // someone with fewer hands or weakening the group compatibility check.
+      const prefers = (id: string) => {
+        const other = ticket(id);
+        return Number(
+          !!other?.rivals?.some((r) => r.peer === q.id && r.favorite) &&
+            !!q.rivals?.some((r) => r.peer === other.id && r.favorite),
+        );
+      };
       const candidates = state.quick
         .map(owner)
         .filter((id) => id !== judge && count(id) < limit && !blocked(judge, id))
         .sort(
           (a, b) =>
-            count(a) - count(b) || (ticket(a)?.lastAssigned ?? 0) - (ticket(b)?.lastAssigned ?? 0),
+            count(a) - count(b) ||
+            prefers(b) - prefers(a) ||
+            (ticket(a)?.lastAssigned ?? 0) - (ticket(b)?.lastAssigned ?? 0),
         );
       let responders: string[];
       if (q === rematch) {
@@ -284,7 +336,11 @@ export function match(
         (command.kind === 'move' && command.move.kind === 'post'))
     )
       throw unavailable();
-    if (command.kind === 'optIn') {
+    if (command.kind === 'favorite') {
+      const rival = ticket(actor)?.rivals?.find((r) => r.member === command.member);
+      if (!policy.indexed || !rival) throw unavailable();
+      rival.favorite = command.value;
+    } else if (command.kind === 'optIn') {
       if (policy.queue !== 'available') throw new RuleError('Quick play is unavailable.');
       if (!ticket(actor)) state.quick.push({ ...createRoom(), bots: [], botFill: command.botFill });
     } else if (command.kind === 'createParty') {
@@ -361,11 +417,24 @@ export function match(
                 'Someone in this party already has 10 open rounds. Try again once one wraps up.',
               );
           }
-          advance(room.circle, actor, move, random, now);
+          const helper = q && relief(q);
+          if (helper && (actor !== helper || move.kind !== 'crown')) throw unavailable();
+          // Only the locked delegate can finalize this one ballot. The next
+          // blank still belongs to the original ticket and keeps its own score.
+          advance(room.circle, helper && q ? owner(q) : actor, move, random, now);
+          if (q && helper) {
+            const participant = ticket(helper);
+            if (participant) {
+              participant.latest = q.circle.seats[0].last;
+              delete participant.rivals;
+            }
+            release(q);
+          }
           if (q && move.kind === 'crown') {
             for (const x of q.circle.players) {
               const participant = ticket(x.id);
               const result = q.circle.seats[0].last;
+              if (participant && q.bots.length) delete participant.rivals;
               if (participant && result)
                 participant.latest =
                   policy.indexed && x.id === q.circle.seats[0].lastWinner
@@ -378,7 +447,29 @@ export function match(
               // A previous opponent may leave or erase their profile. Keep only
               // the anonymous verdict and expiring ticket references.
               const next = q.circle.seats[0];
-              next.lastAudience = [actor];
+              if (!q.bots.length) {
+                for (const person of q.circle.players) {
+                  const me = ticket(person.id);
+                  if (!me) continue;
+                  // Never retain a profile ID or expose a peer's ticket. Only
+                  // confirmed all-human verdicts can start a rivalry.
+                  me.rivals = q.circle.players
+                    .filter((p) => p.id !== person.id)
+                    .map((p) => {
+                      const peer = ticket(p.id)?.id ?? '';
+                      const prev = me.rivals?.find((r) => r.peer === peer);
+                      return {
+                        peer,
+                        member: random.id(),
+                        name: p.name,
+                        wins: (prev?.wins ?? 0) + Number(next.lastWinner === person.id),
+                        losses: (prev?.losses ?? 0) + Number(next.lastWinner === p.id),
+                        favorite: prev?.favorite ?? false,
+                      };
+                    });
+                }
+              }
+              next.lastAudience = [owner(q)];
               delete next.lastWinner;
             }
             reset(q, random);
@@ -391,13 +482,53 @@ export function match(
   fill(rematch);
 
   const quick = ticket(actor);
+  // Offer one overdue human ballot to a present outsider. Never backfill
+  // hands, replace a respondent, or extend the original ballot's expiry.
+  if (
+    policy.visiting &&
+    !command &&
+    quick &&
+    policy.indexed &&
+    policy.queue === 'available' &&
+    !priorCover
+  ) {
+    const room = state.quick.find((q) => {
+      const at = q.circle.seats[0].ballotAt;
+      return (
+        at !== undefined &&
+        at + 900000 <= now &&
+        !q.reliefUntil &&
+        !q.bots.length &&
+        compatible(
+          actor,
+          q.circle.players.map((p) => p.id),
+        )
+      );
+    });
+    if (room) {
+      room.circle.players.push(player(actor, room));
+      room.refs[actor] = random.id();
+      room.reliefUntil = now + 300000;
+    }
+  }
   const prior = quick && policy.queue === 'available' && previous(quick);
   const counts = prior && loads();
   const eligible = counts && prior.every((id) => (counts.get(id) ?? 0) < limit);
   const privateRoom = party(actor);
   function game(room: Room, mode: MatchGame['mode']): MatchGame {
     const q = state.quick.find((x) => x === room);
-    const view = inbox(room.circle, actor, '', now);
+    const helper = q && relief(q);
+    const covering = helper === actor;
+    const view = inbox(room.circle, covering ? owner(room) : actor, '', now);
+    if (covering) {
+      view.name = room.circle.players.at(-1)?.name ?? 'Judge';
+      view.stars = 0;
+      view.seats[0].mine = false;
+      const turn = view.seats[0].turn;
+      if (turn.kind === 'judge' && q?.reliefUntil)
+        turn.closesAt = Math.min(turn.closesAt ?? Infinity, q.reliefUntil);
+      delete view.seats[0].last;
+    } else if (helper && owner(room) === actor) view.seats[0].turn = { kind: 'idle' };
     if (q?.pending) {
       view.seats[0].prompt = room.circle.seats[0].prompts[q.pending.index];
       view.seats[0].turn = { kind: 'idle' };
@@ -415,6 +546,7 @@ export function match(
       inbox: view,
       rematch: q === quick && eligible ? true : undefined,
       waiting: q?.pending ? true : undefined,
+      relief: covering ? 'covering' : helper ? 'waiting' : undefined,
     };
   }
   const games: MatchGame[] = [];
@@ -431,6 +563,13 @@ export function match(
       expiresAt: quick.expiresAt,
       botFill: quick.botFill,
       latest: quick.latest,
+      rivals: quick.rivals?.map(({ member, name, wins, losses, favorite }) => ({
+        member,
+        name,
+        wins,
+        losses,
+        favorite,
+      })),
     },
     party: privateRoom && {
       circleId: privateRoom.id,

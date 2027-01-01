@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const reaction = z.enum(['hilarious', 'dead', 'brilliant', 'ridiculous', 'legendary']);
 export type Reaction = z.infer<typeof reaction>;

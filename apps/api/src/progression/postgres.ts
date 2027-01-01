@@ -2,6 +2,7 @@ import {
   earnReward,
   profileRewards,
   rewardPeriod,
+  weeklyRace,
   type PlayRun,
   type RewardTotals,
   type RewardWeek,
@@ -27,7 +28,11 @@ const snapshot = `
        ORDER BY first_day DESC LIMIT 1) AS previous`;
 
 const profile = `
-  SELECT p.totals, p.featured, p.seen, ${snapshot}
+  SELECT p.totals, p.featured, p.seen, ${snapshot},
+  (SELECT json_build_object('wins',count(*) FILTER (WHERE kind='won'),'results',count(*))
+   FROM (SELECT kind,mode FROM activity_events WHERE player=$1::text::uuid AND happened<=$4
+     ORDER BY happened DESC,event_key DESC LIMIT 100) latest
+   WHERE mode='friends' AND kind IN ('won','verdict')) AS recent
   FROM (VALUES ($1::text)) AS viewer(id)
   LEFT JOIN progression_profiles p ON p.player_id=viewer.id`;
 
@@ -67,12 +72,20 @@ const persist = `
 
 // One snapshot for both directions of accepted friendships and their live
 // names. Never reuse the anonymous aggregate: older seasons include Daily XP.
-const friendsBoard = `
+const peers = `
   WITH peers(id) AS (
     SELECT $2::uuid
     UNION ALL SELECT high_id FROM friendships WHERE low_id=$2 AND status='friends'
     UNION ALL SELECT low_id FROM friendships WHERE high_id=$2 AND status='friends'
-  )
+  )`;
+const weekBoard = `${peers}
+  SELECT p.id::text AS player_id,p.name,sum((d.value->>$3::text)::int)::int AS score
+  FROM peers JOIN players p ON p.id=peers.id AND NOT p.practice
+  JOIN progression_weeks w ON w.player_id=p.id::text AND w.week_start=$1
+  CROSS JOIN LATERAL jsonb_each(w.days) d
+  WHERE (d.value->>$3::text)::int>0
+  GROUP BY p.id ORDER BY score DESC,p.id LIMIT 20`;
+const friendsBoard = `${peers}
   SELECT p.id::text AS player_id,p.name,sum(s.score)::int AS score
   FROM peers JOIN players p ON p.id=peers.id AND NOT p.practice
   JOIN progression_scores s ON s.player_id=p.id::text AND s.season=$1 AND s.scope <> ''
@@ -156,11 +169,14 @@ export function progression(
       const { week, day } = rewardPeriod(now);
       const {
         rows: [row],
-      } = await pool.query<Snapshot & { featured: string | null; seen: RewardTotals | null }>(
-        profile,
-        [playerId, week, day],
-      );
-      return profileRewards(
+      } = await pool.query<
+        Snapshot & {
+          featured: string | null;
+          seen: RewardTotals | null;
+          recent: { wins: number; results: number };
+        }
+      >(profile, [playerId, week, day, now]);
+      const rewards = profileRewards(
         now,
         row.totals ?? undefined,
         row.days ?? undefined,
@@ -168,6 +184,8 @@ export function progression(
         row.featured,
         row.seen,
       );
+      if (row.recent.results) rewards.recent = row.recent;
+      return rewards;
     },
 
     async display(playerId, now, change) {
@@ -203,22 +221,27 @@ export function progression(
     },
 
     async rankings(playerId, now, group) {
-      const { season, endsAt } = rewardPeriod(now);
-      const circle = group && group !== 'friends' ? group : undefined;
+      const { season, endsAt, week } = rewardPeriod(now);
+      const race = group === 'weekly' ? weeklyRace(week) : undefined;
+      const circle = typeof group === 'object' ? group : undefined;
       const names = new Map(circle?.members.map((m) => [m.id, m.name]));
       const select = 'SELECT player_id, score FROM progression_scores WHERE season=$1 AND scope=$2';
       const order = ' ORDER BY score DESC, player_id LIMIT 20';
       const { rows } = await pool.query<{ player_id: string; score: number; name?: string }>(
-        group === 'friends'
-          ? friendsBoard
-          : circle
-            ? `${select} AND player_id=ANY($3::text[])${order}`
-            : select + order,
-        group === 'friends'
-          ? [season, playerId]
-          : circle
-            ? [season, circle.circleId, [...names.keys()]]
-            : [season, ''],
+        race
+          ? weekBoard
+          : group === 'friends'
+            ? friendsBoard
+            : circle
+              ? `${select} AND player_id=ANY($3::text[])${order}`
+              : select + order,
+        race
+          ? [week, playerId, race.kind]
+          : group === 'friends'
+            ? [season, playerId]
+            : circle
+              ? [season, circle.circleId, [...names.keys()]]
+              : [season, ''],
       );
       let rank = 0;
       const entries = rows.map(({ player_id, score, name }, i) => {
@@ -230,6 +253,13 @@ export function progression(
           ...(group && { name: name ?? names.get(player_id) }),
         };
       });
+      if (race)
+        return {
+          season: new Date(week * 86400000).toISOString().slice(0, 10),
+          endsAt: race.endsAt,
+          race: { title: race.title, criterion: race.criterion },
+          entries,
+        };
       return { season, endsAt, entries };
     },
   };

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 // Fixed vocabulary. Never accept exception text, URLs, navigation arguments or user labels.
 export const diagnostic = z.strictObject({

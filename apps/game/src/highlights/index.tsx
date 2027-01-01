@@ -112,6 +112,14 @@ function Reveal({ round, reduce }: { round: Highlight; reduce: boolean }) {
   );
 }
 
+function favoriteCard(saved: Highlight[]) {
+  const counts = new Map<string, number>();
+  for (const { winner } of saved) {
+    counts.set(winner.card, (counts.get(winner.card) ?? 0) + 1);
+  }
+  return [...counts].filter(([, count]) => count > 1).sort((a, b) => b[1] - a[1])[0];
+}
+
 type Props = {
   tint?: import('./image').ImageProps['tint'];
   circleId: string;
@@ -203,7 +211,14 @@ function History({ tint, circleId, request, setSharing }: Omit<Props, 'playerId'
       subscription?.remove();
     };
   }, [load]);
-  const visible = favoritesOnly ? rounds.filter((r) => r.favorite) : rounds;
+  const saved = rounds.filter((r) => r.favorite);
+  const visible = favoritesOnly ? saved : rounds;
+  const favorite = favoritesOnly && favoriteCard(saved);
+  const laughs = (item: Highlight) => item.winner.counts.hilarious ?? 0;
+  const funniest = visible.reduce<Highlight | undefined>(
+    (best, item) => (laughs(item) > (best ? laughs(best) : 0) ? item : best),
+    undefined,
+  );
   const round = visible.find((r) => r.roundId === selected) ?? visible[0];
   async function run(action: () => Promise<Highlight | ShareCard | undefined>) {
     if (busy) return;
@@ -390,15 +405,27 @@ function History({ tint, circleId, request, setSharing }: Omit<Props, 'playerId'
         <Button label={busy ? 'Updating…' : 'Refresh'} disabled={busy} press={load} />
       </View>
       {!!rounds.length && (
-        <Button
-          label={
-            favoritesOnly
-              ? 'Show all moments'
-              : `Saved moments · ${rounds.filter((r) => r.favorite).length}`
-          }
-          press={() => filter(!favoritesOnly)}
-          disabled={busy}
-        />
+        <View style={[s.row, { justifyContent: 'center' }]}>
+          <Button
+            label={favoritesOnly ? 'Show all moments' : `Saved moments · ${saved.length}`}
+            title={favoritesOnly ? 'Show all' : `Saved · ${saved.length}`}
+            press={() => filter(!favoritesOnly)}
+            disabled={busy}
+          />
+          {funniest && visible.length > 1 && (
+            <Button
+              title={`Most laughs · ${laughs(funniest)}`}
+              label={`Most laughs, ${laughs(funniest)} hilarious reactions`}
+              disabled={busy || funniest === round}
+              press={() => select(funniest.roundId)}
+            />
+          )}
+        </View>
+      )}
+      {favorite && (
+        <Text style={s.label}>
+          Favorite card · “{favorite[0]}” won in {favorite[1]} saved moments
+        </Text>
       )}
       {!round && !busy && (
         <Text accessibilityLiveRegion="polite" style={s.label}>

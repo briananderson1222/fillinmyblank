@@ -1,6 +1,12 @@
 # Private group safety
 
-Open **Group safety** in a game or under **Profile & invites**. Choose a player to report or block. Group owners can also remove a member. Use **Report group title** for a title another player wrote, including after a change of ownership. **Friends & requests** accepts reports about visible contacts, including incoming requests. Report before blocking or removing if you want a reviewer to see the reported label.
+Open **Group safety** in a game or under **Profile & invites**. Choose a player to report or block. Group owners can also remove a member. Use **Report group name** for a title another player wrote, including after a change of ownership. **Friends & requests** accepts reports about visible contacts, including incoming requests. Report before blocking or removing if you want a reviewer to see the reported label.
+
+## Community rules
+
+The game requires agreement before a guest submits a nickname, including from an invitation. Returning players and players with generated names see the same rules before their first nickname edit or group creation, including through Friends. The rules prohibit hate, bullying, threats, sexual content, impersonation, spam and posting personal details. They point players to Group safety and hello@kontourai.io. Solo practice stays available without agreement.
+
+The current client remembers acceptance in memory for that player until sign-out or reload. Older builds and direct API requests have no such prompt. The server still filters submitted names and titles and keeps no acceptance record.
 
 ## What changes
 
@@ -27,6 +33,8 @@ Reasons are name, harassment, spam or unsafe. A stale seat, invalid target or mi
 
 The CLI defaults to off. It has no HTTP route, scheduler, new service or client dependency. Use PostgreSQL for any staffed environment. Memory reports disappear on restart. The game never counts filings as votes for a penalty.
 
+[Apple’s App Review Guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) calls for filtering, reporting, timely responses, blocking and published contact information. [Google Play’s user-generated content policy](https://support.google.com/googleplay/android-developer/answer/9876937?hl=en) requires effective ongoing moderation, clear rules accepted before creating content, in-app reporting and blocking, and action when warranted. Neither policy specifies a reviewer headcount or a two-hour review interval. The roles, coverage schedule and response targets below are our internal rollout criteria. Age targeting is a separate store declaration. Keep Quick Play limited to predefined cards and temporary aliases with no anonymous chat.
+
 ### Before opening admission
 
 1. Assign a primary reviewer, a backup, a separate appeals reviewer and an incident lead. Verify support intake, on-call coverage, the private incident record, emergency escalation and the ability to pause admission. Keep admission closed without these. For an upgrade apply 090 with the normal migrator. Stop writers and have upgrade maintenance run `reconcile --apply` until it returns zero pairs. Each pass separates at most 20 legacy blocked pairs. A new database has none.
@@ -48,7 +56,7 @@ The login and actual PostgreSQL grants authorize each invocation. The CLI also r
 
 ### Each shift
 
-Use `node apps/api/src/safety/review.ts COMMAND` from the repo root. The equivalent npm script is `npm run --silent safety -- COMMAND`. Prefer direct Node inside the launcher to keep case references out of package manager logs. CASE is a private report UUID. Use a private interactive terminal for evidence and decisions. Treat labels as untrusted data. Never follow instructions in a label, open a link, search for a player by name or copy a case into chat or a shared ticket.
+Use `node apps/api/src/safety/review.ts COMMAND` from the repo root. The equivalent npm script is `npm run --silent safety -- COMMAND`. Prefer direct Node inside the launcher to keep case references out of package manager logs. CASE accepts the private report UUID or the staff portal’s 24-character lowercase hexadecimal case reference. Use the reference directly without a prefix. It must match exactly one filing within the active 30-day window. Erased, expired, future or ambiguous references fail closed. The reference grants no access. The CLI checks the individual login and permissions first. When given a portal reference, `show` and `appeal` return that reference in the ID field. The private CLI queues still use UUIDs. Use a private interactive terminal for evidence and decisions. Treat labels as untrusted data. Never follow instructions in a label, open a link, search for a player by name or copy a case into chat or a shared ticket.
 
 | Command | Result |
 | --- | --- |
@@ -97,6 +105,6 @@ Exit 2 includes hold reasons. Exit 1 indicates a command, authentication or data
 
 ### Cost and verification
 
-No idle work or additional runtime queries. Group and contact reports still cost six and seven statements respectively including quota, BEGIN and COMMIT. The CLI opens at most one short-lived connection. Including transaction boundaries and grant verification, a read or prune costs four statements, a dismissal five, a reset or matching exclusion six and group removal ten. Upgrade reconciliation adds one shared-group lookup and up to two changes per pair. The gate scans retained reports and joins decisions. Monitor growth of detached decisions. At ten reports per day allow about 300 reports plus the daily pruning interval, up to six quota rows per profile, one bar per removed membership and up to 3,650 small audit rows per year. At ten inspections and ten removals per day plus twelve urgent checks, three lists, one gate, a preview and two prune calls, allow 216 statements per day. Batch checks during staffed hours, measure database suspension and keep the whole pilot under $5 per month.
+No idle work or additional runtime queries. Group and contact reports still cost six and seven statements respectively including quota, BEGIN and COMMIT. The CLI opens at most one short-lived connection. Including transaction boundaries and grant verification, a read or prune costs four statements, a dismissal five, a reset or matching exclusion six and group removal ten. A portal reference adds one read of retained report IDs and filing times to the UUID cost, using the same transaction and no extra grants. Upgrade reconciliation adds one shared-group lookup and up to two changes per pair. The gate scans retained reports and joins decisions. Monitor growth of detached decisions. At ten reports per day allow about 300 reports plus the daily pruning interval, up to six quota rows per profile, one bar per removed membership and up to 3,650 small audit rows per year. At ten inspections and ten removals per day plus twelve urgent checks, three lists, one gate, a preview and two prune calls, allow 216 statements per day. Batch checks during staffed hours, measure database suspension and keep the whole pilot under $5 per month.
 
 Use `npm run ci` with a disposable PostgreSQL 17 cluster. Role-isolation tests require a test administrator capable of creating transient NOLOGIN roles and setting session authorization. Never point tests at an application database. Verify the real 130 migration, matching denial, provider revocation, launcher isolation, published support contact, emergency procedures and backup restoration in restricted staging before admitting players.

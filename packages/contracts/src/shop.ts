@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const itemId = z.string().regex(/^[a-z0-9-]{1,64}$/);
 export const shopCommand = z.discriminatedUnion('kind', [
@@ -29,6 +29,8 @@ export interface ShopView {
     theme: 'daily' | 'weekend' | 'holiday' | 'event';
     coins: number;
     claimed: boolean;
+    // Monday through Sunday UTC, including the recorded amount for each stamp.
+    week?: { coins: number; claimed: boolean }[];
     // Present only on the response that actually funded the wallet.
     credited?: true;
   };

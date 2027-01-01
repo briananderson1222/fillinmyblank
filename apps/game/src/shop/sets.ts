@@ -7,10 +7,23 @@ export const sets = [
   ['Night shift', 'eclipse', 'avatar-miso'],
 ] as const;
 
-export function winBurst(frame: HomeFeed['profile']['frame'], owned: string[] = []) {
+// Gift confetti is private, never changes inventory or depends on a payment.
+export function giftMark(day: string) {
+  return ['✸', '♦', '✪', '☀', '☘', '♫', '☾'][new Date(day).getUTCDay()];
+}
+export function winBurst(
+  frame: HomeFeed['profile']['frame'],
+  owned: string[] = [],
+  burstDay?: string,
+  now = Date.now(),
+) {
   const marks = ['❄', '✿', '♥', '✦'];
   const pieces = sets.flatMap(([, back, piece], i) =>
     back === frame && owned.includes(piece) ? [marks[i]] : [],
   );
+  if (burstDay && burstDay === new Date(now).toISOString().slice(0, 10)) {
+    const mark = giftMark(burstDay);
+    if (!pieces.includes(mark)) pieces.push(mark);
+  }
   return pieces.length ? pieces : undefined;
 }

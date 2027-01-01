@@ -184,7 +184,7 @@ export function ProfileAwards({
         </Text>
       )}
       <View style={s.tabs}>
-        {['Goals', 'Ribbons', 'Ranks'].map((name) => (
+        {['Goals', 'Stats', 'Ribbons', 'Ranks'].map((name) => (
           <Pressable
             key={name}
             accessibilityRole="button"
@@ -250,40 +250,81 @@ export function ProfileAwards({
               Daily goals reset at midnight UTC and weekly goals on Monday. Spend Laugh Coins in the
               Shop.
             </Text>
-            <View style={s.divider} />
-            {stats && (
-              <>
-                <Text accessibilityRole="header" style={s.label}>
-                  Your stats
-                </Text>
-                {Object.entries({
-                  'Answers sent': stats.answers,
-                  'Rounds won': stats.wins,
-                  'Winners crowned': stats.verdicts,
-                  'Rounds with reactions': stats.reactions,
-                  'Daily entries': stats.dailies,
-                }).map(([name, count]) => (
-                  <View key={name} style={s.row}>
-                    <Text style={[s.note, s.details]}>{name}</Text>
-                    <Text style={s.bold}>{count}</Text>
-                  </View>
-                ))}
-                <Text style={s.note}>
-                  Counts XP-earning plays (daily caps apply; bot practice stays separate).
-                </Text>
-              </>
-            )}
             <Text style={s.note}>
               Answer a blank, judge a round, or play the Daily Blank to keep your streak going. Miss
               a day? We give you one free pass.
             </Text>
           </>
         )}
+        {tab === 'Stats' && stats && (
+          <>
+            <Text accessibilityRole="header" style={s.label}>
+              Recent form
+            </Text>
+            <View style={s.scorecard}>
+              {rewards.recent ? (
+                <>
+                  <Text style={s.level}>
+                    {Math.round((100 * rewards.recent.wins) / rewards.recent.results)}% win rate
+                  </Text>
+                  <Text style={s.bold}>
+                    Won {rewards.recent.wins} of {rewards.recent.results} judged{' '}
+                    {rewards.recent.results === 1 ? 'answer' : 'answers'}
+                  </Text>
+                  <Text style={s.note}>
+                    Friend games from your last 100 activity events. Pending answers stay out.
+                  </Text>
+                </>
+              ) : (
+                <Text style={s.note}>
+                  Play an answer with friends. Your win rate appears once the judge decides.
+                </Text>
+              )}
+            </View>
+            <Text accessibilityRole="header" style={s.label}>
+              Your stats
+            </Text>
+            {Object.entries({
+              'Answers sent': stats.answers,
+              'Rounds won': stats.wins,
+              'Winners crowned': stats.verdicts,
+              'Rounds with reactions': stats.reactions,
+              'Daily entries': stats.dailies,
+            }).map(([name, count]) => (
+              <View key={name} style={s.row}>
+                <Text style={[s.note, s.details]}>{name}</Text>
+                <Text style={s.bold}>{count}</Text>
+              </View>
+            ))}
+            <Text style={s.note}>
+              Counts XP-earning plays. Daily caps apply and practice stays separate.
+            </Text>
+          </>
+        )}
         {tab === 'Ribbons' && (
           <>
             <Text accessibilityRole="header" style={s.label}>
-              Your collection · {achievements.length}
+              Your collection · {achievements.length}/
+              {achievements.length + (rewards.upcoming?.length ?? 0)}
             </Text>
+            {!!achievements.length && (
+              <View aria-hidden style={s.rack}>
+                {[...achievements]
+                  .sort((a, b) => (b.edition?.number ?? 1) - (a.edition?.number ?? 1))
+                  .slice(0, 3)
+                  .map((ribbon) => (
+                    <View
+                      key={ribbon.id}
+                      style={[s.stand, { backgroundColor: swatches[ribbon.id] }]}
+                    >
+                      <RibbonPin ribbon={ribbon} />
+                      <Text style={s.label}>
+                        {ribbon.edition ? `×${ribbon.edition.number}` : '★'}
+                      </Text>
+                    </View>
+                  ))}
+              </View>
+            )}
             <Text style={s.note}>
               Pin a ribbon to the top of your Rewards page. Only you can see it. Wear it to formal
               occasions.
@@ -375,7 +416,17 @@ const s = StyleSheet.create({
     borderRadius: 14,
   },
   done: { backgroundColor: mint },
-  divider: { height: 1, backgroundColor: '#14273640' },
+  scorecard: { backgroundColor: gold, ...edge, borderRadius: 12, padding: 10, gap: 4 },
+  rack: { flexDirection: 'row', gap: 7, justifyContent: 'center', flexWrap: 'wrap' },
+  stand: {
+    ...edge,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderBottomWidth: 4,
+    alignItems: 'center',
+  },
+
   recap: { backgroundColor: gold, padding: 9, gap: 5, borderBottomWidth: 2, borderColor: ink },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: ink, gap: 2, paddingBottom: 2 },
   tab: {

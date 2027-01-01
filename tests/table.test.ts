@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { advance, empty, join } from '@fimb/engine';
 import { view, changeGroup, random, type Membership } from '../apps/api/src/social/model.ts';
-import { winBurst, sets } from '../apps/game/src/shop/sets.ts';
+import { giftMark, winBurst, sets } from '../apps/game/src/shop/sets.ts';
 import { badges } from '../apps/api/src/shop/catalog.ts';
 
 test('group style belongs to the current roster and a visible verdict, never the ballot or saved round', () => {
@@ -52,4 +52,13 @@ test('seasonal effects require a matching equipped back and a permanent companio
     assert.equal(winBurst(back, [piece])?.length, 1);
   }
   assert.deepEqual(winBurst('eclipse', ['avatar-miso', 'owl']), ['❄', '✦']);
+});
+
+test('a claimed gift decorates private wins until UTC midnight, with or without a set', () => {
+  const day = '2027-01-01';
+  const now = Date.parse(day);
+  const mark = giftMark(day);
+  assert.deepEqual(winBurst(undefined, [], day, now), [mark]);
+  assert.deepEqual(winBurst('eclipse', ['owl'], day, now + 86399999), ['❄', mark]);
+  assert.equal(winBurst(undefined, [], day, now + 86400000), undefined);
 });

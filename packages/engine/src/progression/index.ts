@@ -28,6 +28,18 @@ export function rewardPeriod(ms: number) {
   };
 }
 
+// Only settled, public results can score. No anonymous answer or Daily entry
+// changes a named friend's standing. Reuse the existing capped day counters.
+export function weeklyRace(week: number) {
+  const rounds = [
+    ['won', 'Crown chase', 'Win a round'],
+    ['judged', 'Bench duty', 'Crown a winner'],
+    ['reaction_received', 'Crowd work', 'Get a reaction on a win'],
+  ] as const;
+  const [kind, title, criterion] = rounds[((Math.floor(week / 7) % 3) + 3) % 3];
+  return { kind, title, criterion, endsAt: (week + 7) * dayMs };
+}
+
 // A single absent day between visits is free. Count only days actually played.
 // A late delivery can extend either run or bridge the two.
 function extendRun(day: number, before?: PlayRun, after?: PlayRun) {

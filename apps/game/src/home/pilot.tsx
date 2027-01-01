@@ -12,6 +12,8 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { request } from '../client';
+import { defaultBotCount } from '@fimb/contracts/bots';
+import { canJudge } from './feed';
 import { paper, gold, ink } from '../card-motion';
 import { ShopScreen, ProfileBadge, ShopAvatar, CardBack } from '../shop';
 import { ActivityScreen } from '../activity/ActivityScreen';
@@ -337,6 +339,7 @@ function Standings({
   const [scope, select] = useState('friends');
   const scopes = [
     { id: 'friends', title: 'Friends' },
+    { id: 'weekly', title: 'Weekly cup' },
     { id: '', title: 'Global top 20 (anonymous)' },
     ...games.map((g) => ({ id: g.circleId, title: g.title })),
   ];
@@ -344,7 +347,7 @@ function Standings({
   return (
     <>
       <Text accessibilityRole="header" style={s.kicker}>
-        MONTHLY STANDINGS
+        {current === 'weekly' ? 'FRIENDS · WEEKLY CUP' : 'MONTHLY STANDINGS'}
       </Text>
       <Filters options={scopes} selected={current} select={select} />
       <RankingRows key={`${revision}/${current}`} token={token} current={current} />
@@ -378,26 +381,46 @@ function RankingRows({ token, current }: { token: string; current: string }) {
         <Text style={s.body}>Counting stars. Carry the one…</Text>
       ) : (
         <>
-          <Text style={s.label}>
-            {board.season} ·{' '}
-            {current === 'friends' ? 'Friends top 20' : current ? 'Group' : 'Season'}
-          </Text>
+          {board.race ? (
+            <View style={{ gap: 5 }}>
+              <Text style={s.h2}>{board.race.title}</Text>
+              <Text style={s.body}>
+                {board.race.criterion} for 1 point per round. A new event starts Monday at midnight
+                UTC.
+              </Text>
+              <Text style={s.label}>Week of {board.season} · Friends top 20</Text>
+            </View>
+          ) : (
+            <Text style={s.label}>
+              {board.season} ·{' '}
+              {current === 'friends' ? 'Friends top 20' : current ? 'Group' : 'Season'}
+            </Text>
+          )}
           {!board.entries.length && (
-            <Text style={s.body}>No scores this month yet. First place is wide open.</Text>
+            <Text style={s.body}>
+              No scores this {board.race ? 'week' : 'month'} yet. First place is wide open.
+            </Text>
           )}
           {board.entries.map((e, i) => (
             <Text
               key={[i, e.rank, e.score].join('/')}
               style={[s.body, e.mine && { fontWeight: '900' }]}
             >
-              #{e.rank} · {e.mine ? 'You' : (e.name ?? 'Player')} · {e.score} points
+              #{e.rank} · {e.mine ? 'You' : (e.name ?? 'Player')} · {e.score}{' '}
+              {e.score === 1 ? 'point' : 'points'}
             </Text>
           ))}
-          <Text style={s.body}>
-            How points work: +50 for a win, +15 for judging, and +5 when someone reacts to your card
-            (once per round). Answers stay private, and boards reset on the 1st of each month at
-            midnight UTC.
-          </Text>
+          {board.race ? (
+            <Text style={s.body}>
+              Ties share a place. Daily XP caps apply. Practice doesn’t count.
+            </Text>
+          ) : (
+            <Text style={s.body}>
+              How points work: +50 for a win, +15 for judging, and +5 when someone reacts to your
+              card (once per round). Answers stay private, and boards reset on the 1st of each month
+              at midnight UTC.
+            </Text>
+          )}
         </>
       )}
     </>
@@ -407,7 +430,7 @@ function RankingRows({ token, current }: { token: string; current: string }) {
 export function Matches(props: Props) {
   return <SessionMatches key={props.feed.profile.id} {...props} />;
 }
-function SessionMatches({ token, reduce, refresh }: Props) {
+function SessionMatches({ token, reduce, refresh, visit }: Props) {
   const refreshGroups = useRef(refresh);
   useEffect(() => {
     refreshGroups.current = refresh;
@@ -421,7 +444,7 @@ function SessionMatches({ token, reduce, refresh }: Props) {
   const [pending, setPending] = useState<string>();
   const busy = useRef(false);
   const send = useCallback(
-    async (command?: MatchingCommand, cursor?: string) => {
+    async (command?: MatchingCommand, cursor?: string, focus = false) => {
       if (busy.current) return;
       busy.current = true;
       setPending(
@@ -440,7 +463,10 @@ function SessionMatches({ token, reduce, refresh }: Props) {
         );
         setView(next);
         setReset(false);
-        if (
+        if (focus && cursor && next.games.some((g) => g.circleId === cursor)) {
+          setSelected(cursor);
+          setRepeat(undefined);
+        } else if (
           command?.kind === 'startBots' ||
           command?.kind === 'rematchBots' ||
           (cursor && cursor === next.solo?.circleId)
@@ -470,6 +496,39 @@ function SessionMatches({ token, reduce, refresh }: Props) {
     void send();
   }, [send]);
   const game = view?.games.find((g) => g.circleId === selected);
+  const waiting =
+    game &&
+    game.mode === 'quick' &&
+    !game.solo &&
+    game.inbox.seats.every(
+      (seat) => !canJudge(seat) && !['answer', 'choose'].includes(seat.turn.kind),
+    );
+  const watch =
+    waiting &&
+    view?.access === 'members' &&
+    view.queue === 'available' &&
+    !view.nextQuick &&
+    !feedback
+      ? game.inbox.seats[0].id
+      : undefined;
+  // Check only an open waiting round. A move, backgrounding or navigation
+  // must not leave an idle worker or an unbounded refresh loop.
+  useEffect(() => {
+    if (!watch || !selected) return;
+    const timers = [15000, 35000, 65000].map((ms) =>
+      setTimeout(() => {
+        if (AppState.currentState === 'active') void send(undefined, selected);
+      }, ms),
+    );
+    const cancel = () => timers.forEach(clearTimeout);
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') cancel();
+    });
+    return () => {
+      listener.remove();
+      cancel();
+    };
+  }, [send, watch, selected]);
   if (!view)
     return (
       <>
@@ -530,6 +589,53 @@ function SessionMatches({ token, reduce, refresh }: Props) {
         )}
       </Text>
       {!game.solo && <BotRoster names={game.bots} />}
+      {game.relief && (
+        <Text style={s.light}>
+          {game.relief === 'covering'
+            ? 'The original judge is away. Pick a winner within five minutes.'
+            : 'A stand-in has five minutes to pick the winner.'}
+        </Text>
+      )}
+      {view.nextQuick && view.nextQuick !== selected && (waiting || game.solo) && (
+        <Button
+          color={gold}
+          title="Next quick turn"
+          disabled={!!pending}
+          act={() => send(undefined, view.nextQuick, true)}
+        />
+      )}
+      {waiting && view.solo && !view.nextQuick && (
+        <>
+          <Text style={s.light}>
+            Your place is safe. Play a separate, unranked bot game while you wait.
+          </Text>
+          <Button
+            title={view.solo.circleId ? 'Resume bots while waiting' : 'Play bots while waiting'}
+            disabled={!!pending}
+            act={() =>
+              view.solo?.circleId
+                ? send(undefined, view.solo.circleId, true)
+                : send({ kind: 'startBots', botCount: defaultBotCount })
+            }
+          />
+        </>
+      )}
+      {game.solo && view.quick && !view.nextQuick && (
+        <Tool
+          label="Check quick play"
+          start
+          act={() => send(undefined, view.quick?.circleId, true)}
+          disabled={!!pending}
+        />
+      )}
+      {game.mode === 'party' && game.inbox.seats.some((seat) => seat.last) && visit && (
+        <Tool
+          label="Add a friend by code"
+          start
+          disabled={!!pending}
+          act={() => visit('social', game.circleId)}
+        />
+      )}
       {feedback && (
         <Text accessibilityLiveRegion="polite" style={s.light}>
           {feedback}

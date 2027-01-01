@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 export interface RewardChallenge {
   period: 'daily' | 'weekly';
@@ -16,6 +16,7 @@ export interface ProfileRewards {
   streak: { days: number; inGrace: boolean };
   challenges: RewardChallenge[];
   levelTitle: string;
+  recent?: { wins: number; results: number };
   stats: { answers: number; wins: number; verdicts: number; reactions: number; dailies: number };
   achievements: Ribbon[];
   upcoming: Ribbon[];
@@ -24,6 +25,7 @@ export interface ProfileRewards {
 }
 
 export interface SeasonRankings {
+  race?: { title: string; criterion: string };
   season: string;
   endsAt: number;
   entries: { rank: number; score: number; mine: boolean; name?: string }[];

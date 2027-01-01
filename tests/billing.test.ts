@@ -66,6 +66,8 @@ test('each provider requires explicit sandbox configuration and a bounded player
   );
   for (const invalid of [
     { BILLING_PLAYERS: '*' },
+    { BILLING_STRIPE_TAX: 'yes' },
+    { BILLING_STRIPE_TAX: 'exclusive', BILLING_STRIPE_CLUB: 'price_club' },
     { BILLING_PLAYERS: Array(33).fill(randomUUID()).join(',') },
     { BILLING_KEY: 'short' },
     { BILLING_APPLE: 'sandbox' },
@@ -220,7 +222,7 @@ function checkoutFixture(extra?: 'supporter' | 'souvenir') {
     });
     return { body, headers: { 'Stripe-Signature': signature } };
   }
-  return { store, session, price, charge, account, event };
+  return { store, session, price, charge, account, event, client };
 }
 
 test('Stripe refuses live settings, unrelated accounts, altered payments and old signatures', async () => {
@@ -705,4 +707,52 @@ test('Stripe ignores standalone service invoices, other apps and unsettled sessi
     null,
   );
   assert.equal(await send('checkout.session.async_payment_succeeded', session), session.id);
+});
+
+test('one-time Stripe Tax reconciles exclusive tax, restores, disputes and refunds against the gross charge', async (t) => {
+  const { client, store: prior, price, session, charge } = checkoutFixture('supporter');
+  const store = stripeStore({ ...config, supporter: price.id, automaticTax: true }, client);
+  const binding = randomUUID();
+  assert.ok(store.checkout);
+  await assert.rejects(store.checkout(binding, 'supporter'));
+  Object.assign(price, { tax_behavior: 'exclusive' });
+  const create = t.mock.method(client.checkout.sessions, 'create');
+  const { reference } = await store.checkout(binding, 'supporter');
+  const [params] = create.mock.calls[0].arguments;
+  assert.ok(params);
+  assert.deepEqual(params.automatic_tax, { enabled: true });
+  assert.equal(params.billing_address_collection, 'required');
+  const line = session.line_items.data[0];
+  const base = price.unit_amount;
+  const details = { amount_tax: 35, amount_discount: 0, amount_shipping: 0 };
+  const automatic = { enabled: true, status: 'complete' };
+  Object.assign(session, {
+    automatic_tax: automatic,
+    amount_subtotal: base,
+    total_details: details,
+    amount_total: base + 35,
+  });
+  Object.assign(line, {
+    amount_subtotal: base,
+    amount_tax: 35,
+    amount_discount: 0,
+    amount_total: base + 35,
+  });
+  const lookup = () => store.lookup({ reference, subscription: false });
+  await assert.rejects(lookup());
+  charge.amount_captured = session.payment_intent.amount_received = base + 35;
+  assert.equal((await lookup())?.binding, binding);
+  assert.equal((await prior.lookup({ reference, subscription: false }))?.binding, binding);
+  automatic.status = 'failed';
+  await assert.rejects(lookup());
+  automatic.status = 'complete';
+  details.amount_tax++;
+  await assert.rejects(lookup());
+  details.amount_tax--;
+  charge.disputed = true;
+  assert.ok((await lookup())?.refunded);
+  charge.disputed = false;
+  charge.amount_refunded = base + 35;
+  charge.refunded = true;
+  assert.ok((await lookup())?.refunded);
 });

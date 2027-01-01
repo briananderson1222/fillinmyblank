@@ -456,6 +456,7 @@ export function Dashboard({
         wallet: {
           balance: shop.balance,
           giftDay: shop.gift && !shop.gift.claimed ? shop.gift.day : undefined,
+          burstDay: shop.gift?.claimed ? shop.gift.day : undefined,
           pieces: shop.owned,
         },
       });
@@ -643,7 +644,7 @@ export function Dashboard({
               seat={seat}
               ready={game.inbox.seats.length >= 3}
               players={game.inbox.seats.length}
-              burst={winBurst(feed.profile.frame, wallet?.pieces)}
+              burst={winBurst(feed.profile.frame, wallet?.pieces, wallet?.burstDay)}
               stars={game.inbox.stars}
               reduce={reduce}
               draft={{
@@ -700,6 +701,15 @@ export function Dashboard({
                       allow: !game.inbox.sharingStyle,
                     })
                   }
+                />
+              )}
+              {game.mode === 'friends' && seat.last && seat.turn.kind !== 'judge' && (
+                <Tool
+                  label="Add a friend by code"
+                  symbol="person.badge.plus"
+                  fallback="+"
+                  disabled={busy}
+                  act={() => navigate('social', game.circleId)}
                 />
               )}
               {feed.pilot && seat.last && (

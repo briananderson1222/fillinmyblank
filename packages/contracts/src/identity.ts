@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { nickname } from './social.ts';
 
 export const provider = z.enum(['apple', 'google', 'email']);
