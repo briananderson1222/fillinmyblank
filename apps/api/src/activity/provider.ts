@@ -10,12 +10,16 @@ const recap = {
 };
 const activity = { screen: 'activity' };
 
-export function provider(config: PushConfig, settings: PushSettings, transport: Transport) {
+export function provider(
+  config: PushConfig,
+  settings: PushSettings,
+  transport: Transport,
+  androidOnly = false,
+) {
   const apple = settings.APNS_PROVIDER_TOKEN;
   const google = settings.FCM_ACCESS_TOKEN;
   if (
-    !apple ||
-    !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(apple) ||
+    (!androidOnly && (!apple || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(apple))) ||
     !google ||
     !/^[A-Za-z0-9_.~+/=-]{16,4096}$/.test(google) ||
     google === apple
@@ -33,6 +37,7 @@ export function provider(config: PushConfig, settings: PushSettings, transport: 
   ): Promise<Outcome> {
     check();
     const ios = platform === 'ios';
+    if (ios && androidOnly) throw new Error('Android delivery only');
     const apns =
       config.mode === 'direct-production' ? 'api.push.apple.com' : 'api.sandbox.push.apple.com';
     const url = ios
