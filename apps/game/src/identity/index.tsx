@@ -6,6 +6,7 @@ import { MissingRoute, request } from '../client';
 import { Button, s } from '../home/play';
 import type { useSession } from '../home/use-session';
 import { InlineAction } from '../social/InlineAction';
+import { DemoConnections } from './Demo';
 import { Email } from './Email';
 import { Apple } from './Apple';
 import { Google } from './ProviderButton';
@@ -271,7 +272,9 @@ export function Connections({ session }: Props) {
   const methods = connected(session);
   const view = session.guest?.view;
   const pilot = view && 'games' in view && !!view.pilot;
-  const { providers, retry, loading } = useProviders(!!pilot);
+  const { providers, retry, loading } = useProviders(!!pilot && !session.demo);
+  if (session.demo)
+    return <DemoConnections session={session} methods={methods} current={provider} />;
   if (!pilot) return null;
   const available = providers.filter((p) => !methods.includes(p));
   const usable = methods.filter((p) => providers.includes(p));

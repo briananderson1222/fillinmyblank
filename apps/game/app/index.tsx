@@ -148,6 +148,12 @@ export default function Home() {
     const setupBar = welcome && !intro && (!pending || step === 'recover');
     return (
       <SafeAreaView style={s.screen}>
+        {session.demo && (
+          <View style={s.actionRow}>
+            <Text style={s.light}>Demo · fictional players</Text>
+            <Tool label="Exit demo" color={mint} disabled={busy} act={session.exitDemo} />
+          </View>
+        )}
         <StatusBar barStyle="light-content" />
         <View style={{ flex: 1 }}>
           {division.observer}
@@ -426,7 +432,12 @@ export default function Home() {
           {intro && !busy && <UsageNotice />}
           {intro ? (
             <View style={s.actionRow}>
-              <Guide reduce={reduce} recover={() => changeStep('recover')} busy={busy} />
+              <Guide
+                reduce={reduce}
+                demo={Platform.OS !== 'web' && session.initialized ? session.startDemo : undefined}
+                recover={() => changeStep('recover')}
+                busy={busy}
+              />
               <PrivacyLink compact />
             </View>
           ) : (

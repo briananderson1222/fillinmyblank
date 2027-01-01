@@ -110,3 +110,4 @@ export * from './diagnostics.ts';
 export * from './identity.ts';
 export type { RewardedClaim, RewardedStatus } from './ads.ts';
 export * from './game-services.ts';
+export * from './review.ts';

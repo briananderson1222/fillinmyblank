@@ -1,3 +1,4 @@
+import { demoGuest, demoPlayer, demoRoute, demoToken, saveDemo } from './review';
 import type { HomeFeed, Inbox, Move, Session } from '@fimb/contracts';
 import { feedback } from './feedback';
 import * as SecureStore from 'expo-secure-store';
@@ -8,11 +9,14 @@ import { report } from './diagnostics';
 const key = 'fimb.guest.v1';
 const practiceKey = 'fimb.practice.v1';
 export const readGuest = (practice = false) => {
+  if (demoPlayer()) return Promise.resolve(demoGuest(practice) ?? null);
   const slot = practice ? practiceKey : key;
   if (Platform.OS !== 'web') return SecureStore.getItemAsync(slot);
   return practice ? sessionStorage.getItem(slot) : readPlayer(slot);
 };
 export async function saveGuest(token: string | null, practice = false, previous?: string) {
+  if (demoToken(token ?? undefined) || demoToken(previous) || demoPlayer())
+    return saveDemo(token, practice);
   const slot = practice ? practiceKey : key;
   if (Platform.OS === 'web') {
     if (!practice) return savePlayer(slot, token, previous);
@@ -48,9 +52,11 @@ export async function request<T>(
         : 'Couldn’t confirm that went through. Check your connection and refresh before trying again.',
     );
   try {
-    const response = await fetch(`${origin}/v1/${path}`, {
+    const route = demoRoute(path, token);
+    const response = await fetch(`${origin}/v1/${route.path}`, {
       method,
-      ...(path.startsWith('identity') ||
+      ...(route.path.startsWith('review/') ||
+      path.startsWith('identity') ||
       path.startsWith('game-services') ||
       path === 'admin/handoff'
         ? {
@@ -61,7 +67,7 @@ export async function request<T>(
         : {}),
       signal: controller.signal,
       headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(route.token ? { Authorization: `Bearer ${route.token}` } : {}),
         ...(payload ? { 'Content-Type': 'application/json' } : {}),
       },
       body: payload ? JSON.stringify(payload) : undefined,
@@ -87,6 +93,14 @@ export async function request<T>(
       throw new Error(message);
     }
     if (response.status === 204) return undefined as T;
+    if (
+      route.path.startsWith('review/') &&
+      ['review/start', 'review/sessions', 'review/account'].includes(route.path)
+    ) {
+      const value = await response.json();
+      if (typeof value?.token !== 'string' || !value.token) throw unavailable();
+      return { token: 'demo.' + value.token } as T;
+    }
     return await response.json().catch(() => {
       throw unavailable();
     });
@@ -99,7 +113,7 @@ export const enter = (name: string, invite?: string) =>
 export const joinGroup = (token: string, invite: string) =>
   request<unknown>('groups/join', token, { invite });
 export const practice = (botCount: number) =>
-  request<Session>('sessions', undefined, { name: 'Player', practice: true, botCount });
+  request<Session>('sessions', demoPlayer(), { name: 'Player', practice: true, botCount });
 export const load = (token: string) => request<Inbox>('inbox', token);
 export const homePage = (token: string, cursor?: string) =>
   request<HomeFeed>(cursor ? `home?cursor=${encodeURIComponent(cursor)}` : 'home', token);

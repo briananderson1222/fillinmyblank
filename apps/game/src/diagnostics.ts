@@ -2,12 +2,13 @@ import type { Diagnostic } from '@fimb/contracts';
 import { Platform } from 'react-native';
 import { nativeBuildVersion } from 'expo-application';
 import { preferences } from './feedback/preferences';
+import { demoPlayer } from './review';
 import { origin } from './origin';
 
 const sent = new Set<Diagnostic['kind']>();
 // Once per launch per signal. No player token, persistent queue, replay or retry.
 export function report(kind: Diagnostic['kind']) {
-  if (!preferences().diagnostics || sent.has(kind)) return;
+  if (demoPlayer() || !preferences().diagnostics || sent.has(kind)) return;
   sent.add(kind);
   try {
     const controller = new AbortController();
