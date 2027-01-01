@@ -122,7 +122,12 @@ export default function Home() {
   const brand = (
     <Text
       accessibilityRole="header"
-      style={[s.logo, { marginVertical: intro ? 0 : 4, fontSize: split ? 31 : 24 }]}
+      style={[
+        s.logo,
+        { marginVertical: intro ? 0 : 4, fontSize: split ? 31 : 24 },
+        // Reserve the Slab line while the browser is displaying its fallback.
+        Platform.OS === 'web' && { minHeight: split ? 42 : 33 },
+      ]}
     >
       FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
     </Text>
@@ -309,7 +314,13 @@ export default function Home() {
                 <Sample reduce={reduce} />
               </View>
             )}
-            <View style={{ gap: 12, flex: split ? 1 : undefined }}>
+            <View
+              style={[
+                { gap: 12, flex: split ? 1 : undefined },
+                // Keep the wordmark on one line at the split layout's narrowest width.
+                split && Platform.OS === 'web' && { minWidth: 315 },
+              ]}
+            >
               {intro && (
                 <>
                   <View style={{ gap: 4, marginBottom: 4 }}>
