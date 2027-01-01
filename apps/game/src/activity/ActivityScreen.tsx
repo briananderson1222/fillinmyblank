@@ -230,7 +230,9 @@ function Panel({ token, request, onOpen }: Props) {
           <Text style={s.body}>
             {offer
               ? 'Save your choices, then enable alerts for 28 days. You’ll get up to 4 a day, with no names or cards.'
-              : 'Pick what you want to hear about here. You can turn on push alerts in the iOS or Android app.'}
+              : feed?.push
+                ? 'Save your choices here. Enable alerts in a supported version of the mobile app.'
+                : 'Choose what appears in Activity. Push alerts aren’t available here yet.'}
           </Text>
           {(
             [

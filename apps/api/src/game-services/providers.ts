@@ -99,7 +99,10 @@ export function games(settings: GameSettings, clock: () => number, transport: Tr
           },
         );
         if (typeof player_id !== 'string' || !/^[!-~]{1,256}$/.test(player_id)) throw denied();
-        return { subject: await hash(JSON.stringify([proof.provider, app, player_id])) };
+        return {
+          subject: await hash(JSON.stringify([proof.provider, app, player_id])),
+          playerId: player_id,
+        };
       }
       const { teamPlayerID, timestamp, salt, signature } = proof;
       const now = clock();
@@ -120,6 +123,7 @@ export function games(settings: GameSettings, clock: () => number, transport: Tr
         throw denied();
       return {
         subject: await hash(JSON.stringify([proof.provider, bundle, teamPlayerID])),
+        playerId: teamPlayerID,
         replay: { digest: await hash(bytes.toString('base64')), expires },
       };
     } catch {

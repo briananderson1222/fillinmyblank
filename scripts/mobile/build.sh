@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd -P)
 dest="$root/.local/mobile"
 scripts="$root/scripts/mobile"
 case "${1:-}" in

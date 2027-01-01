@@ -1,4 +1,10 @@
-import { gameProof, type GameProvider, type GameServices } from '@fimb/contracts';
+import { profileRewards, type RewardTotals } from '@fimb/engine';
+import {
+  gameProof,
+  type GameAchievements,
+  type GameProvider,
+  type GameServices,
+} from '@fimb/contracts';
 import { Hono } from 'hono';
 import type { Pool, PoolClient } from 'pg';
 import type { Transport } from '../identity/providers.ts';
@@ -40,7 +46,7 @@ export function gameServices(
     const { linked } = await account(pool, await sessionDigest(c));
     return c.json({ enabled: providers.enabled(), linked } satisfies GameServices);
   });
-  for (const action of ['link', 'unlink']) {
+  for (const action of ['link', 'unlink', 'achievements']) {
     app.post(`/${action}`, async (c) => {
       const digest = await sessionDigest(c);
       const input = gameProof.safeParse(await json(c));
@@ -49,9 +55,10 @@ export function gameServices(
       const { id } = await account(pool, digest);
       // No database locks while waiting on Google. Check the session again after
       // serializing with sign-in changes, deletion and other gaming connections.
-      const { subject, replay } = await providers.check(input.data);
+      const { subject, replay, playerId } = await providers.check(input.data);
       const tx = await pool.connect();
       let changed = false;
+      let earned: string[] | undefined;
       try {
         await tx.query('BEGIN');
         await tx.query('SELECT FROM players WHERE id=$1 FOR NO KEY UPDATE', [id]);
@@ -72,13 +79,28 @@ export function gameServices(
           );
           if (!result.rowCount) throw denied();
         }
-        const result = await tx.query(
-          action === 'link'
-            ? 'INSERT INTO game_identities(player,provider,subject) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING'
-            : 'DELETE FROM game_identities WHERE player=$1 AND provider=$2 AND subject=$3',
-          [id, provider, subject],
-        );
-        changed = !!result.rowCount;
+        if (action === 'achievements') {
+          // Read only this linked identity's settled rewards. Never accept
+          // progress, platform IDs or an unlock request from the client.
+          const { rows } = await tx.query<{ totals: RewardTotals | null }>(
+            `SELECT p.totals FROM game_identities g
+             LEFT JOIN progression_profiles p ON p.player_id=g.player::text
+             WHERE g.player=$1 AND g.provider=$2 AND g.subject=$3`,
+            [id, provider, subject],
+          );
+          if (rows.length) {
+            changed = true;
+            earned = profileRewards(now, rows[0].totals ?? undefined).achievements.map((r) => r.id);
+          }
+        } else {
+          const result = await tx.query(
+            action === 'link'
+              ? 'INSERT INTO game_identities(player,provider,subject) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING'
+              : 'DELETE FROM game_identities WHERE player=$1 AND provider=$2 AND subject=$3',
+            [id, provider, subject],
+          );
+          changed = !!result.rowCount;
+        }
         // Consume valid signatures even if another account already owns the link.
         await tx.query('COMMIT');
       } catch (error) {
@@ -94,6 +116,7 @@ export function gameServices(
             ? 'Already connected. Disconnect the existing link first.'
             : 'Verify with the gaming profile you originally connected.',
         );
+      if (earned) return c.json({ provider, playerId, earned } satisfies GameAchievements);
       return c.body(null, 204);
     });
   }

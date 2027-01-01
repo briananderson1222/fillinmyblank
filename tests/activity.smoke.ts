@@ -60,6 +60,7 @@ test('activity and notification settings on a narrow screen', async (t) => {
   await page.getByText('Open game →').click({ timeout: 5000 });
   await expect(page).toHaveTitle('group');
   await page.getByText('Notification settings').click();
+  await expect(page.getByText(/Push alerts aren’t available here yet/)).toBeVisible();
   const reminders = page.getByRole('switch', { name: 'Nudge me after 2 hours' });
   const turns = page.getByRole('switch', { name: 'New blanks to answer or judge' });
   const results = page.getByRole('switch', { name: 'Results for rounds I played' });

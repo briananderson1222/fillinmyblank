@@ -17,3 +17,9 @@ export const gameProof = z.discriminatedUnion('provider', [
 export type GameProof = z.infer<typeof gameProof>;
 export type GameProvider = GameProof['provider'];
 export type GameServices = { enabled: GameProvider[]; linked: GameProvider[] };
+
+export type GameAchievements = {
+  provider: GameProvider;
+  playerId: string;
+  earned: string[];
+};

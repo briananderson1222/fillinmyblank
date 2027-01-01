@@ -5,6 +5,25 @@ public final class GameCenterModule: Module {
   public func definition() -> ModuleDefinition {
     Name("FimbGameServices")
 
+    AsyncFunction("reportAchievements") { (expected: String, ids: [String], promise: Promise) in
+      let player = GKLocalPlayer.local
+      func fail() {
+        promise.reject("ERR_ACHIEVEMENTS", "Couldn’t sync Game Center achievements.")
+      }
+      guard player.isAuthenticated, player.scopedIDsArePersistent(), player.teamPlayerID == expected,
+            !ids.isEmpty, ids.count <= 9 else { return fail() }
+      let achievements = ids.map { id in
+        let award = GKAchievement(identifier: id, player: player)
+        award.percentComplete = 100
+        award.showsCompletionBanner = true
+        return award
+      }
+      GKAchievement.report(achievements) { error in
+        if error != nil { return fail() }
+        promise.resolve(true)
+      }
+    }.runOnQueue(.main)
+
     AsyncFunction("proof") { (promise: Promise) in
       let player = GKLocalPlayer.local
       func fail() {
