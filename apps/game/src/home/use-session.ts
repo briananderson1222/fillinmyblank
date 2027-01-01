@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { demoToken, demoPlayer } from '../review';
+import { demoToken, demoPlayer, reviewUsername } from '../review';
 import { linkedSlot } from '../identity/web-session';
 import { useAdmin } from '../identity/use-admin';
 import { resumeRedirect } from '../identity/redirect';
@@ -7,7 +7,8 @@ import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
 import type {
   Challenge,
-  DemoProof,
+  ReviewerLogin,
+  ReviewerErase,
   IdentityFinish,
   IdentityStart,
   DeleteProfile,
@@ -17,6 +18,7 @@ import type {
 import {
   enter,
   Expired,
+  expiredMessage,
   homePage,
   joinGroup,
   load,
@@ -95,7 +97,8 @@ export function useSession(onInvite: (code: string) => void) {
   const fail = useCallback(
     async (error: unknown) => {
       if (error instanceof Expired) {
-        const solo = !!current.current?.solo;
+        // Another reviewer signing in invalidates both this profile and its practice seat.
+        const solo = !!current.current?.solo && !demoPlayer();
         await clearGuest(solo);
         // An expired practice session must not strand the underlying guest.
         const token = solo && (await readGuest());
@@ -110,9 +113,7 @@ export function useSession(onInvite: (code: string) => void) {
     () =>
       onExpired((token) => {
         if (current.current?.token === token && !exclusive.current && !moves.current.size)
-          void fail(
-            new Expired('You’ve been signed out. Sign in or use a recovery code to continue.'),
-          );
+          void fail(new Expired(expiredMessage(token)));
       }),
     [fail],
   );
@@ -259,7 +260,13 @@ export function useSession(onInvite: (code: string) => void) {
     }, 'practice');
   const remove = (practice: boolean) =>
     run(async () => {
-      if (!guest || guest.solo !== practice || guest.token !== current.current?.token) return;
+      if (
+        !guest ||
+        guest.solo !== practice ||
+        guest.token !== current.current?.token ||
+        (!practice && demoToken(guest.token))
+      )
+        return;
       const body: DeleteProfile = { confirm: practice ? 'DELETE PRACTICE' : 'DELETE' };
       try {
         await request('profile', guest.token, body, 'DELETE');
@@ -277,7 +284,7 @@ export function useSession(onInvite: (code: string) => void) {
     signup?: { createIfMissing: true; invite?: string },
   ) =>
     run(async () => {
-      if (guest?.solo || guest?.token !== current.current?.token) return;
+      if (demoPlayer() || guest?.solo || guest?.token !== current.current?.token) return;
       const controller = new AbortController();
       authorization.current = controller;
       const timer = setTimeout(() => controller.abort(), 300000);
@@ -352,21 +359,23 @@ export function useSession(onInvite: (code: string) => void) {
     rulesPlayer,
     setRulesPlayer,
     demo: demoToken(guest?.token),
-    startDemo: (key: string) =>
+    startDemo: (password: string) =>
       run(async () => {
+        const username = reviewUsername(Platform.OS);
         if (
           current.current ||
-          Platform.OS === 'web' ||
+          !username ||
           !initialized ||
           (await readGuest()) ||
           (await readGuest(true))
         )
           return;
-        const result = await request<Session>('review/start', undefined, { key });
+        const login: ReviewerLogin = { username, password };
+        const result = await request<Session>('review/start', undefined, login);
         await saveGuest(result.token);
         await restore(true, []);
       }, 'demo'),
-    demoAccount: (proof: DemoProof) =>
+    eraseReview: (password: string) =>
       run(async () => {
         if (
           !guest ||
@@ -375,22 +384,20 @@ export function useSession(onInvite: (code: string) => void) {
           guest.token !== current.current?.token
         )
           return;
-        const result = await request<Session | undefined>('account', guest.token, proof);
-        if (!result) {
-          await clearGuest(false);
-          setDeleted(true);
-          return;
-        }
-        await saveGuest(result.token, false, guest.token);
-        await restore(true, []);
-      }, 'demo-account'),
+        const proof: ReviewerErase = { password, confirm: 'DELETE' };
+        await request<void>('account', guest.token, proof);
+        await clearGuest(false);
+        setDeleted(true);
+      }, 'delete'),
     exitDemo: () =>
       run(async () => {
-        if (!guest || !demoToken(guest.token) || guest.token !== current.current?.token) return;
+        const player = demoPlayer();
+        if (!player || !guest || !demoToken(guest.token) || guest.token !== current.current?.token)
+          return;
         try {
-          await request('exit', guest.token, {});
+          await request('exit', player, {});
         } catch {
-          /* A disconnected demo still leaves this device. */
+          /* Even when offline, discard both review sessions on this device. */
         }
         await clearGuest(false);
       }, 'exit-demo'),
@@ -425,7 +432,7 @@ export function useSession(onInvite: (code: string) => void) {
       sent: (challenge: Challenge) => void,
     ) =>
       run(async () => {
-        if (guest?.solo || guest?.token !== current.current?.token) return;
+        if (demoPlayer() || guest?.solo || guest?.token !== current.current?.token) return;
         const platform =
           Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
         const start: IdentityStart = { provider: 'email', email, intent, platform };
@@ -438,7 +445,7 @@ export function useSession(onInvite: (code: string) => void) {
       returnOnly?: boolean,
     ) =>
       run(async () => {
-        if (guest?.solo || guest?.token !== current.current?.token) return;
+        if (demoPlayer() || guest?.solo || guest?.token !== current.current?.token) return;
         const { state, verifier } = challenge;
         await finish(
           {

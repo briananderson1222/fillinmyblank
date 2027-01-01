@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { InlineAction } from './InlineAction';
 import { gameOrigin } from './game-origin';
-import { DemoKey } from '../identity/Demo';
+import { ReviewPassword } from '../identity/Demo';
 import { Email } from '../identity/Email';
 import { connected, labels, linked, Pending } from '../identity';
 import { paper } from '../card-motion';
@@ -60,15 +60,24 @@ export function DeleteAccount({
         <Text accessibilityRole="header" style={s.h2}>
           Delete {name}’s account?
         </Text>
-        <Text style={s.body}>
-          This permanently deletes your profile, friendships, group memberships, Daily Blank
-          entries, activity and rewards, including your Laugh Coins and badges. All active sessions
-          and recovery codes will stop working.
-        </Text>
-        <Text style={s.body}>
-          Friends can still finish rounds already in progress (your cards stay anonymous), and
-          aggregate results or purchase records may remain. This can’t be undone.
-        </Text>
+        {session.demo ? (
+          <Text style={s.body}>
+            This permanently deletes the shared review profile, games and rewards for everyone using
+            this account. Personal accounts are unaffected.
+          </Text>
+        ) : (
+          <>
+            <Text style={s.body}>
+              This permanently deletes your profile, friendships, group memberships, Daily Blank
+              entries, activity and rewards, including your Laugh Coins and badges. All active
+              sessions and recovery codes will stop working.
+            </Text>
+            <Text style={s.body}>
+              Friends can still finish rounds already in progress (your cards stay anonymous), and
+              aggregate results or purchase records may remain. This can’t be undone.
+            </Text>
+          </>
+        )}
         {provider && !session.demo && (
           <Text style={s.body}>
             Verify with {labels[provider]} to remove all connected sign-ins and delete your profile.
@@ -85,15 +94,9 @@ export function DeleteAccount({
           autoCapitalize="characters"
         />
         <InlineAction title="Keep my account" act={cancel} disabled={session.busy} />
-        {session.demo && provider ? (
+        {session.demo ? (
           confirmation === 'DELETE' && (
-            <DemoKey
-              erase
-              busy={session.busy}
-              submit={(key) =>
-                session.demoAccount({ key, provider, intent: 'erase', confirm: 'DELETE' })
-              }
-            />
+            <ReviewPassword erase busy={session.busy} submit={session.eraseReview} />
           )
         ) : provider === 'email' ? (
           confirmation === 'DELETE' && <Email session={session} intent="erase" />

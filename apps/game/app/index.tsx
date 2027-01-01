@@ -151,8 +151,8 @@ export default function Home() {
       <SafeAreaView style={s.screen}>
         {session.demo && (
           <View style={s.actionRow}>
-            <Text style={s.light}>Demo · fictional players</Text>
-            <Tool label="Exit demo" color={mint} disabled={busy} act={session.exitDemo} />
+            <Text style={s.light}>Shared review</Text>
+            <Tool label="Sign out" color={mint} disabled={busy} act={session.exitDemo} />
           </View>
         )}
         <StatusBar barStyle="light-content" />
@@ -192,7 +192,7 @@ export default function Home() {
                 }
               >
                 {!header && !setupBar && !box?.practice && !division.margin && !split && brand}
-                {!deleting && pending !== undefined && (
+                {!session.demo && !deleting && pending !== undefined && (
                   <View style={[s.seat, { backgroundColor: paper }]}>
                     <Text accessibilityRole="header" style={s.h2}>
                       {pending ? 'You’re invited!' : 'That invite link didn’t work'}
@@ -276,7 +276,7 @@ export default function Home() {
       >
         <Dashboard
           key={view.profile.id}
-          link={link}
+          link={session.demo ? undefined : link}
           consume={consume}
           resumeMatching={matchingGuest === view.profile.id}
           setMatchingGuest={setMatchingGuest}

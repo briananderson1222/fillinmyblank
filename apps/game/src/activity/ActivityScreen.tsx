@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { enablePush, forgetPush, supportsPush } from './push';
 import { Crown } from '../crown';
+import { demoToken } from '../review';
 import { Button } from '../home/play';
 import { InlineAction } from '../social/InlineAction';
 import { gold, ink, mint, paper } from '../card-motion';
@@ -99,7 +100,7 @@ function Panel({ token, request, onOpen }: Props) {
   const [draft, setDraft] = useState<NotificationPreferences>();
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(true);
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const zone = demoToken(token) ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   useEffect(() => {
     let active = true;
     setBusy(true);
@@ -107,7 +108,7 @@ function Panel({ token, request, onOpen }: Props) {
     request<ActivityFeed>('activity', token)
       .then((data) => {
         if (!active) return;
-        setFeed(data);
+        setFeed(demoToken(token) ? { ...data, push: undefined } : data);
         setDraft(
           data.preferences.revision ? data.preferences : { ...data.preferences, timeZone: zone },
         );
@@ -166,7 +167,7 @@ function Panel({ token, request, onOpen }: Props) {
       );
       if (!mounted.current) return;
       const off = !alertsOn(saved);
-      if (off) await forgetPush().catch(() => {});
+      if (off && !demoToken(token)) await forgetPush().catch(() => {});
       setFeed(
         (f) =>
           f && {
