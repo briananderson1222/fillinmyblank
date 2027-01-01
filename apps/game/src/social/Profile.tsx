@@ -235,8 +235,8 @@ function Account({
         )}
       </View>
       <Connections key={token} session={session} />
-      {linked(session) && <GameConnections token={token} busy={session.busy} />}
-      {!linked(session) && <Recovery session={session} token={token} />}
+      {!session.demo && linked(session) && <GameConnections token={token} busy={session.busy} />}
+      {!session.demo && !linked(session) && <Recovery session={session} token={token} />}
       {supportRef && (
         <View style={styles.form}>
           <Text style={styles.summary}>Support reference</Text>

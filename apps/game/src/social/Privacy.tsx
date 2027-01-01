@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { InlineAction } from './InlineAction';
 import { gameOrigin } from './game-origin';
+import { DemoKey } from '../identity/Demo';
 import { Email } from '../identity/Email';
 import { connected, labels, linked, Pending } from '../identity';
 import { paper } from '../card-motion';
@@ -68,7 +69,7 @@ export function DeleteAccount({
           Friends can still finish rounds already in progress (your cards stay anonymous), and
           aggregate results or purchase records may remain. This can’t be undone.
         </Text>
-        {provider && (
+        {provider && !session.demo && (
           <Text style={s.body}>
             Verify with {labels[provider]} to remove all connected sign-ins and delete your profile.
           </Text>
@@ -84,7 +85,17 @@ export function DeleteAccount({
           autoCapitalize="characters"
         />
         <InlineAction title="Keep my account" act={cancel} disabled={session.busy} />
-        {provider === 'email' ? (
+        {session.demo && provider ? (
+          confirmation === 'DELETE' && (
+            <DemoKey
+              erase
+              busy={session.busy}
+              submit={(key) =>
+                session.demoAccount({ key, provider, intent: 'erase', confirm: 'DELETE' })
+              }
+            />
+          )
+        ) : provider === 'email' ? (
           confirmation === 'DELETE' && <Email session={session} intent="erase" />
         ) : (
           <Button

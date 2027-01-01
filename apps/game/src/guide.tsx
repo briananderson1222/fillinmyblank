@@ -1,3 +1,5 @@
+import { DemoKey } from './identity/Demo';
+import { demoPlayer } from './review';
 import { actionTarget } from './action-target';
 import { available, enabled, subscribe, toggleUsage } from './usage';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -98,15 +100,17 @@ export function FeedbackSettings() {
 }
 
 export function Guide({
+  demo,
   recover,
   busy,
   reduce,
 }: {
   reduce: boolean;
+  demo?: (key: string) => void;
   recover?: () => void;
   busy?: boolean;
 }) {
-  const [panel, show] = useState<'guide' | 'settings' | 'rating'>();
+  const [panel, show] = useState<'demo' | 'guide' | 'settings' | 'rating'>();
   // Handle Escape even while the web modal is being presented.
   useEffect(() => {
     if (!panel || Platform.OS !== 'web') return;
@@ -155,22 +159,46 @@ export function Guide({
             >
               <View style={s.bar}>
                 <Text accessibilityRole="header" style={s.title}>
-                  {panel === 'rating' ? 'Feedback' : settings ? 'Settings' : 'How to play'}
+                  {panel === 'demo'
+                    ? 'Store review'
+                    : panel === 'rating'
+                      ? 'Feedback'
+                      : settings
+                        ? 'Settings'
+                        : 'How to play'}
                 </Text>
                 <Tool label="Done" color="#11544c" act={close} />
               </View>
               <ScrollView key={panel} contentContainerStyle={{ paddingBottom: 16 }}>
-                {panel === 'rating' ? (
+                {panel === 'demo' && demo ? (
+                  <DemoKey
+                    busy={!!busy}
+                    submit={(key) => {
+                      close();
+                      demo(key);
+                    }}
+                  />
+                ) : panel === 'rating' ? (
                   <RatingForm back={() => show('settings')} />
                 ) : settings ? (
                   <>
                     <FeedbackSettings />
-                    <Tool
-                      label="Give feedback"
-                      symbol="bubble.left"
-                      color="#11544c"
-                      act={() => show('rating')}
-                    />
+                    {!demoPlayer() && (
+                      <Tool
+                        label="Give feedback"
+                        symbol="bubble.left"
+                        color="#11544c"
+                        act={() => show('rating')}
+                      />
+                    )}
+                    {demo && (
+                      <Tool
+                        label="Store review"
+                        color={ink}
+                        act={() => show('demo')}
+                        disabled={busy}
+                      />
+                    )}
                     {recover && (
                       <Tool
                         label="Recover guest profile"

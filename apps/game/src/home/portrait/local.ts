@@ -1,3 +1,4 @@
+import { demoPlayer } from '../../review';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { ImageManipulatorContext } from 'expo-image-manipulator';
 import { edge, jpeg, maxBytes, slot, type Picture } from './crop';
@@ -18,13 +19,20 @@ function clearTemporary() {
 }
 
 // App-private, purgeable and excluded from backups. One record for the current seat.
+let demoPhoto: string | undefined;
 export function read() {
+  if (demoPlayer()) return demoPhoto ?? null;
   clearTemporary();
   const file = new File(Paths.cache, slot);
   return file.exists && file.size < 70_000 ? file.textSync() : null;
 }
 
 export function write(value?: string) {
+  if (demoPlayer()) {
+    demoPhoto = value;
+    clearTemporary();
+    return;
+  }
   const file = new File(Paths.cache, slot);
   if (value) file.writeSync(value);
   else {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { demoToken, demoPlayer } from '../review';
 import { linkedSlot } from '../identity/web-session';
 import { useAdmin } from '../identity/use-admin';
 import { resumeRedirect } from '../identity/redirect';
@@ -6,6 +7,7 @@ import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
 import type {
   Challenge,
+  DemoProof,
   IdentityFinish,
   IdentityStart,
   DeleteProfile,
@@ -81,7 +83,7 @@ export function useSession(onInvite: (code: string) => void) {
       if (!solo) forgetPortrait();
       await saveGuest(null, solo, previous);
       if (!solo) setSaveSeat(undefined);
-      if (!solo) await forgetPush().catch(() => {});
+      if (!solo && !demoToken(previous)) await forgetPush().catch(() => {});
     },
     [cache, publish],
   );
@@ -322,6 +324,7 @@ export function useSession(onInvite: (code: string) => void) {
       publish({ ...guest, view });
       if (
         move.kind === 'play' &&
+        !demoToken(token) &&
         view.pilot &&
         !view.profile.provider &&
         view.games.some((g) => g.circleId === circleId && g.mode === 'friends')
@@ -339,6 +342,49 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    demo: demoToken(guest?.token),
+    startDemo: (key: string) =>
+      run(async () => {
+        if (
+          current.current ||
+          Platform.OS === 'web' ||
+          !initialized ||
+          (await readGuest()) ||
+          (await readGuest(true))
+        )
+          return;
+        const result = await request<Session>('review/start', undefined, { key });
+        await saveGuest(result.token);
+        await restore(true, []);
+      }, 'demo'),
+    demoAccount: (proof: DemoProof) =>
+      run(async () => {
+        if (
+          !guest ||
+          guest.solo ||
+          guest.token !== demoPlayer() ||
+          guest.token !== current.current?.token
+        )
+          return;
+        const result = await request<Session | undefined>('account', guest.token, proof);
+        if (!result) {
+          await clearGuest(false);
+          setDeleted(true);
+          return;
+        }
+        await saveGuest(result.token, false, guest.token);
+        await restore(true, []);
+      }, 'demo-account'),
+    exitDemo: () =>
+      run(async () => {
+        if (!guest || !demoToken(guest.token) || guest.token !== current.current?.token) return;
+        try {
+          await request('exit', guest.token, {});
+        } catch {
+          /* A disconnected demo still leaves this device. */
+        }
+        await clearGuest(false);
+      }, 'exit-demo'),
     admin: !!challenge,
     dismissAdmin: () => resumeAdmin(),
     continueAdmin: () =>
