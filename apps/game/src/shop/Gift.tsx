@@ -1,3 +1,4 @@
+import { giftMark } from './sets';
 import type { ShopView } from '@fimb/contracts';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { actionTarget } from '../action-target';
@@ -51,6 +52,42 @@ function OpenGift({ coins, color, reduce }: { coins: number; color: string; redu
         );
       })}
     </>
+  );
+}
+const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function Stamps({ gift }: { gift: Gift }) {
+  const today = (new Date(gift.day).getUTCDay() + 6) % 7;
+  return (
+    <View style={s.stamps} testID="gift-week">
+      {gift.week?.map(({ coins, claimed }, i) => {
+        const past = i < today && !claimed;
+        const label = claimed
+          ? 'claimed'
+          : past
+            ? 'passed'
+            : `${coins} coin${coins === 1 ? '' : 's'}`;
+        return (
+          <View
+            key={weekdays[i]}
+            accessible
+            accessibilityLabel={`${weekdays[i]}${i === today ? ', today' : ''}, ${label}`}
+            style={[
+              s.day,
+              claimed && { backgroundColor: mint },
+              i === today && { backgroundColor: gold },
+            ]}
+          >
+            <Text style={s.letter} aria-hidden>
+              {weekdays[i][0]}
+            </Text>
+            <Text style={s.value} aria-hidden>
+              {claimed ? '✓' : past ? '–' : coins}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 export function DailyGift({
@@ -108,6 +145,9 @@ export function DailyGift({
             {reveal ? reward + ' added' : 'Already claimed'} · Next gift at {reset}
           </Text>
         ) : null}
+        {claimed && gift.week && (
+          <Text style={s.perk}>{giftMark(gift.day)} Win confetti until reset</Text>
+        )}
       </View>
       {!claimed && (
         <Pressable
@@ -123,10 +163,23 @@ export function DailyGift({
           </Text>
         </Pressable>
       )}
+      {gift.week && <Stamps gift={gift} />}
     </View>
   );
 }
 const s = StyleSheet.create({
+  stamps: { width: '100%', flexDirection: 'row', gap: 4, flexWrap: 'wrap' },
+  day: {
+    flexGrow: 1,
+    minWidth: 24,
+    paddingVertical: 2,
+    alignItems: 'center',
+    borderRadius: 7,
+    backgroundColor: '#b9cbd3',
+  },
+  letter: { fontSize: 11, color: ink, fontWeight: '700' },
+  value: { fontSize: 14, color: ink, fontWeight: '900' },
+  perk: { fontSize: 13, color: mint, fontWeight: '800' },
   wrap: {
     flexDirection: 'row',
     gap: 8,

@@ -1,3 +1,4 @@
+import { CommunityRules } from '../safety/CommunityRules';
 import type {
   Contact,
   Contacts,
@@ -30,12 +31,19 @@ export function Friends(props: HomeFeatureProps) {
   return <FriendsPanel key={props.feed.profile.id} {...props} />;
 }
 
-function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatureProps) {
+function FriendsPanel({
+  initialCircle,
+  token,
+  refresh: refreshHome,
+  feed,
+  openGame,
+}: HomeFeatureProps) {
   const [confirm, setConfirm] = useState<{ person: Contact; action: 'report' | 'block' }>();
   const [profile, setProfile] = useState<Profile>();
   const [page, setPage] = useState<Contacts>();
   const [cursor, setCursor] = useState<string>();
-  const [adding, setAdding] = useState(false);
+  const fromGame = useRef(!!initialCircle);
+  const [adding, setAdding] = useState(!!initialCircle);
   const [input, setInput] = useState('');
   const [mine, setMine] = useState<FriendCode>();
   const [selected, select] = useState<Contact[]>([]);
@@ -83,7 +91,8 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
   const refresh = useCallback(
     () =>
       run(async () => {
-        setAdding(false);
+        setAdding(fromGame.current);
+        fromGame.current = false;
         const next = await request<Profile>('profile', token);
         if (!next.requests) setMine(undefined);
         setProfile(next);
@@ -313,10 +322,14 @@ function FriendsPanel({ token, refresh: refreshHome, feed, openGame }: HomeFeatu
                 editable={!busy}
                 onChangeText={setTitle}
               />
-              <View style={s.row}>
-                {button(`Create & invite ${selected.length}`, create, !title.trim())}
-                <InlineAction title="Cancel game" disabled={busy} act={() => select([])} />
-              </View>
+              <CommunityRules busy={busy}>
+                {(agreed) => (
+                  <View style={s.row}>
+                    {button(`Create & invite ${selected.length}`, create, !agreed || !title.trim())}
+                    <InlineAction title="Cancel game" disabled={busy} act={() => select([])} />
+                  </View>
+                )}
+              </CommunityRules>
             </View>
           )}
           {!!page?.contacts.length && (

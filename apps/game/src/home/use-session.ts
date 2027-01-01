@@ -42,6 +42,7 @@ export function useSession(onInvite: (code: string) => void) {
   const [cache] = useState(() => createInboxCache<Snapshot>());
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
+  const [rulesPlayer, setRulesPlayer] = useState<string>();
   const [initialized, setInitialized] = useState(false);
   const [saveSeat, setSaveSeat] = useState<'offer' | 'dismissed'>();
   const [deleted, setDeleted] = useState(false);
@@ -82,7 +83,10 @@ export function useSession(onInvite: (code: string) => void) {
       setPending(new Map());
       if (!solo) forgetPortrait();
       await saveGuest(null, solo, previous);
-      if (!solo) setSaveSeat(undefined);
+      if (!solo) {
+        setSaveSeat(undefined);
+        setRulesPlayer(undefined);
+      }
       if (!solo && !demoToken(previous)) await forgetPush().catch(() => {});
     },
     [cache, publish],
@@ -236,6 +240,9 @@ export function useSession(onInvite: (code: string) => void) {
       await saveGuest(session.token);
       joined?.();
       await restore(true, []);
+      const profile = current.current;
+      if (profile?.token === session.token && profile.view && 'games' in profile.view)
+        setRulesPlayer(profile.view.profile.id);
     });
   const join = (invite: string, joined: () => void) =>
     run(async () => {
@@ -342,6 +349,8 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    rulesPlayer,
+    setRulesPlayer,
     demo: demoToken(guest?.token),
     startDemo: (key: string) =>
       run(async () => {

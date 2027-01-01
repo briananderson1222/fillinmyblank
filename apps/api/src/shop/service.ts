@@ -1,4 +1,5 @@
 import type { GroupPacks, ShopCommand, ShopView } from '@fimb/contracts';
+import { rewardPeriod } from '@fimb/engine';
 import { giftAt, giftSource } from './gifts.ts';
 import { accessiblePacks, badges, products } from './catalog.ts';
 import type { Receipt, ShopStore } from './store.ts';
@@ -56,14 +57,25 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
 
   async function view(playerId: string, now = clock(), credited = false): Promise<ShopView> {
     const gift = giftAt(now);
-    const { awardedAmount, ...wallet } = await store.wallet(playerId, giftSource(gift.day));
+    const { week, day } = rewardPeriod(now);
+    const gifts = Array.from({ length: 7 }, (_, i) =>
+      giftAt((week + i) * 86400000, undefined, now),
+    );
+    const { claimed = {}, ...wallet } = await store.wallet(
+      playerId,
+      gifts.map((g) => giftSource(g.day)),
+    );
+    const stamps = gifts.map((g) => {
+      const amount = claimed[giftSource(g.day)];
+      return { coins: amount || g.coins, claimed: !!amount };
+    });
     const products = await store.activeProducts([playerId], now);
     return {
       ...wallet,
       gift: {
         ...gift,
-        coins: awardedAmount ?? gift.coins,
-        claimed: awardedAmount !== undefined,
+        ...stamps[day - week],
+        week: stamps,
         ...(credited && { credited: true as const }),
       },
       badges,

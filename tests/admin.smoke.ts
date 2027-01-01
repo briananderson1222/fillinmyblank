@@ -114,6 +114,7 @@ test(
     await other.goto(game);
     await other.getByRole('button', { name: /Play with friends/ }).click();
     await other.getByPlaceholder('Your nickname').fill('River');
+    await other.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     await other.getByRole('button', { name: /Start a game/ }).click();
     await expect(other.getByRole('button', { name: /Profile & invites/ })).toBeVisible();
     await other.goto(`${game}/#admin=${nonce}`);

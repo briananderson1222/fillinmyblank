@@ -98,6 +98,7 @@ export default function Fixture(){
   const btn = (name: string | RegExp) => page.getByRole('button', { name });
   const earn = btn(/0 Laugh Coins.*How to earn/);
   await earn.click({ timeout: 5000 });
+  await expect(page.getByTestId('gift-week').locator('[aria-label]')).toHaveCount(7);
   await expect(page.getByText('Three answers today pay for a 5-coin pin.')).toBeVisible();
   await expect(
     page.getByText('Daily Blank +2 · Answer 3 today +5 · Judge 3 this week +20'),
@@ -174,6 +175,10 @@ export default function Fixture(){
   await expect(page.getByText(/added · Next gift at/)).toBeVisible();
   await expect(burst).toHaveCount(coins);
   await expect(other.getByText(/Already claimed · Next gift at/)).toBeVisible();
+  await expect(page.getByText(/Win confetti until reset/)).toHaveCount(1);
+  await expect(page.getByTestId('gift-week').locator('[aria-label*="today, claimed"]')).toHaveCount(
+    1,
+  );
   await expect(other.getByRole('button', { name: /^Claim / })).toHaveCount(0);
   await expect(other.getByTestId('gift-coin')).toHaveCount(0);
   await other.close();

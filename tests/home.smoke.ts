@@ -2,6 +2,7 @@ import { MemoryShop, shopService } from '../apps/api/src/shop/index.ts';
 import { destination } from '../apps/game/src/home/routes.ts';
 import { test, type TestContext } from 'node:test';
 import { resolve, sep } from 'node:path';
+import { readdirSync } from 'node:fs';
 import { chromium, expect, type Page, type Route } from '@playwright/test';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
@@ -693,6 +694,11 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   await button(page, /Play with friends/).click();
   await button(page, 'Miso avatar').click();
   await page.getByPlaceholder('Your nickname').fill('Ari');
+  await expect(page.getByText(/No hate, bullying/)).toBeVisible();
+  await expect(page.getByText(/Group safety to report/)).toBeVisible();
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  await expect(button(page, /Start a game/)).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
   await page.getByPlaceholder('Invite code (optional)').fill('invalid');
   await expect(button(page, /Start a game/)).toBeDisabled();
   await page.getByPlaceholder('Invite code (optional)').fill('');
@@ -969,9 +975,18 @@ test('join by code requires an invite and cannot accidentally host', async (t) =
   );
   await button(page, 'Join with code').click();
   await page.getByPlaceholder('Your nickname').fill('Ari');
+  await expect(page.getByText(/No hate, bullying/)).toBeVisible();
+  await expect(page.getByText(/Group safety to report/)).toBeVisible();
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  await expect(button(page, /Join friends/)).toBeDisabled();
+  const rules = page.getByRole('checkbox', { name: 'I agree to the community rules' });
+  await rules.press('Space');
+  await expect(rules).toBeChecked();
   await expect(button(page, /Join friends/)).toBeDisabled();
   await page.getByPlaceholder('Invite code or link').fill('00000000-0000-4000-8000-000000000000');
   await expect(button(page, /Join friends/)).toBeEnabled();
+  await rules.click();
+  await expect(button(page, /Join friends/)).toBeDisabled();
   await button(page, 'Back').click();
   await button(page, /Host a game/).click();
   await expect(page.getByPlaceholder('Invite code (optional)')).toHaveValue('');
@@ -1070,7 +1085,22 @@ test('linked photo is cropped locally, reversible, absent from ballots and remov
     pixels.subarray(2),
   ]);
   const requests: string[] = [];
-  page.on('request', (request) => requests.push(request.url() + (request.postData() ?? '')));
+  // Chrome can defer the profile crown until the crop controls scroll into view.
+  // Allow only the exact static image shipped in this export, without query or body.
+  const crown = readdirSync('apps/game/dist/assets/assets').find((file) =>
+    /^crown\.[a-f0-9]+\.png$/.test(file),
+  );
+  page.on('request', (request) => {
+    if (
+      crown &&
+      request.method() === 'GET' &&
+      request.resourceType() === 'image' &&
+      request.url() === 'https://game.fillinmyblank.com/assets/assets/' + crown &&
+      request.postData() === null
+    )
+      return;
+    requests.push(request.url() + (request.postData() ?? ''));
+  });
   async function choose(buffer = file) {
     const chooser = page.waitForEvent('filechooser');
     await button(page, /Choose photo|Change photo/).click();

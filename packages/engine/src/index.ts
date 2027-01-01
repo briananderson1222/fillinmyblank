@@ -358,6 +358,7 @@ export {
   earnReward,
   profileRewards,
   rewardPeriod,
+  weeklyRace,
   rewardRules,
   type PlayRun,
   type RewardKind,

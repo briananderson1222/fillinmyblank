@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { botCount } from '../social.ts';
 import type { HomeGame } from '../home.ts';
 import { move, type Result } from '../index.ts';
@@ -14,6 +14,7 @@ export const matchingCommand = z.discriminatedUnion('kind', [
     seat: z.uuid(),
     index: z.int().min(0).max(2),
   }),
+  z.strictObject({ kind: z.literal('favorite'), member: z.uuid(), value: z.boolean() }),
   z.strictObject({ kind: z.literal('optIn'), botFill: z.boolean() }),
   z.strictObject({ kind: z.literal('createParty') }),
   z.strictObject({
@@ -41,6 +42,7 @@ export interface MatchGame extends HomeGame {
   bots: string[];
   others: { member: string; name: string }[];
   waiting?: boolean;
+  relief?: 'covering' | 'waiting';
   rematch?: true;
   solo?: true;
 }
@@ -50,8 +52,15 @@ export interface MatchingView {
   blocked?: string[];
   moreBlocks?: boolean;
   queue: 'closed' | 'paused' | 'available';
-  quick?: { circleId: string; expiresAt: number; botFill: boolean; latest?: Result };
+  quick?: {
+    circleId: string;
+    expiresAt: number;
+    botFill: boolean;
+    latest?: Result;
+    rivals?: { member: string; name: string; wins: number; losses: number; favorite: boolean }[];
+  };
   party?: { circleId: string; expiresAt: number; code?: string };
   games: MatchGame[];
   nextCursor?: string;
+  nextQuick?: string;
 }

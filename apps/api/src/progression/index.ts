@@ -22,7 +22,7 @@ export interface RewardsReader {
   rankings(
     playerId: string,
     now: number,
-    group?: 'friends' | { circleId: string; members: RankingMember[] },
+    group?: 'friends' | 'weekly' | { circleId: string; members: RankingMember[] },
   ): Promise<SeasonRankings>;
 }
 
@@ -53,6 +53,9 @@ export function rewardsApi({ rewards, authenticate, members, clock = Date.now }:
     if (!saved) return c.json({ error: 'Rewards changed. Refresh and try again.' }, 409);
     return c.body(null, 204);
   });
+  app.get('/rankings/weekly', async (c) =>
+    c.json(await rewards.rankings(c.get('player'), clock(), 'weekly')),
+  );
   app.get('/rankings/friends', async (c) =>
     c.json(await rewards.rankings(c.get('player'), clock(), 'friends')),
   );

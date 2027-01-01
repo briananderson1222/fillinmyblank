@@ -63,6 +63,7 @@ test(
     await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Spruce');
+    await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     await button(page, /Start a game/).click();
     await button(page, 'Play with bots').click();
     await button(page, 'Play with 4 bots').click();
@@ -144,6 +145,13 @@ test(
     await page.locator('[aria-pressed]').first().click();
     await click('Post my blank');
     await expect(page.getByText(/waiting for a match/i)).toBeVisible();
+    await click('Play bots while waiting');
+    await expect(page.getByRole('tab', { name: /Pip · BOT/ })).toBeVisible();
+    await expect(page.getByText(/4 bots · Unranked/)).toBeVisible();
+    await click('Check quick play');
+    await expect(page.getByText(/waiting for a match/i)).toBeVisible();
+    await click('Resume bots while waiting');
+    await expect(page.getByRole('tab', { name: /Pip · BOT/ })).toBeVisible();
     for (let i = 0; i < 2; i++) {
       const result = await app.request('/v1/matching', {
         method: 'POST',
@@ -152,7 +160,7 @@ test(
       });
       expect(result.status).toBe(200);
     }
-    await click('Refresh match');
+    await click('Check quick play');
     await expect(page.getByText(/3 human players/)).toBeVisible();
     await click('Player 2');
     await click('Report unsafe behavior');
@@ -183,6 +191,7 @@ test(
       const p = await open();
       await p.getByRole('button', { name: /Play with friends/ }).click();
       await p.getByPlaceholder('Your nickname').fill(name);
+      await p.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
       await button(p, /Start a game/).click();
       await expect(button(p, /Profile & invites/)).toBeVisible();
       return p;
@@ -212,6 +221,9 @@ test(
     await button(peer, 'Accept').click();
     await expect(button(peer, 'Remove friend')).toBeVisible();
     await button(peer, 'Play together').click();
+    await expect(
+      peer.getByRole('checkbox', { name: 'I agree to the community rules' }),
+    ).toHaveCount(0);
     await button(peer, 'Create & invite 1').click();
     await expect(peer.getByText('Rematch is ready!')).toBeVisible();
     await button(guest, 'Refresh friends').click();
@@ -228,6 +240,9 @@ test(
     await button(guest, /Profile & invites/).click();
     await button(guest, 'Account & privacy').click();
     await guest.getByLabel('Profile name').fill('Cloud');
+    await expect(
+      guest.getByRole('checkbox', { name: 'I agree to the community rules' }),
+    ).toHaveCount(0);
     await button(guest, 'Save profile name').click();
     await expect(guest.getByText('Cloud', { exact: true })).toBeVisible();
     await button(guest, /^Manage /)
@@ -238,6 +253,9 @@ test(
     await expect(button(guest, 'Replace invite')).toBeVisible();
     await button(guest, 'New group').click();
     await guest.getByPlaceholder('Group name').fill('Weekend');
+    await expect(
+      guest.getByRole('checkbox', { name: 'I agree to the community rules' }),
+    ).toHaveCount(0);
     await button(guest, 'Create private group').click();
     await expect(button(guest, /Weekend 1 players?/)).toBeVisible();
     await guest.reload();
@@ -339,6 +357,8 @@ test(
     await button(restored, 'Nice!').click();
     await expect(restored.getByTestId('reward-ready')).toHaveCount(0);
     await expect(button(restored, 'Nice!')).toHaveCount(0);
+    await button(restored, 'Stats').click();
+    await expect(restored.getByText('Recent form')).toBeVisible();
     await button(restored, 'Ribbons').click();
     await button(restored, /Wear The Decider/).click();
     await expect(restored.getByText('Wearing The Decider')).toBeVisible();
@@ -346,6 +366,8 @@ test(
     await expect.poll(() => restored.evaluate(() => document.body.scrollWidth)).toBe(320);
     await button(restored, 'Ranks').click();
     await expect(restored.getByText(/You · 15 points/)).toBeVisible();
+    await button(restored, 'Weekly cup').click();
+    await expect(restored.getByText(/Week of .*Friends top 20/)).toBeVisible();
     await button(restored, 'Global top 20 (anonymous)').click();
     await expect(restored.getByText(/· Season/)).toBeVisible();
     await back(restored);
@@ -411,6 +433,7 @@ test(
     await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Spruce');
+    await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     await button(page, /Start a game/).click();
     await button(page, /Profile & invites/).click();
     await button(page, 'Account & privacy').click();
@@ -537,6 +560,7 @@ test(
     await button(p, 'Not now').click();
     await p.getByRole('button', { name: /Play with friends/ }).click();
     await p.getByPlaceholder('Your nickname').fill('Buddy');
+    await p.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     await button(p, /Start a game/).click();
     await expect(button(p, /Profile & invites/)).toBeVisible();
     await p.goto(link);
@@ -548,6 +572,7 @@ test(
     const fresh = await context.newPage();
     await fresh.goto(link);
     await fresh.getByPlaceholder('Your nickname').fill('Guest');
+    await fresh.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     await button(fresh, /Join friends/).click();
     await expect(button(fresh, /Profile & invites/)).toBeVisible();
     await expect(button(fresh, 'Not now')).toHaveCount(0);
@@ -570,6 +595,7 @@ test(
     await page.goto('https://game.fillinmyblank.com/');
     await page.getByRole('button', { name: /Play with friends/ }).click();
     await page.getByPlaceholder('Your nickname').fill('Sky');
+    await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     await button(page, /Start a game/).click();
     await button(page, 'Rewards & standings').click();
     await expect(page.getByText(/Ready for your first ribbon/)).toBeVisible();
@@ -655,6 +681,7 @@ test(
     await expect(button(page, 'Sign in with email')).toBeVisible();
     await click(/Play with friends/);
     await page.getByPlaceholder('Your nickname').fill('Laurel');
+    await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
     calls.length = 0;
     const initial = page.waitForResponse('**/v1/home');
     await click(/Start a game/);

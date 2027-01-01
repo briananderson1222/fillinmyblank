@@ -12,7 +12,9 @@ The server sets the day and amount. Any human shop account can collect once per 
 
 The [gift calendar](../apps/api/src/shop/gift-calendar.json) controls art and headlines only. Record source, locale, date, human review and the exclusive expiry at the following UTC midnight. Use one scheduled entry per day. Withdraw by changing its status to withdrawn and deploying again. Draft and withdrawn rows fall back to the regular schedule. Game card releases have a separate approval process.
 
-The indexed ledger read shares the wallet query. A daily claim uses the existing atomic award statement, adding up to one ledger row per player per day. At 80 daily claims allow about 0.84 MB per 30 days including indexes.
+The stamp strip shows Monday through Sunday in UTC. A check marks a claimed gift, a dash marks a missed day and the number shows the scheduled coin amount. The gold tile is today. Claiming also unlocks that day’s private confetti on the player’s own wins in friend groups until the next UTC reset. It combines with equipped collection effects and respects reduced motion. It adds no inventory or extra credit.
+
+The indexed ledger read checks seven gift keys in the wallet query. A daily claim uses the existing atomic award statement, adding up to one ledger row per player per day. At 80 daily claims allow about 0.84 MB per 30 days including indexes.
 
 ## Connecting the slice
 

@@ -279,6 +279,24 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
   const original = await view('one', { ...daily, day: '2027-01-02' });
   assert.equal(original.gift?.coins, 1);
   assert.equal(original.gift?.claimed, true);
+  assert.deepEqual(
+    original.gift.week?.map((d) => d.coins),
+    [1, 1, 1, 3, 3, 1, 2],
+  );
+  const week = (await view('two')).gift?.week;
+  assert.deepEqual(
+    week?.map((d) => d.claimed),
+    [false, false, false, false, true, true, false],
+  );
+  assert.deepEqual(
+    week?.map((d) => d.coins),
+    [1, 1, 1, 3, 3, 2, 2],
+  );
+  now = Date.parse('2027-01-04T00:00:00Z');
+  assert.deepEqual(
+    (await view('two')).gift?.week?.map((d) => d.claimed),
+    Array(7).fill(false),
+  );
   sessions.delete('one');
   assert.equal((await send('one', equip)).status, 401);
   return { player: a, result };

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { Pool } from 'pg';
 import { gate, lifetime } from '../apps/api/src/safety/gate.ts';
@@ -252,6 +253,70 @@ test(
 );
 
 test(
+  'portal references retain case permissions, deadlines and independent appeal review',
+  pg,
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const { reviewer, triage, remedies, retention, roles } = await operators(t, pool);
+    const [a, b] = await people(pool);
+    const key = await file(pool, a, b, 2);
+    const later = await file(pool, a, b, 1);
+    const ref = (id: string) =>
+      createHash('sha256').update(`safety:${id}`).digest('hex').slice(0, 24);
+    const input = ref(key);
+    const old = await file(pool, a, b, 721);
+    const future = await file(pool, a, b, -1);
+    for (const invalid of [
+      ref(old),
+      ref(future),
+      ref(crypto.randomUUID()),
+      'A'.repeat(24),
+      input.slice(1),
+      `${input}0`,
+    ]) {
+      await assert.rejects(review(reviewer, ['show', invalid]));
+      await assert.rejects(review(reviewer, ['dismiss', invalid, '--apply']));
+    }
+    await assert.rejects(review(retention, ['show', input]), /Restricted login/);
+    await assert.rejects(review(triage, ['show', input]), { code: '42501' });
+    await assert.rejects(review(reviewer, ['reset-profile', input, '--apply']), { code: '42501' });
+    await assert.rejects(review(remedies, ['reset-profile', input]));
+    assert.equal((await pool.query('SELECT FROM safety_reviews')).rowCount, 0);
+    for (const queue of ['list', 'urgent']) {
+      const page = await review(triage, [queue, input]);
+      assert.equal(page[0].id, later);
+      assert.deepEqual(page, await review(triage, [queue, key]));
+    }
+    const [details] = await review(reviewer, ['show', input]);
+    assert.equal(details.id, input);
+    assert.ok(!JSON.stringify(details).includes(key));
+    assert.deepEqual(await review(remedies, ['reset-profile', input, '--apply']), {
+      decision: 'reset-profile',
+    });
+    assert.deepEqual(await review(remedies, ['appeal', input]), []);
+    const [appeal] = await review(reviewer, ['appeal', input]);
+    assert.equal(appeal.id, input);
+    assert.equal(appeal.remedies, 1);
+    assert.deepEqual(
+      await review(reviewer, ['receipt', input]),
+      await review(reviewer, ['receipt', key]),
+    );
+    await assert.rejects(review(reviewer, ['dismiss', input, '--apply']));
+    await pool.query('DELETE FROM players WHERE id=$1', [a]);
+    await assert.rejects(review(reviewer, ['receipt', input]), /Unavailable/);
+    // Simulate a non-unique lookup with a duplicate projection in this
+    // disposable schema. A cursor must never silently choose the first row.
+    const [c, d] = await people(pool);
+    const ambiguous = ref(await file(pool, c, d, 1));
+    await pool.query(`ALTER TABLE safety_reports RENAME TO filings;
+      CREATE VIEW safety_reports AS SELECT id,kind,reason,filed FROM filings
+        UNION ALL SELECT id,kind,reason,filed FROM filings;
+      GRANT SELECT ON safety_reports TO ${roles.triage}`);
+    await assert.rejects(review(triage, ['list', ambiguous]), /Unavailable/);
+  },
+);
+
+test(
   'matching needs its separate grant and a pending matching case, with no room or account output',
   pg,
   async (t) => {
@@ -294,7 +359,8 @@ test(
     await assert.rejects(review(reviewer, ['exclude-match', key, '--apply']), { code: '42501' });
     assert.equal((await pool.query('SELECT FROM matching_exclusions')).rowCount, 0);
     await pool.query(`GRANT INSERT(report,decision) ON safety_reviews TO ${roles.reviewer}`);
-    await review(reviewer, ['exclude-match', key, '--apply']);
+    const portal = createHash('sha256').update(`safety:${key}`).digest('hex').slice(0, 24);
+    await review(reviewer, ['exclude-match', portal, '--apply']);
     await assert.rejects(review(reviewer, ['exclude-match', key, '--apply']));
     assert.deepEqual((await pool.query('SELECT player FROM matching_exclusions')).rows, [
       { player: b },

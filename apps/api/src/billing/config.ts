@@ -49,6 +49,8 @@ export function configure(env: NodeJS.ProcessEnv) {
     };
   }
   const stores: Store[] = [];
+  const tax = env.BILLING_STRIPE_TAX;
+  check(tax === undefined || (tax === 'exclusive' && env.BILLING_STRIPE === mode));
   if (env.BILLING_STRIPE === mode)
     stores.push(
       stripeStore({
@@ -59,6 +61,7 @@ export function configure(env: NodeJS.ProcessEnv) {
         accountId: setting('STRIPE_ACCOUNT'),
         price: setting('STRIPE_PRICE'),
         origin: setting('STRIPE_ORIGIN'),
+        automaticTax: tax === 'exclusive',
       }),
     );
   function native(prefix: string) {

@@ -128,11 +128,12 @@ export async function drainPush(
 ) {
   const config = pushConfig(settings);
   if (!config) return { claimed: 0, receipts: 0 };
-  const send = provider(config, settings, transport);
   if (pin !== undefined) {
     if (!pin?.player || !pin.registration || !/^[0-9a-f]{64}$/.test(pin.fingerprint))
       throw new Error('Invalid device pin');
-  } else await pruneDevices(db, clock());
+  }
+  const send = provider(config, settings, transport, pin !== undefined);
+  if (!pin) await pruneDevices(db, clock());
   const check = socialCheck(db, clock);
   // A previous provider request may have taken seconds. Recheck the live
   // hand and blocks before reserving each individual send.

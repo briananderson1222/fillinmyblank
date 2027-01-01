@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 import { botCount, nickname as name, identifier, groupCreate } from './social.ts';
 export * from './social.ts';

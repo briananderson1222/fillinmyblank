@@ -113,6 +113,7 @@ for (const blocked of [true, false])
         await page.setViewportSize({ width: 320, height: 700 });
         await button(/Play with friends/).click();
         await page.getByPlaceholder('Your nickname').fill('River');
+        await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
         await button(/Start a game/).click();
         await button(/Profile & invites/).click();
         await button('Account & privacy').click();
@@ -242,6 +243,8 @@ for (const blocked of [true, false])
         const nickname = page.getByLabel('Profile name', { exact: true });
         await expect(nickname).toHaveValue(/^\w+ \w+ \d{4}$/);
         await nickname.fill('Willow');
+        await expect(button('Save profile name')).toBeDisabled();
+        await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
         await button('Save profile name').click();
         await expect(page.getByRole('heading', { name: 'Willow' })).toBeVisible();
         await button('Sign out').click();

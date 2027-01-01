@@ -28,6 +28,7 @@ async function lobby(
   command: MatchingCommand | undefined,
   block: Awaited<ReturnType<typeof lockPlayers>>,
   paused: boolean,
+  visiting: boolean,
   clock: () => number,
 ) {
   const { state, save } = await loadRooms(tx, actor, command, clock());
@@ -45,7 +46,7 @@ async function lobby(
   const events = turnEvents(state, actor, command, now);
   const view = match(
     state,
-    { invited, queue: paused ? 'paused' : 'available', indexed: true, blocked },
+    { invited, queue: paused ? 'paused' : 'available', indexed: true, blocked, visiting },
     actor,
     command?.kind === 'moreBlocks' || command?.kind === 'unblock' ? undefined : command,
     random,
@@ -115,7 +116,15 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
         const view: MatchingView =
           gate.access === 'bots'
             ? { queue: 'closed', games: [] }
-            : await lobby(tx, actor, solo ? undefined : command, block, !!gate.paused, clock);
+            : await lobby(
+                tx,
+                actor,
+                solo ? undefined : command,
+                block,
+                !!gate.paused,
+                !command,
+                clock,
+              );
         view.access = gate.access;
         const action =
           command?.kind === 'startBots'

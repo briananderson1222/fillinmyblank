@@ -267,8 +267,8 @@ function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) 
               Practice and bots don’t count.
             </Text>
             <Text style={s.note}>
-              Open one gift a day for 1–3 coins. Goals reset at midnight UTC. A new week starts
-              Monday.
+              The gold ticket is today. Claim 1–3 coins plus a surprise confetti effect on your wins
+              with friends. Skipping a day costs nothing. Gifts reset at midnight UTC.
             </Text>
             {visit && (
               <View style={[s.row, { justifyContent: 'flex-start' }]}>
@@ -335,7 +335,7 @@ function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) 
               {portrait && tab !== 'equipped' && (
                 <Portrait
                   {...portrait}
-                  size={40}
+                  size={small ? 46 : 62}
                   profile={{
                     ...portrait.profile,
                     companion: parseAvatar(companion),
@@ -353,10 +353,10 @@ function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) 
               </Text>
               <Text style={s.note}>
                 {tab === 'avatar'
-                  ? 'A sidekick sits beside your avatar.'
+                  ? 'A sidekick sits beside your avatar. Show it in groups you choose.'
                   : tab === 'cardBack'
-                    ? 'Frame your avatar and dress up your winning cards.'
-                    : 'Wear a pin on your Rewards page.'}{' '}
+                    ? 'Frame your avatar and color winning cards. Show your look per group.'
+                    : 'Pin it to your private Rewards page.'}{' '}
                 Keep forever. Swap free.
               </Text>
               <View style={s.row}>

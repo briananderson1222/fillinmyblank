@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 // A platform connection can never be used as a login or a recovery method.
 export const gameProof = z.discriminatedUnion('provider', [

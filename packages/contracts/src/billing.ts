@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 export const billingStore = z.enum(['stripe', 'apple', 'play']);
 export type BillingStore = z.infer<typeof billingStore>;

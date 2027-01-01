@@ -372,6 +372,7 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       home.wallet = {
         balance: player.balance,
         giftDay: player.claimed ? undefined : day,
+        burstDay: player.claimed ? day : undefined,
         pieces: player.pieces,
       };
       if (!player.practice)

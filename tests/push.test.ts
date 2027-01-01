@@ -685,6 +685,13 @@ test('only a turn requests sound on Apple, with the same private Activity tap', 
   };
   const config = pushConfig(settings);
   assert.ok(config);
+  const restricted = provider(
+    config,
+    { ...settings, APNS_PROVIDER_TOKEN: undefined },
+    async () => assert.fail('No APNs traffic'),
+    true,
+  );
+  await assert.rejects(restricted('ios', address(), start, 'turn'), /Android delivery only/);
   for (const channel of ['turn', 'digest', 'reminder', 'verdict'] as const) {
     const send = provider(config, settings, async (_, init) => {
       const { aps, body } = JSON.parse(String(init.body));
@@ -707,10 +714,15 @@ test(
     const registration = await activate();
     const pin = { player, registration, fingerprint: activityKey(device.token) };
     const sent: string[] = [];
+    const googleOnly = { ...settings, APNS_PROVIDER_TOKEN: undefined };
+    await assert.rejects(
+      drainPush(db, googleOnly, clock, async () => new Response()),
+      /credentials/,
+    );
     const pass = (target = pin) =>
       drainPush(
         db,
-        settings,
+        googleOnly,
         clock,
         async (_, init) => {
           sent.push(JSON.parse(String(init.body)).message.token);
