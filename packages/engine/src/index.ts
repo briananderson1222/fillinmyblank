@@ -174,12 +174,15 @@ export function advance(
     lastAudience,
   };
 }
+function ballotAnswers(seat: Seat) {
+  return seat.entries.flatMap((e) => (e.answer ? [e.answer] : []));
+}
 function turn(seat: Seat, actor: string, now: number, timed = false): Turn {
   const stage = phase(seat, now);
   if (stage === 'expired') return { kind: seat.owner === actor ? 'expired' : 'idle' };
   if (seat.owner === actor) {
     if (!seat.prompt) return { kind: 'choose', prompts: seat.prompts };
-    const answers = seat.entries.flatMap((e) => (e.answer ? [e.answer] : []));
+    const answers = ballotAnswers(seat);
     if (stage === 'judge')
       return {
         kind: 'judge',
@@ -297,21 +300,16 @@ function playBots(state: Circle, random: Random) {
   for (const [persona, bot] of bots.entries()) {
     const seat = state.seats.find((s) => s.owner === bot);
     if (!seat) throw new RuleError('Missing practice seat');
-    const view = turn(seat, bot, 0);
-    if (view.kind === 'judge') {
+    const stage = phase(seat, 0);
+    if (stage === 'judge') {
+      const answers = ballotAnswers(seat);
       const index = favorite(
-        view.answers.map((a) => a.card),
+        answers.map((a) => a.card),
         persona,
         random,
       );
-      advance(
-        state,
-        bot,
-        { kind: 'crown', seat: seat.id, answer: view.answers[index].id },
-        random,
-        0,
-      );
-    } else if (view.kind === 'expired') {
+      advance(state, bot, { kind: 'crown', seat: seat.id, answer: answers[index].id }, random, 0);
+    } else if (stage === 'expired') {
       advance(state, bot, { kind: 'renew', seat: seat.id }, random, 0);
     }
   }
@@ -326,8 +324,12 @@ function playBots(state: Circle, random: Random) {
         0,
       );
   }
+  // Only submissions remain. Keep bot and seat order for random draws.
+  const pending = state.seats.filter((seat) =>
+    seat.entries.some((entry) => !entry.answer && !entry.passed && bots.includes(entry.player)),
+  );
   for (const [persona, bot] of bots.entries()) {
-    for (const seat of state.seats) {
+    for (const seat of pending) {
       const view = turn(seat, bot, 0);
       if (view.kind === 'answer')
         advance(
