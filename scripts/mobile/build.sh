@@ -66,6 +66,17 @@ else
   [[ $(plutil -extract CFBundleVersion raw "$app/Info.plist") == "$FIMB_BUILD_NUMBER" ]]
   [[ -x "$app/FillinmyBlank" && ! -e "$app/_CodeSignature" && ! -e "$app/embedded.mobileprovision" ]]
   plutil -lint "$app/PrivacyInfo.xcprivacy"
+  plutil -convert json -o - "$app/PrivacyInfo.xcprivacy" | node -e '
+    const { NSPrivacyCollectedDataTypes: types } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const env = process.env;
+    for (const [name, enabled] of [
+      ["PurchaseHistory", ["live", "sandbox"].includes(env.EXPO_PUBLIC_BILLING_MODE)],
+      ["DeviceID", Boolean(env.EXPO_PUBLIC_PUSH_PROJECT_ID || env.FIMB_ADS_MODE)],
+    ]) {
+      const hits = types.filter(t => t.NSPrivacyCollectedDataType === "NSPrivacyCollectedDataType" + name);
+      if (hits.length !== Number(enabled)) throw new Error("Review archived privacy declaration for " + name);
+    }
+  '
   LC_ALL=C grep -aF "$EXPO_PUBLIC_API_URL" "$app/main.jsbundle" >/dev/null
   cp "$license" "$app/"
 fi
