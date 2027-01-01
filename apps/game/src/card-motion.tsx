@@ -46,8 +46,11 @@ export function useReducedMotion() {
 // A new pick or replay mounts at zero. Disabling motion settles it immediately.
 export function useEntrance(enabled: boolean, duration: number) {
   const [progress] = useState(() => new Animated.Value(enabled ? 0 : 1));
+  const settled = useRef(!enabled);
   useEffect(() => {
+    if (settled.current) return;
     if (!enabled) {
+      settled.current = true;
       progress.setValue(1);
       return;
     }
@@ -57,7 +60,10 @@ export function useEntrance(enabled: boolean, duration: number) {
       easing: Easing.linear,
       useNativeDriver: Platform.OS !== 'web',
     });
-    animation.start();
+    animation.start(({ finished }) => {
+      // Cleanup can interrupt an entrance before Strict Mode restarts the effect.
+      if (finished) settled.current = true;
+    });
     return () => animation.stop();
   }, [enabled, duration, progress]);
   return progress;

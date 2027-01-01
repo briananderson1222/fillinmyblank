@@ -650,6 +650,43 @@ test('diagnostics require consent and omit account data, error text and referrer
   ]);
 });
 
+test('restoring motion skips settled entrances but a new sample pick still animates', async (t) => {
+  const page = await browserFixture(t, (route) => reply(route, { providers: [] }), '');
+  const pick = button(page, 'a tiny lawyer');
+  const card = pick.locator('..');
+  const sentence = page.getByText(/^My plus-one is/).locator('..');
+  await expect(card).toHaveCSS('transform', 'none');
+
+  // Hold frames so we can interrupt a real entrance without racing the animation clock.
+  const pending = await page.evaluateHandle(() => {
+    const frames = new Set<number>();
+    let id = 0;
+    window.requestAnimationFrame = () => {
+      frames.add(++id);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (id != null) frames.delete(id);
+    };
+    return frames;
+  });
+  const count = () => pending.evaluate((frames) => frames.size);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(card).not.toHaveCSS('transform', 'none');
+  expect(await count()).toBe(0);
+
+  await pick.click();
+  await expect(sentence).toContainText('a tiny lawyer');
+  // The sentence enters independently of the selected card's lift.
+  expect(await count()).toBeGreaterThan(1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(sentence).toHaveCSS('transform', 'none');
+  await expect.poll(count).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(sentence).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  expect(await count()).toBe(0);
+});
+
 test('sample is reversible and offline, avatar stays local until an explicit save', async (t) => {
   const calls: string[] = [];
   let account: { id: string; name: string; avatar?: string } = { ...profile };
