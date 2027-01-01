@@ -3,6 +3,7 @@ import { Linking, Platform, Pressable, Share, StyleSheet, Text } from 'react-nat
 import { linkedPage, type Destination } from '../home/routes';
 import { InlineAction } from './InlineAction';
 import { s } from '../home/play';
+import { demoPlayer } from '../review';
 import { gameOrigin } from './game-origin';
 import { inviteCode, inviteLink } from './invite';
 
@@ -16,7 +17,7 @@ export function useInvitation(disabled: boolean, top: () => void) {
   useEffect(() => {
     let active = true;
     function accept(url: string) {
-      if (!active || disabled) return;
+      if (!active || disabled || demoPlayer()) return;
       const target = linkedPage(url, origin);
       if (target) {
         setPending(undefined);
@@ -76,6 +77,12 @@ export function ShareInvite({
   showCode?: boolean;
 }) {
   const [revealed, reveal] = useState(false);
+  if (demoPlayer())
+    return (
+      <Text style={s.body}>
+        Review groups only include fictional players. Public invite links are disabled.
+      </Text>
+    );
   const web = Platform.OS === 'web';
   const shareable = inviteCode(code, origin) === code.toLowerCase();
   const url = inviteLink(code, origin);
@@ -133,6 +140,7 @@ export function PrivateShare({
 }) {
   const [status, setStatus] = useState('');
   const [sharing, setSharing] = useState(false);
+  if (demoPlayer()) return null;
   const copy = Platform.OS === 'web' && typeof navigator.share !== 'function';
   async function share() {
     setSharing(true);
