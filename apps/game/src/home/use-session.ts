@@ -37,7 +37,7 @@ import { type Snapshot, updateGame } from './feed';
 
 type Guest = { token: string; solo: boolean; view?: Snapshot };
 
-// Membership changes, reads and practice switches are exclusive. Moves in different
+// Membership changes, explicit reads and practice switches are exclusive. Moves in different
 // groups can overlap. Each response belongs to the guest and circle that sent it.
 export function useSession(onInvite: (code: string) => void) {
   const { challenge, resume: resumeAdmin, send: sendAdmin } = useAdmin();
@@ -56,6 +56,13 @@ export function useSession(onInvite: (code: string) => void) {
   const moves = useRef(new Map<string, string>());
   const [pending, setPending] = useState(new Map<string, string>());
   const pages = useRef<string[]>([]);
+  const automatic = useRef<AbortController | undefined>(undefined);
+  const cancelAutomatic = useCallback(() => {
+    if (!automatic.current) return;
+    automatic.current.abort();
+    automatic.current = undefined;
+    void cache.cancel();
+  }, [cache]);
 
   const publish = useCallback((next?: Guest) => {
     const old = current.current?.view;
@@ -78,6 +85,7 @@ export function useSession(onInvite: (code: string) => void) {
 
   const clearGuest = useCallback(
     async (solo: boolean, previous = current.current?.token) => {
+      cancelAutomatic();
       cache.clear();
       publish();
       pages.current = [];
@@ -91,7 +99,7 @@ export function useSession(onInvite: (code: string) => void) {
       }
       if (!solo && !demoToken(previous)) await forgetPush().catch(() => {});
     },
-    [cache, publish],
+    [cache, cancelAutomatic, publish],
   );
 
   const fail = useCallback(
@@ -120,6 +128,7 @@ export function useSession(onInvite: (code: string) => void) {
   const run = useCallback(
     async (job: () => Promise<void>, kind = 'refresh') => {
       if (exclusive.current || moves.current.size) return;
+      cancelAutomatic();
       exclusive.current = true;
       setOperation(kind);
       setError('');
@@ -132,14 +141,18 @@ export function useSession(onInvite: (code: string) => void) {
         setOperation(undefined);
       }
     },
-    [fail],
+    [cancelAutomatic, fail],
   );
 
   const lastVisit = useRef(0);
   const restore = useCallback(
-    async (force: boolean, cursors: string[]) => {
+    async function restore(force: boolean, cursors: string[], signal?: AbortSignal): Promise<void> {
       const solo = await readGuest(true);
       const token = solo ?? (await readGuest());
+      if (signal?.aborted) return;
+      // Only an existing dashboard can refresh in the background. Restore a changed
+      // account under the same exclusive lock as first launch.
+      if (signal && token !== current.current?.token) return run(() => restore(force, []));
       if (!token) {
         forgetPortrait();
         publish();
@@ -157,9 +170,11 @@ export function useSession(onInvite: (code: string) => void) {
       const home = previous?.token === token && previous.view && 'games' in previous.view;
       const view = await cache.read(
         token,
-        () => (solo || legacy ? load(token) : home ? homePage(token, cursor) : loadHome(token)),
+        () =>
+          solo || legacy ? load(token) : home ? homePage(token, cursor, signal) : loadHome(token),
         force,
       );
+      if (signal?.aborted) return;
       publish({ token, solo: !!solo, view });
       if (
         'games' in view &&
@@ -173,12 +188,29 @@ export function useSession(onInvite: (code: string) => void) {
       }
       pages.current = cursors;
     },
-    [cache, publish],
+    [cache, publish, run],
   );
 
   const refresh = useCallback(
     (force = false) => run(() => restore(force, pages.current)),
     [run, restore],
+  );
+  const autoRefresh = useCallback(
+    async (force = false) => {
+      if (automatic.current || exclusive.current || moves.current.size) return;
+      const view = current.current?.view;
+      if (!view || !('games' in view)) return refresh(force);
+      const controller = new AbortController();
+      automatic.current = controller;
+      try {
+        await restore(force, pages.current, controller.signal);
+      } catch (error) {
+        if (!controller.signal.aborted) await fail(error);
+      } finally {
+        if (automatic.current === controller) automatic.current = undefined;
+      }
+    },
+    [fail, refresh, restore],
   );
   const finish = useCallback(
     async (proof: IdentityFinish, token?: string) => {
@@ -214,11 +246,17 @@ export function useSession(onInvite: (code: string) => void) {
       await restore(false, pages.current);
     }).finally(() => setInitialized(true));
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh();
+      if (state === 'active') void autoRefresh();
     });
     return () => subscription.remove();
-  }, [refresh, run, restore, finish, onInvite, resumeAdmin]);
-  useEffect(() => () => cache.clear(), [cache]);
+  }, [autoRefresh, run, restore, finish, onInvite, resumeAdmin]);
+  useEffect(
+    () => () => {
+      cancelAutomatic();
+      cache.clear();
+    },
+    [cache, cancelAutomatic],
+  );
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -327,6 +365,7 @@ export function useSession(onInvite: (code: string) => void) {
     }
     const inflight = moves.current;
     if (exclusive.current || inflight.has(circleId)) return;
+    cancelAutomatic();
     inflight.set(circleId, move.seat);
     setPending(new Map(inflight));
     setError('');
@@ -491,6 +530,8 @@ export function useSession(onInvite: (code: string) => void) {
     deleteAccount: () => remove(false),
     exitPractice: () => remove(true),
     refresh,
+    autoRefresh,
+    cancelAutomatic,
     play,
     previous: pages.current.length > 0,
     page: (cursor?: string) =>

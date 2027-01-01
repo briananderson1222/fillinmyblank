@@ -45,10 +45,13 @@ export async function request<T>(
   token?: string,
   payload?: unknown,
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = payload === undefined ? 'GET' : 'POST',
+  signal?: AbortSignal,
 ): Promise<T> {
   // A lost response can follow a committed move. Never retry writes automatically.
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort);
+  const timeout = setTimeout(abort, 15000);
   const unavailable = () =>
     new Error(
       method === 'GET'
@@ -76,9 +79,11 @@ export async function request<T>(
       },
       body: payload ? JSON.stringify(payload) : undefined,
     }).catch(() => {
-      if (!route.path.startsWith('review/')) report('unreachable');
+      if (!signal?.aborted && !route.path.startsWith('review/')) report('unreachable');
       throw unavailable();
     });
+    // A superseded read must not notify session listeners, even if fetch completed.
+    if (signal?.aborted) throw unavailable();
     if (response.status >= 500 && !route.path.startsWith('review/')) report('server');
     if (response.status === 401) {
       if (path === 'review/start')
@@ -109,6 +114,7 @@ export async function request<T>(
       throw unavailable();
     });
   } finally {
+    signal?.removeEventListener('abort', abort);
     clearTimeout(timeout);
   }
 }
@@ -119,8 +125,14 @@ export const joinGroup = (token: string, invite: string) =>
 export const practice = (botCount: number) =>
   request<Session>('sessions', demoPlayer(), { name: 'Player', practice: true, botCount });
 export const load = (token: string) => request<Inbox>('inbox', token);
-export const homePage = (token: string, cursor?: string) =>
-  request<HomeFeed>(cursor ? `home?cursor=${encodeURIComponent(cursor)}` : 'home', token);
+export const homePage = (token: string, cursor?: string, signal?: AbortSignal) =>
+  request<HomeFeed>(
+    cursor ? `home?cursor=${encodeURIComponent(cursor)}` : 'home',
+    token,
+    undefined,
+    'GET',
+    signal,
+  );
 
 export async function loadHome(token: string) {
   try {

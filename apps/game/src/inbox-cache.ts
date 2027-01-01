@@ -16,14 +16,16 @@ export function createInboxCache<T = Inbox>() {
       active = token;
     }
   }
+  const cancel = () => client.cancelQueries({ queryKey }, { silent: true });
   return {
+    cancel,
     read(token: string, fetcher: () => Promise<T>, force = false) {
       activate(token);
       return client.fetchQuery({ queryKey, queryFn: fetcher, ...(force ? { staleTime: 0 } : {}) });
     },
     async accept(token: string, result: T, partial = false) {
       if (active !== token) return;
-      await client.cancelQueries({ queryKey }, { silent: true });
+      await cancel();
       if (active !== token) return;
       // Updating one circle must not extend the freshness of all the other circles.
       const updatedAt = partial ? (client.getQueryState(queryKey)?.dataUpdatedAt ?? 0) : undefined;

@@ -414,6 +414,7 @@ export function Dashboard({
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   // One bounded refresh schedule per visit. A new reply must not restart the timers.
+  const { autoRefresh, cancelAutomatic } = session;
   const collecting = waiting.some(
     ({ game, seat }) => game.mode === 'friends' && seat.mine && seat.turn.kind === 'collect',
   );
@@ -431,11 +432,14 @@ export function Dashboard({
     if (!watching) return;
     const timers = [5000, 15000, 35000].map((delay) =>
       setTimeout(() => {
-        if (AppState.currentState === 'active') void refresh(true);
+        if (AppState.currentState === 'active') void autoRefresh(true);
       }, delay),
     );
-    return () => timers.forEach(clearTimeout);
-  }, [watching, refresh]);
+    return () => {
+      timers.forEach(clearTimeout);
+      cancelAutomatic();
+    };
+  }, [watching, autoRefresh, cancelAutomatic]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();

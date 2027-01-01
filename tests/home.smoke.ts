@@ -1014,6 +1014,115 @@ test('a guest can save a seat after a confirmed play or continue without connect
   await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
 });
 
+test('a held automatic refresh lets another game send before the old feed arrives', async (t) => {
+  const games = [game('one', 'Evening', false), game('two', 'Weekend', false)];
+  const sent = structuredClone(games[1].inbox);
+  sent.seats[1].turn = { kind: 'sent', card };
+  let held!: Route;
+  let reads = 0;
+  const writes: string[] = [];
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/home') {
+        if (++reads === 2) {
+          held = route;
+          return;
+        }
+        return reply(route, { profile, games });
+      }
+      writes.push(url.pathname);
+      return reply(route, sent);
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await page.clock.fastForward(5100);
+  await expect.poll(() => reads).toBe(2);
+  await button(page, 'Play next').click();
+  await button(page, 'Next turn').click();
+  await button(page, card).click();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Send my card').click();
+  await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
+  await reply(held, { profile, games });
+  await button(page, 'All games').click();
+  await expect(button(page, /Bea · Weekend/)).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(writes).toEqual(['/v1/games/two/moves']);
+  expect(reads).toBe(2);
+});
+
+test('manual refresh supersedes a held check and restores only the new account', async (t) => {
+  let held!: Route;
+  const tokens: string[] = [];
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      tokens.push(route.request().headers().authorization);
+      if (tokens.length === 2) {
+        held = route;
+        return;
+      }
+      if (tokens.length === 3)
+        return reply(route, {
+          profile: { id: 'second', name: 'Bea' },
+          games: [game('two', 'Weekend', false)],
+        });
+      return reply(route, { profile, games: [game('one', 'Evening', false)] });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect.poll(() => tokens.length).toBe(2);
+  await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Bea · Weekend/)).toBeVisible();
+  await reply(held, {}, 401);
+  await button(page, 'Play next').click();
+  await expect(page.getByText(/Weekend · ★/)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBe('replacement');
+  expect(tokens).toEqual(['Bearer local', 'Bearer local', 'Bearer replacement']);
+});
+
+test('a dropped check keeps play available and a current 401 ends the session', async (t) => {
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/identity') return reply(route, { providers: [] });
+      expect(url.pathname).toBe('/v1/home');
+      reads++;
+      if (reads === 2) return route.abort('internetdisconnected');
+      if (reads === 4) return reply(route, {}, 401);
+      return reply(route, { profile, games: [game('one', 'Evening', false)] });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await page.clock.fastForward(35000);
+  expect(reads).toBe(2);
+  await button(page, 'Refresh games').click();
+  await expect(button(page, 'Refresh games')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.clock.fastForward(5100);
+  await expect(button(page, /Play with friends/)).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
+  expect(reads).toBe(4);
+});
+
 test('waiting on multiple blanks shares one bounded refresh schedule', async (t) => {
   const games = [game('one', 'Evening', false), game('two', 'Weekend', false)];
   let reads = 0;
