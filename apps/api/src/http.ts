@@ -9,15 +9,8 @@ import { hash, json, secret, sessionDigest, social } from './social/router.ts';
 import { SocialError, view } from './social/model.ts';
 import { turn } from './social/turn.ts';
 
-export function api(
-  store?: Store,
-  local = false,
-  clock: () => number = Date.now,
-  invited?: readonly string[],
-  webOrigin?: string,
-  botsOnly = false,
-) {
-  const app = new Hono();
+export function publicApi(local: boolean, webOrigin?: string, App = Hono) {
+  const app = new App();
   app.use(
     '*',
     cors({
@@ -27,6 +20,19 @@ export function api(
     }),
   );
   app.get('/health', (c) => c.json({ ok: true }));
+  return app;
+}
+
+export function api(
+  store?: Store,
+  local = false,
+  clock: () => number = Date.now,
+  invited?: readonly string[],
+  webOrigin?: string,
+  botsOnly = false,
+  App?: typeof Hono,
+) {
+  const app = publicApi(local, webOrigin, App);
   app.use('/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (!store)
