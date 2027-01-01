@@ -194,19 +194,27 @@ for (const early of [true, false])
         away = await join('Gold', invite);
       const seat = seats[0].id;
       const delivered: string[] = [];
-      async function deliver() {
+      async function deliver(turn = true) {
         await runBatch(pool, 'deliver', settings, clock, async (url, init) => {
           assert.equal(url, 'https://fcm.googleapis.com/v1/projects/test-project/messages:send');
           const {
             message: { token: to, ...payload },
           } = JSON.parse(String(init.body));
           assert.deepEqual(payload, {
-            notification: {
-              title: 'Fill in my Blank',
-              body: 'New game activity. Your questionable judgment is requested.',
-            },
+            notification: turn
+              ? { title: 'You’re up!', body: 'A blank needs your answer or your verdict.' }
+              : {
+                  title: 'Fill in my Blank',
+                  body: 'New game activity. Your questionable judgment is requested.',
+                },
             data: { body: JSON.stringify({ screen: 'activity' }) },
-            android: { ttl: '900s', notification: { channel_id: 'activity' } },
+            android: turn
+              ? {
+                  ttl: '900s',
+                  priority: 'high',
+                  notification: { channel_id: 'turns', sound: 'default' },
+                }
+              : { ttl: '900s', notification: { channel_id: 'activity' } },
           });
           delivered.push(to);
           return Response.json({ name: 'projects/test-project/messages/' + randomUUID() });
@@ -230,7 +238,7 @@ for (const early of [true, false])
       const pick = { kind: 'crown', seat, answer: ballot.answers[0].id };
       await call('moves', host.token, pick);
       await call('moves', host.token, pick, 409);
-      assert.deepEqual(await deliver(), [first.address, second.address].sort());
+      assert.deepEqual(await deliver(false), [first.address, second.address].sort());
       const items = [
         ...(await activity(first.token)).items,
         ...(await activity(second.token)).items,

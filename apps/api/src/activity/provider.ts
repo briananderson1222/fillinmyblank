@@ -1,8 +1,10 @@
 import type { PushConfig, PushSettings } from './devices.ts';
+import type { Candidate } from './worker.ts';
 
 export type Transport = (url: string, init: RequestInit) => Promise<Response>;
 type Outcome = 'accepted' | 'failed' | 'limited' | 'unregistered' | 'unknown';
-const alert = {
+const turnAlert = { title: 'You’re up!', body: 'A blank needs your answer or your verdict.' };
+const recap = {
   title: 'Fill in my Blank',
   body: 'New game activity. Your questionable judgment is requested.',
 };
@@ -23,7 +25,12 @@ export function provider(config: PushConfig, settings: PushSettings, transport: 
   function check() {
     if (blocked) throw new Error('Provider rejected push credentials');
   }
-  async function send(platform: 'ios' | 'android', token: string, now: number): Promise<Outcome> {
+  async function send(
+    platform: 'ios' | 'android',
+    token: string,
+    now: number,
+    channel: Candidate['channel'],
+  ): Promise<Outcome> {
     check();
     const ios = platform === 'ios';
     const apns =
@@ -33,14 +40,22 @@ export function provider(config: PushConfig, settings: PushSettings, transport: 
       : 'https://fcm.googleapis.com/v1/projects/' + config.firebase + '/messages:send';
     // Both native serializers unpack "body" into content.data. Keep the visible
     // text separate, so taps have exactly one allowed destination.
+    const turn = channel === 'turn';
+    const alert = turn ? turnAlert : recap;
     const payload = ios
-      ? { aps: { alert }, body: activity }
+      ? { aps: turn ? { alert, sound: 'default' } : { alert }, body: activity }
       : {
           message: {
             token,
             notification: alert,
             data: { body: JSON.stringify(activity) },
-            android: { ttl: '900s', notification: { channel_id: 'activity' } },
+            android: turn
+              ? {
+                  ttl: '900s',
+                  priority: 'high',
+                  notification: { channel_id: 'turns', sound: 'default' },
+                }
+              : { ttl: '900s', notification: { channel_id: 'activity' } },
           },
         };
     const headers: Record<string, string> = {

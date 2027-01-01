@@ -21,12 +21,27 @@ export function supportsPush(offer: Offer) {
   );
 }
 
+async function prepareTurns() {
+  // Android keeps the original channel's importance across upgrades. Leave
+  // Activity quiet and never recreate a Turns channel the player silenced.
+  if (!(await Notifications.getNotificationChannelAsync('turns'))) {
+    await Notifications.setNotificationChannelAsync('turns', {
+      name: 'Your turn',
+      importance: Notifications.AndroidImportance.HIGH,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+      enableVibrate: true,
+      sound: 'default',
+    });
+  }
+}
+
 async function permitted() {
   const permission = await Notifications.getPermissionsAsync();
   if (!permission.granted || permission.ios?.allowsAlert === false) return false;
   if (Platform.OS === 'android') {
     const channel = await Notifications.getNotificationChannelAsync('activity');
     if (!channel || channel.importance === Notifications.AndroidImportance.NONE) return false;
+    await prepareTurns();
   }
   return true;
 }
@@ -96,7 +111,7 @@ export async function enablePush(
     },
     async permission() {
       await Notifications.requestPermissionsAsync({
-        ios: { allowAlert: true, allowBadge: false, allowSound: false },
+        ios: { allowAlert: true, allowBadge: false, allowSound: true },
       });
       return permitted();
     },

@@ -97,7 +97,13 @@ async function claim(
   events: true,
   player?: string,
 ): Promise<Fact[]>;
-async function claim(db: Pool, now: number, limit: number, events: false): Promise<Claim[]>;
+async function claim(
+  db: Pool,
+  now: number,
+  limit: number,
+  events: false,
+  player?: string,
+): Promise<Claim[]>;
 async function claim(db: Pool, now: number, limit: number, events: boolean, player?: string) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 32)
     throw new RangeError('Invalid batch size');
@@ -210,9 +216,10 @@ export async function drainActivity(
   sink: { send: (notice: Notice & { key: string }, job: Claim) => Promise<void> },
   clock = Date.now,
   limit = 16,
+  player?: string,
 ) {
   const now = clock();
-  const rows = await claim(db, now, limit, false);
+  const rows = await claim(db, now, limit, false, player);
   if (!rows.length) return 0;
   const allowed = await Promise.resolve()
     .then(() => check(rows))
