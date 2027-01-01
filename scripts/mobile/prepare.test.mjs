@@ -92,3 +92,39 @@ test('checksum applies to the reviewed Gradle distribution only', () => {
   assert.throws(() => wrapper(wrapper(url)));
   assert.throws(() => wrapper(url.replace('9.4.1', '9.5.0')));
 });
+
+test('iOS privacy declarations follow billing, push and advertising independently', (t) => {
+  const { expo: config } = JSON.parse(readFileSync('apps/game/app.json', 'utf8'));
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  const push = { EXPO_PUBLIC_PUSH_PROJECT_ID: '00000000-0000-4000-b000-000000000001' };
+  const ads = { FIMB_ADS_MODE: 'test' };
+  function purposes(env, type) {
+    process.env = { FIMB_BUILD_PLATFORM: 'ios', ...env };
+    const { privacyManifests } = appConfig({ config }).ios;
+    const matches = privacyManifests.NSPrivacyCollectedDataTypes.filter(
+      (item) => item.NSPrivacyCollectedDataType === 'NSPrivacyCollectedDataType' + type,
+    );
+    assert.ok(matches.length <= 1);
+    if (!matches.length) return [];
+    assert.equal(matches[0].NSPrivacyCollectedDataTypeLinked, true);
+    assert.equal(matches[0].NSPrivacyCollectedDataTypeTracking, false);
+    return matches[0].NSPrivacyCollectedDataTypePurposes;
+  }
+  const functionality = 'NSPrivacyCollectedDataTypePurposeAppFunctionality';
+  const advertising = 'NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising';
+  for (const mode of ['sandbox', 'live']) {
+    const billing = { EXPO_PUBLIC_BILLING_MODE: mode };
+    assert.deepEqual(purposes(billing, 'PurchaseHistory'), [functionality]);
+    assert.deepEqual(purposes(billing, 'DeviceID'), []);
+  }
+  assert.deepEqual(purposes(push, 'DeviceID'), [functionality]);
+  assert.deepEqual(purposes(ads, 'DeviceID'), [advertising]);
+  assert.deepEqual(purposes({ ...push, ...ads }, 'DeviceID'), [functionality, advertising]);
+  assert.deepEqual(purposes({ ...push, ...ads }, 'PurchaseHistory'), []);
+  assert.deepEqual(purposes({}, 'PurchaseHistory'), []);
+  assert.deepEqual(purposes({}, 'DeviceID'), []);
+  assert.deepEqual(purposes({}, 'EmailAddress'), [functionality]);
+});

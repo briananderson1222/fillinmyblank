@@ -38,6 +38,19 @@ module.exports = ({ config }) => {
       process.env.FIMB_FIREBASE_PROJECT_ID,
       android.package,
     );
+  // Declare only the capabilities in this binary. Ads add their own purposes below.
+  const privacy = config.ios.privacyManifests;
+  const collected = [...privacy.NSPrivacyCollectedDataTypes];
+  const functionality = (type) => ({
+    NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataType' + type,
+    NSPrivacyCollectedDataTypeLinked: true,
+    NSPrivacyCollectedDataTypeTracking: false,
+    NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+  });
+  if (project) collected.push(functionality('DeviceID'));
+  if (['live', 'sandbox'].includes(process.env.EXPO_PUBLIC_BILLING_MODE))
+    collected.push(functionality('PurchaseHistory'));
+
   const plugins = config.plugins?.map((plugin) =>
     Array.isArray(plugin) &&
     plugin[0] === 'expo-notifications' &&
@@ -50,7 +63,11 @@ module.exports = ({ config }) => {
       {
         ...config,
         plugins,
-        ios: { ...config.ios, buildNumber: build },
+        ios: {
+          ...config.ios,
+          buildNumber: build,
+          privacyManifests: { ...privacy, NSPrivacyCollectedDataTypes: collected },
+        },
         android,
       },
       process.env,
