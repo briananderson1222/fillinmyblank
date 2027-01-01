@@ -5,6 +5,7 @@ import { pruneActivity } from './activity/metrics.ts';
 import { drainPush, pruneDevices, type PushSettings, type Transport } from './activity/push.ts';
 import { socialCheck } from './activity/social.ts';
 import { drainActivity, TestSink } from './activity/worker.ts';
+import { directTransport } from './activity/transport.ts';
 import { pilotServices } from './pilot.ts';
 import { connect } from './pool.ts';
 
@@ -26,7 +27,7 @@ export async function runBatch(
       return { devices: await pruneDevices(pool, now), events: await pruneActivity(pool, now) };
     }
     case 'simulate': {
-      if (settings.ACTIVITY_DELIVERY || settings.EXPO_ACCESS_TOKEN)
+      if (settings.ACTIVITY_DELIVERY || settings.FCM_ACCESS_TOKEN || settings.APNS_PROVIDER_TOKEN)
         throw new Error('Simulation requires an isolated test environment');
       const sink = new TestSink();
       const noticesClaimed = await drainActivity(pool, socialCheck(pool, clock), sink, clock);
@@ -43,10 +44,29 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL for the intended database');
   const pool = connect(process.env.DATABASE_URL, 1);
   try {
-    if (process.argv.length > 3) throw new Error('Unexpected arguments');
-    console.log(
-      await runBatch(pool, process.argv[2] ?? 'events', { ...process.env }, Date.now, fetch),
-    );
+    const command = process.argv[2] ?? 'events';
+    const settings: PushSettings = { ...process.env };
+    if (
+      command === 'deliver' &&
+      process.argv[3] === '--provider-stdin' &&
+      process.argv.length === 4
+    ) {
+      let input = '';
+      for await (const chunk of process.stdin) {
+        input += chunk;
+        if (input.length > 8192) throw new Error('Oversized provider pass');
+      }
+      const pass = JSON.parse(input);
+      if (
+        pass.FCM_PROJECT_ID !== settings.FCM_PROJECT_ID ||
+        typeof pass.FCM_ACCESS_TOKEN !== 'string' ||
+        typeof pass.APNS_PROVIDER_TOKEN !== 'string'
+      )
+        throw new Error('Wrong provider pass');
+      settings.FCM_ACCESS_TOKEN = pass.FCM_ACCESS_TOKEN;
+      settings.APNS_PROVIDER_TOKEN = pass.APNS_PROVIDER_TOKEN;
+    } else if (process.argv.length > 3) throw new Error('Unexpected arguments');
+    console.log(await runBatch(pool, command, settings, Date.now, directTransport));
   } catch {
     console.error('Activity batch failed. Check the command, database and delivery configuration.');
     process.exitCode = 1;

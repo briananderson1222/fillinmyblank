@@ -44,16 +44,12 @@ async function revoke(token: string, registration: string) {
   if ((await SecureStore.getItemAsync(marker))?.split('/')[0] === registration) await forgetPush();
 }
 
-async function address(offer: Offer, devicePushToken?: Notifications.DevicePushToken) {
-  // Custom baseUrl opts out of unscoped SDK auto-registration. A listener
-  // always supplies its token to avoid recursively requesting another token.
-  return (
-    await Notifications.getExpoPushTokenAsync({
-      projectId: offer.projectId,
-      devicePushToken,
-      baseUrl: 'https://exp.host/--/api/v2/',
-    })
-  ).data;
+async function address(rotation?: Notifications.DevicePushToken) {
+  // Reuse the token on rotation. Calling the SDK again here can fire another listener.
+  const token = rotation ?? (await Notifications.getDevicePushTokenAsync());
+  if (token.type !== Platform.OS || typeof token.data !== 'string')
+    throw new Error('Unexpected notification provider');
+  return token.type === 'ios' ? token.data.toLowerCase() : token.data;
 }
 
 async function remember(
@@ -104,7 +100,7 @@ export async function enablePush(
       });
       return permitted();
     },
-    address: () => address(offer),
+    address: () => address(),
     register: (body) => request<PushRegistration>('activity/device', token, body),
   });
   if (!registered) return false;
@@ -138,7 +134,7 @@ export function useActivityPush(token: string | undefined, onOpenActivity: () =>
           rotate: refresh
             ? async (offer, registration) => {
                 if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
-                const next = await address(offer, device);
+                const next = await address(device);
                 if (!active || (await SecureStore.getItemAsync(marker)) !== saved) return;
                 const result = await request<PushRegistration>('activity/device', bearer, {
                   projectId: offer.projectId,

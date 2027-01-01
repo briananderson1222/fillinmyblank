@@ -30,7 +30,7 @@ module.exports = ({ config }) => {
   const project = process.env.EXPO_PUBLIC_PUSH_PROJECT_ID;
   const file = process.env.FIMB_GOOGLE_SERVICES_FILE;
   if (project && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(project))
-    throw new Error('Expected a lowercase Expo project UUID');
+    throw new Error('Expected a lowercase push scope UUID');
   if (file && !project) throw new Error('Firebase needs a push project');
   if (file || (project && process.env.FIMB_BUILD_PLATFORM === 'android'))
     android.googleServicesFile = firebaseFile(

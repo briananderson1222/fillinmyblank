@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { runBatch } from '../apps/api/src/drain.ts';
 import { activityBatch } from '../apps/api/src/activity/events.ts';
 import { drainPush, type PushSettings } from '../apps/api/src/activity/push.ts';
+import { directTransport } from '../apps/api/src/activity/transport.ts';
 import { activityRouter } from '../apps/api/src/activity/router.ts';
 import { socialViewer } from '../apps/api/src/activity/social.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
@@ -21,8 +22,8 @@ const pg = { skip: !connectionString };
 const minute = 60000;
 const day = 1440 * minute;
 const start = Date.UTC(2026, 1, 1);
-const address = () => `ExponentPushToken[${uuid()}]`;
-const invalid = { status: 'error', details: { error: 'DeviceNotRegistered' } };
+const address = () => randomBytes(32).toString('hex');
+const invalid = () => Response.json({ reason: 'Unregistered' }, { status: 410 });
 const offer = { projectId: uuid(), appId: 'com.example.beta', registered: false };
 
 test('native push requires explicit permission and a current panel, taps allow only Activity', async () => {
@@ -39,7 +40,7 @@ test('native push requires explicit permission and a current panel, taps allow o
       return granted;
     },
     address: async () => {
-      calls.push('expo');
+      calls.push('native');
       return token;
     },
     current: () => active,
@@ -60,7 +61,7 @@ test('native push requires explicit permission and a current panel, taps allow o
   assert.deepEqual(calls.splice(0), ['channel', 'permission']);
   granted = true;
   assert.ok(await registerWithConsent(offer, 1, 'android', actions));
-  assert.deepEqual(calls.splice(0), ['channel', 'permission', 'expo', 'register']);
+  assert.deepEqual(calls.splice(0), ['channel', 'permission', 'native', 'register']);
   await registerWithConsent(offer, 1, 'ios', {
     ...actions,
     address: async () => {
@@ -99,12 +100,14 @@ async function fixture(t: TestContext) {
   let now = start;
   const clock = () => now;
   const settings = {
-    ACTIVITY_DELIVERY: 'expo-beta',
+    ACTIVITY_DELIVERY: 'direct-beta',
     ACTIVITY_TESTER_IDS: [player, other, bot].join(','),
     PUSH_APP_ID: offer.appId,
     PUSH_PROJECT_ID: offer.projectId,
     PUSH_STORAGE_KEY: randomBytes(32).toString('hex'),
-    EXPO_ACCESS_TOKEN: uuid(),
+    FCM_PROJECT_ID: 'test-project',
+    APNS_PROVIDER_TOKEN: 'test.signing.token',
+    FCM_ACCESS_TOKEN: randomBytes(24).toString('hex'),
   };
   const prefs = {
     reminders: true,
@@ -159,6 +162,12 @@ async function fixture(t: TestContext) {
   const calls: { url: string; auth: string | null; body: unknown; redirect?: string }[] = [];
   const run = (data: unknown, config: PushSettings = settings) =>
     drainPush(db, config, clock, async (url, init) => {
+      if (url.includes('push.apple.com')) {
+        const headers = new Headers(init.headers);
+        assert.equal(headers.get('apns-topic'), offer.appId);
+        assert.equal(headers.get('apns-push-type'), 'alert');
+        assert.equal(headers.get('apns-expiration'), String(Math.floor(now / 1000) + 900));
+      }
       calls.push({
         url,
         auth: new Headers(init.headers).get('authorization'),
@@ -166,7 +175,7 @@ async function fixture(t: TestContext) {
         redirect: init.redirect,
       });
       if (data instanceof Error) throw data;
-      return data instanceof Response ? data : Response.json({ data });
+      return data instanceof Response ? data : new Response(null);
     });
   const devices = async () => (await db.query('SELECT * FROM push_devices')).rows;
   const deliveries = async () => (await db.query('SELECT * FROM push_deliveries')).rows;
@@ -201,7 +210,7 @@ test(
     for (const config of [
       {},
       { ...settings, ACTIVITY_DELIVERY: 'production' },
-      { ...settings, EXPO_ACCESS_TOKEN: '' },
+      { ...settings, FCM_PROJECT_ID: '' },
       { ...settings, PUSH_STORAGE_KEY: 'invalid' },
       { ...settings, ACTIVITY_TESTER_IDS: other },
       { ...settings, ACTIVITY_TESTER_IDS: `${player},bad` },
@@ -221,6 +230,10 @@ test(
     for (const change of [
       { permission: 'denied' },
       { token: 'bad' },
+      { token: 'ExpoPushToken[' + uuid() + ']' },
+      { token: 'abcd1234:' + 'x'.repeat(64) },
+      { platform: 'android' },
+      { token: 'A'.repeat(64) },
       { platform: 'web' },
       { projectId: uuid() },
       { appId: 'com.example.other' },
@@ -245,80 +258,86 @@ test(
 );
 
 test(
-  'one generic alert across concurrent drains, receipts stay separate from acceptance',
+  'concurrent drains send one APNs alert, with no receipt polling or sensitive fields',
   pg,
   async (t) => {
-    const { db, activate, daily, device, settings, run, calls, deliveries, advance } =
-      await fixture(t);
+    const { activate, daily, device, clock, run, calls, deliveries, advance } = await fixture(t);
     await activate();
     await daily();
-    assert.deepEqual(await run([], {}), { claimed: 0, receipts: 0 });
-    const ok = [{ status: 'ok', id: 'test-ticket' }];
-    await Promise.all([run(ok), run(ok)]);
+    await Promise.all([run(null), run(null)]);
     assert.deepEqual(calls, [
       {
-        url: 'https://exp.host/--/api/v2/push/send',
-        auth: `Bearer ${settings.EXPO_ACCESS_TOKEN}`,
+        url: 'https://api.sandbox.push.apple.com/3/device/' + device.token,
+        auth: 'Bearer test.signing.token',
         redirect: 'error',
-        body: [
-          {
-            to: device.token,
-            title: 'Fill in my Blank',
-            body: 'New game activity. Your questionable judgment is requested.',
-            data: { screen: 'activity' },
-            channelId: 'activity',
-            ttl: 900,
+        body: {
+          aps: {
+            alert: {
+              title: 'Fill in my Blank',
+              body: 'New game activity. Your questionable judgment is requested.',
+            },
           },
-        ],
+          body: { screen: 'activity' },
+        },
       },
     ]);
-    assert.equal((await deliveries())[0].status, 'pending');
-    await db.query("UPDATE activity_outbox SET due=0 WHERE channel='digest'");
-    advance(14 * minute);
-    assert.deepEqual(await run(ok), { claimed: 1, receipts: 0 });
-    assert.equal(calls.length, 1);
-    advance(minute);
-    assert.deepEqual(await run({}), { claimed: 0, receipts: 1 });
-    assert.deepEqual(calls[1], {
-      url: 'https://exp.host/--/api/v2/push/getReceipts',
-      auth: calls[0].auth,
-      redirect: 'error',
-      body: { ids: ['test-ticket'] },
-    });
-    advance(15 * minute);
-    await run({ 'test-ticket': { status: 'ok' } });
     const [settled] = await deliveries();
+    assert.equal(Number(settled.sent), clock());
     assert.equal(settled.status, 'accepted');
     assert.equal(settled.ticket, null);
     assert.equal(settled.due, null);
+    advance(15 * minute);
+    assert.deepEqual(await run(null), { claimed: 0, receipts: 0 });
+    assert.equal(calls.length, 1);
   },
 );
 
-test(
-  'stale permission and receipt cannot remove a rotated address, invalid tokens are purged',
-  pg,
-  async (t) => {
-    const { activate, daily, device, call, run, advance, devices, deliveries } = await fixture(t);
-    const registration = await activate();
-    await daily();
-    await run([{ status: 'ok', id: 'old' }]);
+test('a rejection in flight cannot remove a replacement registration', pg, async (t) => {
+  const { db, settings, clock, activate, daily, device, call, run, devices, deliveries } =
+    await fixture(t);
+  const registration = await activate();
+  await daily();
+  await drainPush(db, settings, clock, async () => {
     assert.equal((await call('/device', { ...device, token: address() })).status, 200);
-    assert.equal((await call('/device/remove', { registration })).status, 204);
-    advance(15 * minute);
-    await run({ old: invalid });
-    assert.equal((await devices()).length, 1);
-    await daily();
-    await run([{ status: 'ok', id: 'new' }]);
-    advance(15 * minute);
-    await run({ new: invalid });
-    assert.deepEqual(await devices(), []);
-    assert.deepEqual(await deliveries(), []);
-    await call('/device', device);
-    await daily();
-    await run([invalid]);
-    assert.deepEqual(await devices(), []);
-  },
-);
+    return invalid();
+  });
+  assert.equal((await call('/device/remove', { registration })).status, 204);
+  assert.equal((await devices()).length, 1);
+  await daily();
+  await run(invalid());
+  assert.deepEqual(await devices(), []);
+  assert.deepEqual(await deliveries(), []);
+});
+
+test('only an explicit FCM unregistration purges a device', pg, async (t) => {
+  const { call, device, prefs, daily, run, devices, deliveries, calls, settings } =
+    await fixture(t);
+  await call('/preferences', prefs);
+  const token = 'android-device:' + randomBytes(128).toString('base64url');
+  assert.equal((await call('/device', { ...device, platform: 'android', token })).status, 200);
+  await daily();
+  await run(Response.json({ error: { status: 'NOT_FOUND' } }, { status: 404 }));
+  assert.equal((await devices()).length, 1);
+  assert.equal((await deliveries())[0].status, 'failed');
+  assert.equal(calls[0].auth, 'Bearer ' + settings.FCM_ACCESS_TOKEN);
+  await daily();
+  await run(
+    Response.json(
+      {
+        error: {
+          details: [
+            {
+              '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError',
+              errorCode: 'UNREGISTERED',
+            },
+          ],
+        },
+      },
+      { status: 404 },
+    ),
+  );
+  assert.deepEqual(await devices(), []);
+});
 
 test(
   'consent and job privacy survive mute, unsubscribe, recovery and account deletion',
@@ -344,7 +363,7 @@ test(
     assert.equal((await call('/device', device)).status, 401);
     assert.equal((await call('/device', { ...device, revision: 4 }, 'new-session')).status, 200);
     await daily();
-    await run([{ status: 'ok', id: 'pending' }]);
+    await run(null);
     assert.equal((await deliveries()).length, 1);
     await db.query('DELETE FROM players WHERE id=$1', [player]);
     assert.deepEqual(await devices(), []);
@@ -395,7 +414,7 @@ test(
     assert.equal((await run([])).claimed, 1);
     assert.equal(calls.length, 0);
     advance(60 * minute);
-    await run([{ status: 'ok', id: 'quiet' }]);
+    await run(null);
     assert.equal(calls.length, 1);
     await daily();
     advance(60 * minute);
@@ -419,39 +438,24 @@ test(
   },
 );
 
-test(
-  'missing receipts expire, provider text is discarded and tampered addresses fail closed',
-  pg,
-  async (t) => {
-    const { db, activate, daily, run, advance, calls, deliveries } = await fixture(t);
-    await activate();
-    await daily();
-    await run([{ status: 'ok', id: 'one' }]);
-    for (let i = 0; i < 6; i++) {
-      advance(15 * minute);
-      await run(new Error('private provider error'));
-    }
-    assert.equal(calls.length, 6);
-    const [expired] = await deliveries();
-    assert.equal(expired.status, 'expired');
-    assert.equal(expired.ticket, null);
-    await daily();
-    await run([
-      {
-        status: 'error',
-        message: 'private provider error',
-        details: { error: 'InvalidCredentials' },
-      },
-    ]);
-    const outcomes = await deliveries();
-    assert.ok(outcomes.some((r) => r.status === 'failed'));
-    assert.equal(JSON.stringify(outcomes).includes('private provider error'), false);
-    await db.query("UPDATE push_devices SET platform='android'");
-    await daily();
-    await run([]);
-    assert.equal(calls.length, 7);
-  },
-);
+test('credentials fail closed and provider errors stay private', pg, async (t) => {
+  const { db, activate, daily, run, settings, calls, deliveries } = await fixture(t);
+  await activate();
+  await daily();
+  await assert.rejects(run(null, { ...settings, APNS_PROVIDER_TOKEN: '' }));
+  assert.equal(calls.length, 0);
+  await assert.rejects(
+    run(Response.json({ reason: 'private provider error' }, { status: 403 })),
+    /credentials/,
+  );
+  const outcomes = await deliveries();
+  assert.equal(outcomes[0].status, 'failed');
+  assert.equal(JSON.stringify(outcomes).includes('private provider error'), false);
+  await db.query("UPDATE push_devices SET platform='android'");
+  await daily();
+  await run(null);
+  assert.equal(calls.length, 1);
+});
 
 test('installation checks fail closed before rotating or routing after a tap', async () => {
   const actions: string[] = [];
@@ -518,8 +522,8 @@ test(
     assert.equal((await status()).status, 204);
     assert.equal((await call('/device', refresh)).status, 409);
     await daily();
-    await run([{ status: 'ok', id: 'ticket' }]);
-    assert.equal((calls[0].body as { to: string }[])[0].to, token);
+    await run(null);
+    assert.ok(calls[0].url.endsWith('/3/device/' + token));
     await db.query('DELETE FROM sessions WHERE player=$1', [player]);
     assert.equal((await call('/device', { ...device, refresh: next })).status, 401);
     assert.deepEqual(await devices(), []);
@@ -535,7 +539,7 @@ test(
       await fixture(t);
     const production = {
       ...settings,
-      ACTIVITY_DELIVERY: 'expo-production',
+      ACTIVITY_DELIVERY: 'direct-production',
       ACTIVITY_TESTER_IDS: undefined,
       ACTIVITY_DEVICE_CAP: '1',
     };
@@ -575,8 +579,9 @@ test(
     await run([], settings);
     assert.equal(calls.length, 0);
     await daily();
-    await run([{ status: 'ok', id: 'production-ticket' }], production);
+    await run(null, production);
     assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.startsWith('https://api.push.apple.com/3/device/'));
     await call('/unsubscribe', {}, player);
     assert.equal((await devices()).length, 0);
   },
@@ -598,10 +603,9 @@ test(
     await db.query('INSERT INTO memberships(player,circle) VALUES ($1,$2)', [player, circle]);
     let sends = 0;
     const batch = (command: string, config: PushSettings = settings) =>
-      runBatch(db, command, config, clock, async (url) => {
-        if (url.endsWith('getReceipts')) return Response.json({ data: {} });
+      runBatch(db, command, config, clock, async () => {
         sends++;
-        return Response.json({ data: [{ status: 'ok', id: uuid() }] });
+        return new Response(null);
       });
     async function enqueue(count: number) {
       await db.query('SELECT activity_append($1::jsonb)', [
@@ -649,3 +653,19 @@ test(
     assert.equal(sends, 5);
   },
 );
+
+test('push transport rejects alternate hosts, non-device paths and redirects before networking', async () => {
+  for (const url of [
+    'https://api.push.apple.com.evil.invalid/3/device/' + address(),
+    'https://api.push.apple.com/3/device/not-hex',
+    'https://exp.host/--/api/v2/push/send',
+    'https://fcm.googleapis.com/v1/projects/other/messages:send?test=true',
+  ])
+    await assert.rejects(directTransport(url, { method: 'POST', redirect: 'error' }));
+  await assert.rejects(
+    directTransport('https://api.push.apple.com/3/device/' + address(), {
+      method: 'POST',
+      redirect: 'follow',
+    }),
+  );
+});

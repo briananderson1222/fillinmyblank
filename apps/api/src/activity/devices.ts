@@ -10,7 +10,10 @@ export interface PushSettings {
   PUSH_PROJECT_ID?: string;
   PUSH_APP_ID?: string;
   PUSH_STORAGE_KEY?: string;
-  EXPO_ACCESS_TOKEN?: string;
+  FCM_PROJECT_ID?: string;
+  // The short-lived bearers are only supplied to the one-shot sender.
+  FCM_ACCESS_TOKEN?: string;
+  APNS_PROVIDER_TOKEN?: string;
 }
 
 export const consentLifetime = 28 * 86400000;
@@ -19,10 +22,10 @@ export function pushConfig(settings: PushSettings) {
   const testers = settings.ACTIVITY_TESTER_IDS?.split(',').map((s) => s.trim().toLowerCase());
   const mode = settings.ACTIVITY_DELIVERY;
   const cap = settings.ACTIVITY_DEVICE_CAP;
-  if (mode === 'expo-production') {
+  if (mode === 'direct-production') {
     if (testers || !cap || !/^(?:[1-9]|[1-7]\d|80)$/.test(cap)) return;
   } else if (
-    mode !== 'expo-beta' ||
+    mode !== 'direct-beta' ||
     cap !== undefined ||
     !testers ||
     testers.length > 80 ||
@@ -31,15 +34,15 @@ export function pushConfig(settings: PushSettings) {
     return;
   const projectId = settings.PUSH_PROJECT_ID;
   const appId = settings.PUSH_APP_ID;
-  const accessToken = settings.EXPO_ACCESS_TOKEN;
+  const firebase = settings.FCM_PROJECT_ID;
   const key = settings.PUSH_STORAGE_KEY;
   if (
     !projectId ||
     !pushDevice.shape.projectId.safeParse(projectId).success ||
     !appId ||
     !pushDevice.shape.appId.safeParse(appId).success ||
-    !accessToken ||
-    !/^[\x21-\x7e]{16,512}$/.test(accessToken) ||
+    !firebase ||
+    !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(firebase) ||
     !key ||
     !/^[0-9a-fA-F]{64}$/.test(key)
   )
@@ -48,10 +51,10 @@ export function pushConfig(settings: PushSettings) {
     mode,
     testers: testers ?? [],
     cap: Number(cap ?? 0),
-    eligible: (player: string) => mode === 'expo-production' || !!testers?.includes(player),
+    eligible: (player: string) => mode === 'direct-production' || !!testers?.includes(player),
     projectId: projectId.toLowerCase(),
     appId,
-    accessToken,
+    firebase,
     key: Buffer.from(key, 'hex'),
   };
 }
