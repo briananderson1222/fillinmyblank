@@ -12,6 +12,7 @@ import {
   appendActivity,
   recordActivity,
   activityBatch,
+  activityKey,
   type Observation,
 } from '../apps/api/src/activity/events.ts';
 import { activityRouter } from '../apps/api/src/activity/router.ts';
@@ -20,6 +21,7 @@ import {
   dispatchEvents,
   drainActivity,
   TestSink,
+  type Candidate,
   type CheckActivity,
 } from '../apps/api/src/activity/worker.ts';
 import { pruneActivity, retentionReport } from '../apps/api/src/activity/metrics.ts';
@@ -535,6 +537,90 @@ test(
       [player, others[0]],
     );
     assert.deepEqual(await viewer(req), { playerId: player, circleIds: [] });
+  },
+);
+
+test(
+  'delivery reads only pending hands and rechecks every verdict and digest scope',
+  { skip: !connectionString },
+  async (t) => {
+    const { db } = await fixture(t);
+    const peer = uid();
+    const random = { id: uid, index: () => 0 };
+    const state = empty();
+    for (const id of [player, peer, uid()]) join(state, id, 'P' + state.players.length, random);
+    const seat = state.seats[1].id;
+    playTurn(state, peer, { kind: 'post', seat, index: 0 }, random, start);
+    await db.query("INSERT INTO players(id,name) VALUES ($1,'Peer')", [peer]);
+    await db.query('INSERT INTO circles(id,state) VALUES ($1,$2)', [circle, state]);
+    await db.query('INSERT INTO memberships(player,circle) VALUES ($1,$3),($2,$3)', [
+      player,
+      peer,
+      circle,
+    ]);
+    const check = socialCheck(db, () => start + hour);
+    const verdict: Candidate = {
+      key: 'verdict',
+      player,
+      circle,
+      channel: 'verdict',
+      round: activityKey(uid()),
+      items: [],
+    };
+    const digest: Candidate = {
+      ...verdict,
+      key: 'digest',
+      channel: 'digest',
+      player: peer,
+      circle: null,
+      items: [
+        { kind: 'daily_completed', circle: null },
+        { kind: 'won', circle },
+      ],
+    };
+    const turn: Candidate = { ...verdict, key: 'turn', channel: 'turn', round: activityKey(seat) };
+    const reminder: Candidate = { ...turn, key: 'reminder', channel: 'reminder' };
+    const notices = [verdict, digest];
+    const query = t.mock.method<{ query(sql: string): Promise<{ rows: unknown[] }> }, 'query'>(
+      db,
+      'query',
+    );
+    async function projected(jobs: Candidate[], expected: string[]) {
+      query.mock.resetCalls();
+      assert.deepEqual(await check(jobs), new Set(expected));
+      assert.equal(query.mock.callCount(), 1);
+      const result = await query.mock.calls[0].result;
+      assert.ok(result);
+      return new Set(result.rows);
+    }
+    const recapRows = [
+      { player: peer, circle, state: null },
+      { player: peer, circle: null, state: null },
+    ];
+    assert.deepEqual(
+      await projected(notices, ['verdict', 'digest']),
+      new Set([...recapRows, { player, circle, state: null }]),
+    );
+    for (const job of [turn, reminder]) {
+      assert.deepEqual(
+        await projected([...notices, job], ['verdict', 'digest', job.key]),
+        new Set([...recapRows, { player, circle, state }]),
+      );
+    }
+    await db.query('UPDATE circles SET state=$1', [{ ...state, bots: [peer] }]);
+    assert.deepEqual(await check(notices), new Set());
+    assert.deepEqual(await check([turn, ...notices]), new Set());
+    playTurn(state, player, { kind: 'pass', seat }, random, start + hour);
+    await db.query('UPDATE circles SET state=$1', [state]);
+    assert.deepEqual(await check([turn, ...notices, reminder]), new Set(['verdict', 'digest']));
+    await db.query(
+      "INSERT INTO friendships(low_id,high_id,actor,status) VALUES (least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'blocked')",
+      [player, peer],
+    );
+    assert.deepEqual(await check(notices), new Set());
+    await db.query('DELETE FROM friendships');
+    await db.query('DELETE FROM memberships WHERE player=$1', [peer]);
+    assert.deepEqual(await check(notices), new Set(['verdict']));
   },
 );
 
