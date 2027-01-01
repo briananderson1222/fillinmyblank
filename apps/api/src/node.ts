@@ -41,7 +41,7 @@ const app = pool
         PUSH_APP_ID: process.env.PUSH_APP_ID,
         PUSH_PROJECT_ID: process.env.PUSH_PROJECT_ID,
         PUSH_STORAGE_KEY: process.env.PUSH_STORAGE_KEY,
-        EXPO_ACCESS_TOKEN: process.env.EXPO_ACCESS_TOKEN,
+        FCM_PROJECT_ID: process.env.FCM_PROJECT_ID,
       },
       local,
     )

@@ -111,7 +111,7 @@ export function activityRouter(
     c.set('viewer', viewer);
     await next();
   });
-  app.use('*', bodyLimit({ maxSize: 1024 }));
+  app.use('*', bodyLimit({ maxSize: 1536 }));
   app.get('/', async (c) =>
     c.json(await readFeed(db, c.get('viewer'), clock(), pushConfig(settings))),
   );

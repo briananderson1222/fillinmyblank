@@ -36,21 +36,26 @@ export interface ActivityFeed {
   items: ActivityItem[];
 }
 
-export const pushDevice = z.strictObject({
-  projectId: z.uuid(),
-  refresh: z.uuid().optional(),
-  appId: z
-    .string()
-    .max(160)
-    .regex(/^[A-Za-z][\w-]*(?:\.[A-Za-z][\w-]*)+$/),
-  platform: z.enum(['ios', 'android']),
-  permission: z.literal('granted'),
-  revision: z.int().positive(),
-  token: z
-    .string()
-    .max(256)
-    .regex(/^Expo(?:nent)?PushToken\[[\w-]{16,220}\]$/),
-});
+export const pushDevice = z
+  .strictObject({
+    projectId: z.uuid(),
+    refresh: z.uuid().optional(),
+    appId: z
+      .string()
+      .max(160)
+      .regex(/^[A-Za-z][\w-]*(?:\.[A-Za-z][\w-]*)+$/),
+    platform: z.enum(['ios', 'android']),
+    permission: z.literal('granted'),
+    revision: z.int().positive(),
+    token: z.string().max(1024),
+  })
+  .refine(
+    ({ platform, token }) =>
+      platform === 'ios'
+        ? /^(?:[0-9a-f]{2}){16,128}$/.test(token)
+        : /^[\w-]{8,}:[\w-]{24,}$/.test(token),
+    { path: ['token'] },
+  );
 export type PushDevice = z.infer<typeof pushDevice>;
 export const removePushDevice = z.strictObject({ registration: z.uuid() });
 export type PushRegistration = z.infer<typeof removePushDevice>;

@@ -144,12 +144,14 @@ for (const early of [true, false])
       let now = start;
       const clock = () => now;
       const settings = {
-        ACTIVITY_DELIVERY: 'expo-production',
+        ACTIVITY_DELIVERY: 'direct-production',
         ACTIVITY_DEVICE_CAP: '5',
         PUSH_PROJECT_ID: randomUUID(),
         PUSH_APP_ID: 'com.example.test',
         PUSH_STORAGE_KEY: randomBytes(32).toString('hex'),
-        EXPO_ACCESS_TOKEN: randomUUID(),
+        FCM_PROJECT_ID: 'test-project',
+        APNS_PROVIDER_TOKEN: 'test.signing.token',
+        FCM_ACCESS_TOKEN: randomBytes(24).toString('hex'),
       };
       const app = pilot(pool, settings, false, clock);
       async function call<T>(path: string, token: string, body?: unknown, status = 200) {
@@ -163,7 +165,7 @@ for (const early of [true, false])
       }
       async function join(name: string, invite?: string) {
         const { token } = await call<Session>('sessions', '', { name, invite }, 201);
-        const address = 'ExpoPushToken[' + randomUUID() + ']';
+        const address = 'android-test:' + randomUUID();
         await call('activity/preferences', token, {
           revision: 0,
           turns: true,
@@ -194,17 +196,20 @@ for (const early of [true, false])
       const delivered: string[] = [];
       async function deliver() {
         await runBatch(pool, 'deliver', settings, clock, async (url, init) => {
-          if (url.endsWith('getReceipts')) return Response.json({ data: {} });
-          const [{ to, ...payload }] = JSON.parse(String(init.body));
+          assert.equal(url, 'https://fcm.googleapis.com/v1/projects/test-project/messages:send');
+          const {
+            message: { token: to, ...payload },
+          } = JSON.parse(String(init.body));
           assert.deepEqual(payload, {
-            title: 'Fill in my Blank',
-            body: 'New game activity. Your questionable judgment is requested.',
-            data: { screen: 'activity' },
-            ttl: 900,
-            channelId: 'activity',
+            notification: {
+              title: 'Fill in my Blank',
+              body: 'New game activity. Your questionable judgment is requested.',
+            },
+            data: { body: JSON.stringify({ screen: 'activity' }) },
+            android: { ttl: '900s', notification: { channel_id: 'activity' } },
           });
           delivered.push(to);
-          return Response.json({ data: [{ status: 'ok', id: randomUUID() }] });
+          return Response.json({ name: 'projects/test-project/messages/' + randomUUID() });
         });
         return delivered.splice(0).sort();
       }
