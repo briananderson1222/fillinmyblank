@@ -12,6 +12,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { request } from '../client';
+import { demoToken } from '../review';
 import { defaultBotCount } from '@fimb/contracts/bots';
 import { canJudge } from './feed';
 import { paper, gold, ink } from '../card-motion';
@@ -60,7 +61,7 @@ export function Shop({ feed, onWallet, token, refresh, portrait, visit }: Props)
       onWallet={onWallet}
       visit={visit}
       portrait={portrait && { ...portrait, profile: feed.profile }}
-      token={token}
+      token={demoToken(token) ? undefined : token}
       playerId={feed.profile.id}
       request={send}
     />

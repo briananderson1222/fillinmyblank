@@ -26,6 +26,10 @@ export async function saveGuest(token: string | null, practice = false, previous
   else await SecureStore.deleteItemAsync(slot);
 }
 export class Expired extends Error {}
+export const expiredMessage = (token: string) =>
+  demoToken(token)
+    ? 'Review session ended. Sign in again under Settings → Store review.'
+    : 'You’ve been signed out. Sign in or use a recovery code to continue.';
 export class MissingRoute extends Error {}
 // Feature panels handle their own request feedback. Still invalidate the
 // owning guest when another device recovers it, even if a panel is open.
@@ -72,11 +76,13 @@ export async function request<T>(
       },
       body: payload ? JSON.stringify(payload) : undefined,
     }).catch(() => {
-      report('unreachable');
+      if (!route.path.startsWith('review/')) report('unreachable');
       throw unavailable();
     });
-    if (response.status >= 500) report('server');
+    if (response.status >= 500 && !route.path.startsWith('review/')) report('server');
     if (response.status === 401) {
+      if (path === 'review/start')
+        throw new Error('Check the store review password and try again.');
       if (!token)
         throw new Error(
           path === 'sessions/recover'
@@ -84,7 +90,7 @@ export async function request<T>(
             : 'Couldn’t sign you in. Try again.',
         );
       for (const listener of expiredListeners) listener(token);
-      throw new Expired('You’ve been signed out. Sign in or use a recovery code to continue.');
+      throw new Expired(expiredMessage(token));
     }
     if (!response.ok) {
       const body = await response.json().catch(() => null);
@@ -93,13 +99,11 @@ export async function request<T>(
       throw new Error(message);
     }
     if (response.status === 204) return undefined as T;
-    if (
-      route.path.startsWith('review/') &&
-      ['review/start', 'review/sessions', 'review/account'].includes(route.path)
-    ) {
+    if (route.path === 'review/account') throw unavailable();
+    if (route.path === 'review/start' || route.path === 'review/sessions') {
       const value = await response.json();
       if (typeof value?.token !== 'string' || !value.token) throw unavailable();
-      return { token: 'demo.' + value.token } as T;
+      return { token: `demo.${value.token}` } as T;
     }
     return await response.json().catch(() => {
       throw unavailable();
