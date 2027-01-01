@@ -1,4 +1,4 @@
--- Optional on 210 only. Use psql autocommit to release the metadata lock
+-- Optional after 230 and before 240. Use psql autocommit to release the metadata lock
 -- before the first batch. Later batches need only row locks on pending jobs.
 DO $$
 BEGIN

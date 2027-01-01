@@ -35,7 +35,7 @@ CREATE TRIGGER activity_dispatch_update
     OR (NEW.channel='event' AND (NEW.due IS NULL)<>(OLD.due IS NULL)))
   EXECUTE FUNCTION activity_dispatch_owner();
 
--- Same enqueue policy as 160, carrying the authoritative player through added.
+-- Same enqueue policy as 230, carrying the authoritative player through added.
 CREATE OR REPLACE FUNCTION activity_append(facts jsonb) RETURNS integer LANGUAGE sql AS $$
   WITH added AS (
     INSERT INTO activity_events AS old
@@ -71,7 +71,7 @@ CREATE OR REPLACE FUNCTION activity_append(facts jsonb) RETURNS integer LANGUAGE
         event_key AS source, channel, epoch, due, NULL::uuid AS event_player FROM notices
       UNION ALL
       SELECT 'event:' || event_key, event_key, 'event', 0, happened, player
-      FROM added WHERE kind IN ('answered','judged','won','reaction_received','daily_completed','turn_ready')
+      FROM added WHERE kind IN ('answered','judged','won','reaction_received','daily_completed')
     ) proposed ORDER BY key,due,source
     ON CONFLICT (job_key) DO UPDATE SET due=excluded.due
       WHERE old.source=excluded.source AND old.lease=0 AND old.due>excluded.due

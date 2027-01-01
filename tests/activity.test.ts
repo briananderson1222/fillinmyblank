@@ -159,7 +159,9 @@ test(
         { version: 1 },
         activityBatch([ready]),
       ]);
-      assert.equal((await tx.query('SELECT * FROM activity_outbox')).rowCount, 2);
+      assert.deepEqual((await tx.query('SELECT channel FROM activity_outbox')).rows, [
+        { channel: 'reminder' },
+      ]);
       assert.equal((await read()).items.length, 0);
       await tx.query('ROLLBACK');
     } finally {
@@ -423,6 +425,29 @@ test('a recap cannot include a group the player left', { skip: !connectionString
   await drainActivity(db, check, sink, () => start + day + 9 * hour);
   assert.equal(sink.received.size, 0);
 });
+
+test(
+  'the appender directly assigns reward owners and preserves opted-in turn notices',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, save, add } = await fixture(t);
+    await save({ turns: true, reminders: true });
+    // A fallback for direct SQL inserts must not mask a regression in activity_append.
+    await db.query('ALTER TABLE activity_outbox DISABLE TRIGGER activity_dispatch_insert');
+    const peer = uid();
+    await add(event('turn_ready'), { ...event('answered'), playerId: peer }, event('won'));
+    const jobs = await db.query(
+      `SELECT e.kind,q.channel,q.event_player FROM activity_outbox q
+       JOIN activity_events e ON e.event_key=q.source ORDER BY e.kind,q.channel`,
+    );
+    assert.deepEqual(jobs.rows, [
+      { kind: 'answered', channel: 'event', event_player: peer },
+      { kind: 'turn_ready', channel: 'reminder', event_player: null },
+      { kind: 'turn_ready', channel: 'turn', event_player: null },
+      { kind: 'won', channel: 'event', event_player: player },
+    ]);
+  },
+);
 
 test(
   'one foreground claim skips settled history and another player’s backlog',

@@ -70,12 +70,15 @@ test(
     const practice = await seed(true);
     const migrations = new URL('../apps/api/migrations/', import.meta.url);
     for (const file of (await readdir(migrations)).sort()) {
-      if (!file.endsWith('.sql') || file <= name || file >= '210') continue;
+      if (!file.endsWith('.sql') || file <= name || file >= '240') continue;
+      if (file === '210_identities.sql')
+        await pool.query("INSERT INTO identities VALUES ($1,'email','synthetic')", [
+          friends.guest.id,
+        ]);
       const source = await readFile(new URL(file, migrations), 'utf8');
       await pool.query(source);
       await pool.query('INSERT INTO schema_migrations VALUES ($1,$2)', [file, digest(source)]);
     }
-    await pool.query("INSERT INTO identities VALUES ($1,'email','synthetic')", [friends.guest.id]);
     await pool.query(
       `INSERT INTO activity_events(event_key,round_key,player,mode,kind,happened)
        SELECT k,k,$1,'daily','daily_completed',0 FROM unnest(ARRAY['retry','settled']) k`,
