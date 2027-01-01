@@ -182,8 +182,15 @@ export function activityRouter(
     const input = notificationPreferences.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: 'Check notification settings' }, 400);
     const p = input.data;
-    // Only IANA zones supported by this database may reach the game transaction.
-    const zone = await db.query('SELECT 1 FROM pg_timezone_names WHERE name=$1', [p.timeZone]);
+    const { playerId } = c.get('viewer');
+    // Reuse this player's validated zone. CASE skips enumerating all zones on repeat saves.
+    const zone = await db.query(
+      `SELECT 1 WHERE CASE
+         WHEN EXISTS (SELECT FROM activity_preferences WHERE player=$1 AND zone=$2) THEN true
+         ELSE EXISTS (SELECT FROM pg_timezone_names WHERE name=$2)
+       END`,
+      [playerId, p.timeZone],
+    );
     if (!zone.rowCount) return c.json({ error: 'Check time zone' }, 400);
     const saved = await db.query<NotificationPreferences>(
       `INSERT INTO activity_preferences AS a
@@ -199,7 +206,7 @@ export function activityRouter(
          digest_epoch=a.digest_epoch + ($5 OR NOT $4 OR a.zone<>$6)::int
        WHERE a.revision=$2 RETURNING ${fields}`,
       [
-        c.get('viewer').playerId,
+        playerId,
         p.revision,
         p.reminders,
         p.digest,
