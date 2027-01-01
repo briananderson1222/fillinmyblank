@@ -12,7 +12,6 @@ import {
   appendActivity,
   recordActivity,
   activityBatch,
-  activityKey,
   type Observation,
 } from '../apps/api/src/activity/events.ts';
 import { activityRouter } from '../apps/api/src/activity/router.ts';
@@ -544,6 +543,7 @@ test(
   'delivery reads only pending hands and rechecks every verdict and digest scope',
   { skip: !connectionString },
   async (t) => {
+    const { activityKey } = await import('../apps/api/src/activity/events.ts');
     const { db } = await fixture(t);
     const peer = uid();
     const random = { id: uid, index: () => 0 };
