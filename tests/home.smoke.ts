@@ -1095,6 +1095,69 @@ test('manual refresh supersedes a held check and restores only the new account',
 const resumeDashboard = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
+test('repeated sends keep other games moving without making old hands fresh', async (t) => {
+  const games = ['Watch', 'Club A', 'Club B', 'Club C'].map((title, i) =>
+    game(String(i), title, false),
+  );
+  const held: { route: Route; feed: HomeFeed }[] = [];
+  let pending!: Route;
+  let reads = 0;
+  const writes: string[] = [];
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/home') {
+        games[0].inbox.seats[0].turn = { kind: 'collect', count: ++reads, total: 6 };
+        const feed = structuredClone({ profile, games });
+        if (reads === 1 || reads === 5) return reply(route, feed);
+        held.push({ route, feed });
+        return;
+      }
+      writes.push(url.pathname);
+      const { inbox } = games[writes.length];
+      inbox.seats[1].turn = { kind: 'sent', card };
+      if (writes.length === 2) {
+        pending = route;
+        return;
+      }
+      return reply(route, inbox);
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(page.getByText('1 of 6 replies in')).toBeVisible();
+  for (let i = 1; i <= 3; i++) {
+    await page.clock.fastForward(5100);
+    await expect.poll(() => held.length).toBe(i);
+    await button(page, `Bea · ${games[i].title}`).click();
+    await button(page, card).click();
+    await button(page, 'Send my card').click();
+    // Exercise both response orders. The second move stays pending through the GET.
+    if (i === 2) {
+      await expect.poll(() => writes.length).toBe(i);
+      await expect(button(page, /Sending/)).toBeDisabled();
+    } else await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
+    const { route, feed } = held[i - 1];
+    await reply(route, feed);
+    await button(page, 'All games').click();
+    await expect(page.getByText(`${i + 1} of 6 replies in`)).toBeVisible();
+    if (i === 2) {
+      await expect(button(page, 'Refresh games')).toBeDisabled();
+      await reply(pending, games[i].inbox);
+      await expect(button(page, 'Refresh games')).toBeEnabled();
+    }
+    await expect(button(page, /Bea · Club/)).toHaveCount(3 - i);
+  }
+  expect(reads).toBe(4);
+  // Only the initial snapshot covered every game. Resume must revalidate it after 15s.
+  await resumeDashboard(page);
+  await expect(page.getByText('5 of 6 replies in')).toBeVisible();
+  expect(reads).toBe(5);
+  expect(writes).toEqual(['/v1/games/1/moves', '/v1/games/2/moves', '/v1/games/3/moves']);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('a successful resume clears a dropped check and restarts the schedule until expiry', async (t) => {
   let reads = 0;
   const page = await browserFixture(

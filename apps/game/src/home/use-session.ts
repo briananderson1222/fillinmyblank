@@ -33,9 +33,10 @@ import {
 import { forgetPortrait } from './portrait/store';
 import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
-import { type Snapshot, updateGame } from './feed';
+import { type Snapshot, mergeCheck, updateGame } from './feed';
 
 type Guest = { token: string; solo: boolean; view?: Snapshot };
+type HomeCheck = { controller: AbortController; played: Set<string> };
 
 // Membership changes, explicit reads and practice switches are exclusive. Moves in different
 // groups can overlap. Each response belongs to the guest and circle that sent it.
@@ -56,10 +57,10 @@ export function useSession(onInvite: (code: string) => void) {
   const moves = useRef(new Map<string, string>());
   const [pending, setPending] = useState(new Map<string, string>());
   const pages = useRef<string[]>([]);
-  const automatic = useRef<AbortController | undefined>(undefined);
+  const automatic = useRef<HomeCheck | undefined>(undefined);
   const cancelAutomatic = useCallback(() => {
     if (!automatic.current) return;
-    automatic.current.abort();
+    automatic.current.controller.abort();
     automatic.current = undefined;
     void cache.cancel();
   }, [cache]);
@@ -151,7 +152,8 @@ export function useSession(onInvite: (code: string) => void) {
 
   const lastVisit = useRef(0);
   const restore = useCallback(
-    async function restore(force: boolean, cursors: string[], signal?: AbortSignal): Promise<void> {
+    async function restore(force: boolean, cursors: string[], check?: HomeCheck): Promise<void> {
+      const signal = check?.controller.signal;
       const solo = await readGuest(true);
       const token = solo ?? (await readGuest());
       if (signal?.aborted) return;
@@ -173,13 +175,22 @@ export function useSession(onInvite: (code: string) => void) {
       const cursor = cursors.at(-1);
       const legacy = previous?.token === token && previous.view && !('games' in previous.view);
       const home = previous?.token === token && previous.view && 'games' in previous.view;
-      const view = await cache.read(
+      const updatedAt = check && cache.updatedAt();
+      let view = await cache.read(
         token,
         () =>
           solo || legacy ? load(token) : home ? homePage(token, cursor, signal) : loadHome(token),
         force,
       );
       if (signal?.aborted) return;
+      if (check?.played.size) {
+        // A scoped move can finish before or after this GET. Keep its circle
+        // protected for the entire request, even after it leaves the pending map.
+        const latest = current.current?.view;
+        if (!latest || !('games' in latest) || !('games' in view)) return;
+        view = mergeCheck(latest, view, check.played);
+        cache.patch(token, view, updatedAt);
+      }
       // A failed query invalidates its snapshot. Clear only its own alert after recovery.
       if (signal) setError((prior) => (prior?.automatic ? undefined : prior));
       publish({ token, solo: !!solo, view });
@@ -207,14 +218,14 @@ export function useSession(onInvite: (code: string) => void) {
       if (automatic.current || exclusive.current || moves.current.size) return;
       const view = current.current?.view;
       if (!view || !('games' in view)) return refresh(force);
-      const controller = new AbortController();
-      automatic.current = controller;
+      const check = { controller: new AbortController(), played: new Set<string>() };
+      automatic.current = check;
       try {
-        await restore(force, pages.current, controller.signal);
+        await restore(force, pages.current, check);
       } catch (error) {
-        if (!controller.signal.aborted) await fail(error, true);
+        if (!check.controller.signal.aborted && !check.played.size) await fail(error, true);
       } finally {
-        if (automatic.current === controller) automatic.current = undefined;
+        if (automatic.current === check) automatic.current = undefined;
       }
     },
     [fail, refresh, restore],
@@ -372,7 +383,7 @@ export function useSession(onInvite: (code: string) => void) {
     }
     const inflight = moves.current;
     if (exclusive.current || inflight.has(circleId)) return;
-    cancelAutomatic();
+    automatic.current?.played.add(circleId);
     inflight.set(circleId, move.seat);
     setPending(new Map(inflight));
     setError(undefined);
@@ -391,7 +402,8 @@ export function useSession(onInvite: (code: string) => void) {
       ) {
         setSaveSeat((previous) => previous ?? 'offer');
       }
-      await cache.accept(token, view, true);
+      if (automatic.current) cache.patch(token, view);
+      else await cache.accept(token, view, true);
     } catch (error) {
       if (moves.current === inflight) await fail(error);
     } finally {

@@ -435,11 +435,13 @@ export function Dashboard({
         if (AppState.currentState === 'active') void autoRefresh(true);
       }, delay),
     );
-    return () => {
-      timers.forEach(clearTimeout);
-      cancelAutomatic();
-    };
-  }, [watching, autoRefresh, cancelAutomatic]);
+    return () => timers.forEach(clearTimeout);
+  }, [watching, autoRefresh]);
+  // The page-wide check stays useful while moving between hands.
+  const playing = place === 'home' || (!!seat && !safety && !invites);
+  useEffect(() => {
+    if (!playing) cancelAutomatic();
+  }, [playing, cancelAutomatic]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();
@@ -447,7 +449,7 @@ export function Dashboard({
   const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
   const otherBallots = ballots.filter((target) => target.seat !== seat);
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
-  const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
+  const expand = playing || place === 'matching';
   const extras = feed.pilot && <Extras open={navigate} {...feed.pilot} />;
   const [snapshot, setSnapshot] = useState<{
     profile: HomeFeed['profile'];

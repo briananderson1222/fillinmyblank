@@ -94,7 +94,9 @@ export async function request<T>(
             ? 'That recovery code isn’t valid or was already used.'
             : 'Couldn’t sign you in. Try again.',
         );
-      for (const listener of expiredListeners) listener(token);
+      // A cancellable dashboard check handles expiry itself after checking
+      // whether an intervening move superseded this response.
+      if (!signal) for (const listener of expiredListeners) listener(token);
       throw new Expired(expiredMessage(token));
     }
     if (!response.ok) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { HomeFeed, HomeGame, Turn } from '@fimb/contracts';
 import { createInboxCache } from '../apps/game/src/inbox-cache.ts';
-import { turns, updateGame, nextTurn, waitingOn } from '../apps/game/src/home/feed.ts';
+import { turns, updateGame, nextTurn, waitingOn, mergeCheck } from '../apps/game/src/home/feed.ts';
 
 function group(circleId: string, mine: Turn, other: Turn = { kind: 'idle' }): HomeGame {
   return {
@@ -44,6 +44,21 @@ test('ballots come first and hands and last results remain independent of the ow
     ['three'],
   );
   assert.deepEqual(turns([]), { judging: [], hands: [], results: [] });
+});
+
+test('an overlapping read honors membership, preserves played circles by id and isolates profiles', () => {
+  const a = group('a', { kind: 'choose', prompts: [] });
+  const b = group('b', { kind: 'expired' });
+  const c = group('c', { kind: 'expired' });
+  const d = group('d', { kind: 'expired' });
+  const latest = { profile, games: [a, b, c, d] };
+  const fresh = group('c', { kind: 'choose', prompts: [] });
+  const old = group('a', { kind: 'expired' });
+  const read = { profile, games: [fresh, old, group('b', { kind: 'idle' })] };
+  const played = new Set(['a', 'b', 'd']);
+  assert.deepEqual(mergeCheck(latest, read, played).games, [fresh, a, b]);
+  const other = { ...read, profile: { id: 'other', name: 'Other' } };
+  assert.equal(mergeCheck(latest, other, played), latest);
 });
 
 test('a late read cannot roll back a move or put one player’s groups into another session', async (t) => {
