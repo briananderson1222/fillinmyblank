@@ -16,7 +16,11 @@ test(
   async (t) => {
     if (!connectionString) throw new Error('Test database required');
     const schema = `old_${randomUUID().replaceAll('-', '')}`;
-    const pool = new Pool({ connectionString, options: `-c search_path=${schema}`, max: 2 });
+    const pool = new Pool({
+      connectionString,
+      options: `-c search_path=${schema} -c statement_timeout=5000`,
+      max: 2,
+    });
     t.after(async () => {
       try {
         await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -79,14 +83,49 @@ test(
     );
     await pool.query(`INSERT INTO activity_outbox(job_key,source,channel,epoch,due,lease,attempts)
       VALUES ('event:retry','retry','event',0,60000,2,2),
-             ('event:settled','settled','event',0,NULL,1,1),
+             ('event:settled','settled','event',0,2000,1,1),
              ('notice','retry','digest',0,90000,0,0)`);
+    const prepare = await readFile(
+      new URL('../ops/prepare-activity-dispatch.sql', migrations),
+      'utf8',
+    );
+    await pool.query(prepare);
+    await pool.query(prepare);
+    const staged = await pool.query(
+      'SELECT count(*)::int AS n FROM activity_outbox WHERE event_player=$1',
+      [friends.guest.id],
+    );
+    assert.equal(staged.rows[0].n, 2);
+    // The old drain can settle a job and the old writer can add another between phases.
+    await pool.query("UPDATE activity_outbox SET due=NULL WHERE source='settled'");
+    await pool.query('SELECT activity_append($1)', [
+      JSON.stringify([
+        {
+          event_key: 'late',
+          round_key: 'late',
+          player: friends.guest.id,
+          mode: 'daily',
+          kind: 'daily_completed',
+          happened: 10000,
+        },
+      ]),
+    ]);
+    const reader = await pool.connect();
+    try {
+      await reader.query('BEGIN');
+      await reader.query('SELECT FROM activity_outbox LIMIT 1');
+      await assert.rejects(migrate(pool), { code: '55P03' });
+    } finally {
+      await reader.query('ROLLBACK');
+      reader.release();
+    }
     await migrate(pool);
     await migrate(pool);
     const jobs = await pool.query(
       'SELECT job_key,event_player,due::int,lease,attempts FROM activity_outbox ORDER BY job_key',
     );
     assert.deepEqual(jobs.rows, [
+      { job_key: 'event:late', event_player: friends.guest.id, due: 10000, lease: 0, attempts: 0 },
       { job_key: 'event:retry', event_player: friends.guest.id, due: 60000, lease: 2, attempts: 2 },
       { job_key: 'event:settled', event_player: null, due: null, lease: 1, attempts: 1 },
       { job_key: 'notice', event_player: null, due: 90000, lease: 0, attempts: 0 },
