@@ -5,7 +5,14 @@ import type { Inbox } from '@fimb/contracts';
 export function createInboxCache<T = Inbox>() {
   const client = new QueryClient({
     defaultOptions: {
-      queries: { staleTime: 15_000, gcTime: 120_000, retry: false, networkMode: 'always' },
+      queries: {
+        staleTime: 15_000,
+        gcTime: 120_000,
+        retry: false,
+        networkMode: 'always',
+        // Keep the exact snapshot published by the read or move, including its profile identity.
+        structuralSharing: false,
+      },
     },
   });
   const queryKey = ['inbox'];

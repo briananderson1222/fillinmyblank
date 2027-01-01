@@ -58,7 +58,16 @@ export function useSession(onInvite: (code: string) => void) {
   const pages = useRef<string[]>([]);
 
   const publish = useCallback((next?: Guest) => {
-    const old = current.current?.view;
+    // Restore still handles visits and cursors when the cache returns the displayed snapshot.
+    const previous = current.current;
+    if (
+      next?.view &&
+      previous?.token === next.token &&
+      previous.solo === next.solo &&
+      previous.view === next.view
+    )
+      return;
+    const old = previous?.view;
     const view = next?.view;
     if (
       Platform.OS === 'web' &&
