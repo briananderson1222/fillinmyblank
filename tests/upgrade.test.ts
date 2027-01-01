@@ -72,8 +72,29 @@ test(
       await pool.query('INSERT INTO schema_migrations VALUES ($1,$2)', [file, digest(source)]);
     }
     await pool.query("INSERT INTO identities VALUES ($1,'email','synthetic')", [friends.guest.id]);
+    await pool.query(
+      `INSERT INTO activity_events(event_key,round_key,player,mode,kind,happened)
+       SELECT k,k,$1,'daily','daily_completed',0 FROM unnest(ARRAY['retry','settled']) k`,
+      [friends.guest.id],
+    );
+    await pool.query(`INSERT INTO activity_outbox(job_key,source,channel,epoch,due,lease,attempts)
+      VALUES ('event:retry','retry','event',0,60000,2,2),
+             ('event:settled','settled','event',0,NULL,1,1),
+             ('notice','retry','digest',0,90000,0,0)`);
     await migrate(pool);
     await migrate(pool);
+    const jobs = await pool.query(
+      'SELECT job_key,event_player,due::int,lease,attempts FROM activity_outbox ORDER BY job_key',
+    );
+    assert.deepEqual(jobs.rows, [
+      { job_key: 'event:retry', event_player: friends.guest.id, due: 60000, lease: 2, attempts: 2 },
+      { job_key: 'event:settled', event_player: null, due: null, lease: 1, attempts: 1 },
+      { job_key: 'notice', event_player: null, due: 90000, lease: 0, attempts: 0 },
+    ]);
+    const replay = await pool.query(
+      "UPDATE activity_outbox SET due=0 WHERE source='settled' RETURNING event_player",
+    );
+    assert.equal(replay.rows[0].event_player, friends.guest.id);
     assert.deepEqual(
       (
         await pool.query('SELECT provider, verified_until FROM sessions WHERE player=$1', [

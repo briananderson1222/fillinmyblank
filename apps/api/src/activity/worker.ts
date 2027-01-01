@@ -107,18 +107,22 @@ async function claim(
 async function claim(db: Pool, now: number, limit: number, events: boolean, player?: string) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 32)
     throw new RangeError('Invalid batch size');
+  const scope = events
+    ? 'AND event_player=$4'
+    : 'AND source IN (SELECT event_key FROM activity_events WHERE player=$4)';
   // Committing the claim releases row locks before any callback. A crashed
   // claimant loses its lease and cannot overwrite a newer worker's outcome.
   const { rows } = await db.query<Claim | Fact>(
     `WITH picked AS (
        SELECT job_key,due FROM activity_outbox WHERE due <= $1 AND channel ${events ? '=' : '<>'} 'event'
-       ${player ? 'AND source IN (SELECT event_key FROM activity_events WHERE player=$4)' : ''}
+       ${player ? scope : ''}
        ORDER BY due, job_key
        LIMIT $2 FOR UPDATE SKIP LOCKED
      )
      UPDATE activity_outbox q SET lease=q.lease+1, attempts=q.attempts+1, due=$3
      FROM picked, activity_events e
      WHERE q.job_key=picked.job_key AND e.event_key=q.source
+       ${events && player ? 'AND e.player=$4' : ''}
      RETURNING picked.due::float8 AS scheduled, q.job_key AS key, q.channel, q.lease, q.attempts, e.player, e.circle, e.round_key AS round,
        q.source, e.kind, e.mode, e.happened::float8 AS happened,
        CASE WHEN q.channel='digest' THEN (

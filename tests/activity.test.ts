@@ -9,6 +9,7 @@ import type { ActivityFeed, NotificationPreferences } from '@fimb/contracts';
 import type { GameEvent } from '../apps/api/src/events.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import {
+  activityKey,
   appendActivity,
   recordActivity,
   activityBatch,
@@ -424,6 +425,108 @@ test('a recap cannot include a group the player left', { skip: !connectionString
 });
 
 test(
+  'one foreground claim skips settled history and another player’s backlog',
+  { skip: !connectionString },
+  async (t) => {
+    const { db } = await fixture(t);
+    const peer = uid();
+    await db.query("INSERT INTO players(id,name) VALUES ($1,'Peer')", [peer]);
+    await db.query(
+      `INSERT INTO activity_events(event_key,round_key,player,mode,kind,happened)
+       SELECT i::text,i::text,CASE WHEN i<=2048 THEN $1::uuid ELSE $2::uuid END,
+              'daily','daily_completed',i FROM generate_series(1,8192) i`,
+      [player, peer],
+    );
+    await db.query(
+      `INSERT INTO activity_outbox(job_key,source,channel,epoch,due)
+       SELECT 'event:'||event_key,event_key,'event',0,CASE WHEN player=$1 THEN happened END
+       FROM activity_events`,
+      [peer],
+    );
+    await db.query('ANALYZE activity_events; ANALYZE activity_outbox');
+    const query = t.mock.method(db, 'query');
+    const unexpected = async () => assert.fail();
+    assert.equal(await dispatchEvents(db, unexpected, () => start, 8, player), 0);
+    assert.equal(query.mock.callCount(), 1);
+    const [sql, values] = query.mock.calls[0].arguments;
+    query.mock.restore();
+    const { rows } = await db.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, values);
+    const plan = rows[0]['QUERY PLAN'][0].Plan;
+    const blocks = plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
+    t.diagnostic(`Empty player claim with 6,144 unrelated due jobs touched ${blocks} buffers`);
+    assert.ok(blocks <= 32);
+  },
+);
+
+test(
+  'foreground claims skip locked jobs, respect due order and share leases with the global drain',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, add } = await fixture(t);
+    const peer = uid();
+    const first = event('answered', start - 1);
+    const tied = [event('won'), event('judged'), event('answered')];
+    const ids = tied.map((fact) => activityKey(fact.id)).sort();
+    const other = { ...event('won', start - 2), playerId: peer };
+    await add(other, first, ...tied, event('won', start + 1));
+    const seen: string[] = [];
+    const consume = async (fact: GameEvent) => {
+      seen.push(fact.id);
+    };
+    const tx = await db.connect();
+    try {
+      await tx.query('BEGIN');
+      await tx.query('SELECT FROM activity_outbox WHERE source=$1 FOR UPDATE', [
+        activityKey(first.id),
+      ]);
+      assert.equal(await dispatchEvents(db, consume, () => start, 2, player), 2);
+      assert.deepEqual(seen, ids.slice(0, 2));
+    } finally {
+      await tx.query('ROLLBACK');
+      tx.release();
+    }
+    seen.length = 0;
+    assert.equal(await dispatchEvents(db, consume, () => start, 8, player), 2);
+    assert.deepEqual(seen, [activityKey(first.id), ids[2]]);
+    seen.length = 0;
+    assert.equal(await dispatchEvents(db, consume, () => start), 1);
+    assert.deepEqual(seen, [activityKey(other.id)]);
+  },
+);
+
+test(
+  'a lost foreground claim can be retried globally only after lease expiry',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, add } = await fixture(t);
+    await add(event('won'));
+    const query = t.mock.method(db, 'query', async (sql: string, values: unknown[]) => {
+      const client = await db.connect();
+      try {
+        await client.query(sql, values);
+        throw new Error('lost claim response');
+      } finally {
+        client.release(true);
+      }
+    });
+    const seen: string[] = [];
+    const consume = async (fact: GameEvent) => {
+      seen.push(fact.id);
+    };
+    await assert.rejects(
+      dispatchEvents(db, consume, () => start, 8, player),
+      /lost claim response/,
+    );
+    query.mock.restore();
+    assert.equal(await dispatchEvents(db, consume, () => start + 59999), 0);
+    assert.equal(seen.length, 0);
+    assert.equal(await dispatchEvents(db, consume, () => start + 60000), 1);
+    assert.equal(await dispatchEvents(db, consume, () => start + day, 8, player), 0);
+    assert.equal(seen.length, 1);
+  },
+);
+
+test(
   'a private event consumer can replay a partial credit without opt-in or duplicate effects',
   { skip: !connectionString },
   async (t) => {
@@ -448,7 +551,7 @@ test(
     };
     assert.equal(await dispatchEvents(db, consume, () => start), 1);
     assert.equal(await dispatchEvents(db, consume, () => start), 0);
-    assert.equal(await dispatchEvents(db, consume, () => start + 60000), 1);
+    assert.equal(await dispatchEvents(db, consume, () => start + 60000, 8, player), 1);
     assert.equal(await dispatchEvents(db, consume, () => start + day), 0);
     assert.equal(receipts.size, 1);
     assert.ok(previous);
