@@ -29,6 +29,12 @@ The indexed ledger read checks seven gift keys in the wallet query. A daily clai
 
 Use `accessiblePacks(activeProducts).map(pack => pack.id)` with current member entitlements for new deals. Restrict the union to approved deck IDs. New deals use a single SQL projection inside the existing circle lock, sharing the exclusive expiry and refund conditions of `postgresShop(pool).activeProducts(memberIds, nowMs)`. The private shop returns active product IDs. Group responses only list themes. See [billing](billing.md) for setup and release gates.
 
+## Postcard frame checks
+
+`GET /v1/shop?view=products` returns only the signed-in human player’s active product IDs in [ShopProducts](../packages/contracts/src/shop.ts). The pilot uses three statements for session resolution, player validation and the same indexed receipt lookup as the full Shop. Highlights checks once when a preview opens and again on each Souvenir export. Responses use `no-store`. Older servers ignore the query and return a full ShopView with the same products field.
+
+These checks skip the wallet and leave reward events pending. XP, coins and standings may update later, when the player next opens Shop or Rewards or an operator drains events. Each full read still processes up to eight events. Check the backlog before [pruning activity](push.md).
+
 ## Cost and checks
 
 No new service, background task, persistent connection or idle timer. The private pilot target is zero incremental monthly service spend. A shop read takes two shop statements, a mutation with refreshed view takes three, an award or group lookup takes one, plus Social checks. At 80 players with two reads, two mutations, five awards and two group lookups per day, that adds 480 HTTP requests if each group lookup uses HTTP and 1,360 shop statements per day. Budget separately for authentication, membership and [progression](../apps/api/src/progression/README.md). Each shop read adds one outbox claim, plus one settlement when events are present. At that volume, allow another 160–320 statements per day before processing those events. Five credits per player per day add about 12,000 ledger rows per month, roughly 4 MB at 350 bytes each including indexes. Monitor growth before expansion. Each player can add 14 purchase rows. Receipts retain one row per transaction including refunds.

@@ -159,10 +159,14 @@ async function journey(dispatch: Dispatch) {
   assert.equal((await send('home', a)).status, 401);
   assert.deepEqual((await home(recovered.token)).profile, { ...first.profile, avatar: 'miso' });
   assert.equal((await home(recovered.token)).games[0].circleId, second.circleId);
-  assert.equal(
-    (await send(`groups/${second.circleId}`, recovered.token, undefined, 'DELETE')).status,
-    204,
-  );
+  // A rotation can commit before the host leaves, or miss the departed member.
+  // Neither order should leave the successor with an active invite.
+  const [departure, rotation] = await Promise.all([
+    send(`groups/${second.circleId}`, recovered.token, undefined, 'DELETE'),
+    send(`groups/${second.circleId}/invite`, recovered.token, {}),
+  ]);
+  assert.equal(departure.status, 204);
+  assert.ok(rotation.status === 200 || rotation.status === 404);
   assert.deepEqual((await home(recovered.token)).games, []);
   const successor = await read<GroupInfo>(`groups/${second.circleId}`, b);
   assert.equal(successor.owner, true);

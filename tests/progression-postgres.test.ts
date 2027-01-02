@@ -421,6 +421,11 @@ test(
       assert.equal(fresh.endsAt, now + 7 * day);
       assert.ok(fresh.race);
       themes.add(fresh.race.title);
+      assert.deepEqual((await rewards.profile(a, now)).cup, {
+        ...fresh.race,
+        score: 0,
+        endsAt: fresh.endsAt,
+      });
       for (const playerId of [a, b, c]) {
         await rewards.consume(fact('answered', { playerId, occurredAt: now }));
         await rewards.consume(fact('daily_completed', { playerId, occurredAt: now }));
@@ -434,6 +439,9 @@ test(
         }
       }
       const scores = (await board()).entries;
+      const mine = await rewards.profile(a, now);
+      assert.equal(mine.cup?.score, scores.find((row) => row.mine)?.score);
+      assert.equal(mine.dailyBlank?.completed, true);
       assert.deepEqual(scores, [
         { rank: 1, mine: true, score: 1, name: 'Player' },
         { rank: 1, mine: false, score: 1, name: 'Player' },
@@ -478,3 +486,21 @@ test(
     assert.equal((await profile(a, start + day)).recent, undefined);
   },
 );
+
+test('a returning player breaks ties by event key at the 100-event cutoff', db, async (t) => {
+  const { pool, profile } = await fixture(t);
+  await pool.query(
+    `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+     VALUES ('tie-a','a',$1,$2,'friends','won',$3), ('tie-b','b',$1,$2,'friends','verdict',$3)`,
+    [a, crypto.randomUUID(), start],
+  );
+  await pool.query(
+    `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+     SELECT i::text,i::text,CASE WHEN i<=99 THEN $1 ELSE $2 END::uuid,$3,'friends','answered',$4::bigint+i
+     FROM generate_series(1,200) i`,
+    [a, b, crypto.randomUUID(), start],
+  );
+  assert.deepEqual((await profile(a, start)).recent, { wins: 1, results: 2 });
+  assert.deepEqual((await profile(a, start + day)).recent, { wins: 0, results: 1 });
+  assert.equal((await profile(c, start + day)).recent, undefined);
+});

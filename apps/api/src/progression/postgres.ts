@@ -27,11 +27,14 @@ const snapshot = `
        FROM progression_runs WHERE player_id=$1 AND first_day <= $3
        ORDER BY first_day DESC LIMIT 1) AS previous`;
 
+// On PostgreSQL 17, equality lets the planner drop player from ORDER BY and
+// scan activity_retention past every newer event. Singleton ANY keeps the
+// full activity_player_recent ordering for the limited scan.
 const profile = `
   SELECT p.totals, p.featured, p.seen, ${snapshot},
   (SELECT json_build_object('wins',count(*) FILTER (WHERE kind='won'),'results',count(*))
-   FROM (SELECT kind,mode FROM activity_events WHERE player=$1::text::uuid AND happened<=$4
-     ORDER BY happened DESC,event_key DESC LIMIT 100) latest
+   FROM (SELECT kind,mode FROM activity_events WHERE player=ANY(ARRAY[$1::text::uuid]) AND happened<=$4
+     ORDER BY player,happened DESC,event_key DESC LIMIT 100) latest
    WHERE mode='friends' AND kind IN ('won','verdict')) AS recent
   FROM (VALUES ($1::text)) AS viewer(id)
   LEFT JOIN progression_profiles p ON p.player_id=viewer.id`;
