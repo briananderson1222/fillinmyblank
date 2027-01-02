@@ -4,7 +4,7 @@ import { UsageNotice } from '../UsageNotice';
 import { actionTarget } from '../action-target';
 import { QuickPlayLink, SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   AppState,
@@ -416,29 +416,48 @@ export function Dashboard({
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   // One bounded refresh schedule per visit. A new reply must not restart the timers.
-  const { autoRefresh, cancelAutomatic } = session;
+  const { autoRefresh, cancelAutomatic, offlineCheck } = session;
   const collecting = waiting.some(
     ({ game, seat }) => game.mode === 'friends' && seat.mine && seat.turn.kind === 'collect',
   );
   const watching =
-    place === 'home' && collecting && !session.error
+    place === 'home' && collecting
       ? 'home'
       : game?.mode === 'friends' &&
           !invites &&
           !safety &&
-          !session.error &&
           (seat?.turn.kind === 'collect' || seat?.turn.kind === 'sent')
         ? key
         : undefined;
+  // An alert pauses the schedule. Clearing it does not begin a new visit.
+  const attempts = useRef(0);
   useEffect(() => {
-    if (!watching) return;
-    const timers = [5000, 15000, 35000].map((delay) =>
-      setTimeout(() => {
-        if (AppState.currentState === 'active') void autoRefresh(true);
-      }, delay),
-    );
+    if (watching) attempts.current = 0;
+  }, [watching]);
+  useEffect(() => {
+    const delays = [5000, 15000, 35000];
+    const remaining = delays.length - attempts.current;
+    if (!watching || !remaining) return;
+    const check = () => {
+      if (AppState.currentState !== 'active') return;
+      attempts.current++;
+      void autoRefresh(true);
+    };
+    if (session.error) {
+      if (!offlineCheck || !attempts.current) return;
+      // The browser can reconnect between the failed request and this effect.
+      if (navigator.onLine) return check();
+      const online = (event: Event) => {
+        if (!event.isTrusted || !navigator.onLine) return;
+        window.removeEventListener('online', online);
+        check();
+      };
+      window.addEventListener('online', online);
+      return () => window.removeEventListener('online', online);
+    }
+    const timers = delays.slice(0, remaining).map((delay) => setTimeout(check, delay));
     return () => timers.forEach(clearTimeout);
-  }, [watching, autoRefresh]);
+  }, [watching, autoRefresh, session.error, offlineCheck]);
   // The page-wide check stays useful while moving between hands.
   const playing = place === 'home' || (!!seat && !safety && !invites);
   useEffect(() => {
