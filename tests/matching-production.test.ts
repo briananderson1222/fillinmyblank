@@ -51,7 +51,7 @@ async function fixture(t: TestContext) {
       assert.ok(Buffer.byteLength(data) <= budgets.inboxBytes);
       assert.doesNotMatch(
         data,
-        /"(ticket|lastAssigned|lastAudience|lastWinner|postedAt|ballotAt|secret)":|Guest[0-9a-f]{8}/,
+        /"(ticket|lastAssigned|lastAudience|lastWinner|postedAt|ballotAt|cleanupAt|secret)":|Guest[0-9a-f]{8}/,
       );
     }
     return (data && status !== 404 ? JSON.parse(data) : undefined) as T;
@@ -348,6 +348,160 @@ test(
 );
 
 test(
+  'unchanged waiting games use one statement and keep slot order for tied tickets',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, request, tick } = await fixture(t);
+    enable(members);
+    const players = await Promise.all([create(), create(), create()]);
+    const [reader, first] = players;
+    const games = [];
+    for (const player of players) games.push((await match(player.token, join)).games[0]);
+    for (const [i, { circleId, inbox }] of games.entries()) {
+      await match(players[i].token, move(circleId, inbox.seats[0].id));
+    }
+    for (const { circleId, inbox } of games.slice(1)) {
+      await match(reader.token, move(circleId, inbox.seats[0].id, 'play'));
+    }
+    // Touch the earlier slot last so heap order is not assignment order.
+    await pool.query('UPDATE matching_queue SET expires=expires WHERE player=$1', [first.id]);
+    tick(15000);
+    const query = t.mock.method(Client.prototype, 'query');
+    const view = await request<MatchingView>(reader.token, 'matching?cursor=' + games[0].circleId);
+    assert.equal(query.mock.callCount(), 1);
+    assert.deepEqual(
+      view.games.map((g) => g.circleId),
+      games.map((g) => g.circleId),
+    );
+    assert.equal(view.games[0].inbox.seats[0].turn.kind, 'collect');
+    assert.equal(view.nextQuick, undefined);
+    for (const player of players) assert.ok(!JSON.stringify(view).includes(player.id));
+    tick(2 * day);
+    query.mock.resetCalls();
+    const next = await match(reader.token);
+    assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(games[0].circleId));
+    assert.notEqual(next.games[0].inbox.seats[0].id, games[0].inbox.seats[0].id);
+    query.mock.resetCalls();
+    assert.deepEqual(await match(reader.token), next);
+    assert.equal(query.mock.callCount(), 1);
+  },
+);
+
+test('pending expiry skips the preview and a failed cleanup can be retried', pg, async (t) => {
+  const { pool, create, match, enable, tick } = await fixture(t);
+  enable(members);
+  const { token } = await create();
+  const { circleId, inbox } = (await match(token, join)).games[0];
+  const seat = inbox.seats[0].id;
+  const pending = await match(token, move(circleId, seat));
+  tick(day - 1);
+  const query = t.mock.method(Client.prototype, 'query');
+  assert.deepEqual(await match(token), pending);
+  assert.equal(query.mock.callCount(), 1);
+  tick(1);
+  await pool.query(
+    "ALTER TABLE matching_queue ADD CONSTRAINT keep_pending CHECK (ticket ? 'pending')",
+  );
+  await match(token, undefined, 500);
+  await pool.query('ALTER TABLE matching_queue DROP CONSTRAINT keep_pending');
+  query.mock.resetCalls();
+  const next = await match(token);
+  assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(circleId));
+  assert.notEqual(next.games[0].inbox.seats[0].id, seat);
+  query.mock.resetCalls();
+  assert.deepEqual(await match(token), next);
+  assert.equal(query.mock.callCount(), 1);
+});
+
+test(
+  'missing or stale cleanup hints cannot change the lifetime of a waiting post',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, tick } = await fixture(t);
+    enable(members);
+    const { token, id } = await create();
+    const { circleId, inbox } = (await match(token, join)).games[0];
+    let seat = inbox.seats[0].id;
+    for (const hint of [null, 7 * day]) {
+      const pending = await match(token, move(circleId, seat));
+      const setHint = (at: number | null) =>
+        pool.query(
+          `UPDATE matching_queue SET ticket=CASE WHEN $2::bigint IS NULL THEN ticket - 'cleanupAt'
+        ELSE jsonb_set(ticket,'{cleanupAt}',to_jsonb($2::bigint)) END WHERE player=$1`,
+          [id, at],
+        );
+      await setHint(0);
+      assert.deepEqual(await match(token), pending);
+      await setHint(hint);
+      tick(day);
+      const next = await match(token);
+      assert.notEqual(next.games[0].inbox.seats[0].id, seat);
+      assert.deepEqual(await match(token), next);
+      seat = next.games[0].inbox.seats[0].id;
+    }
+  },
+);
+
+test(
+  'a Quick Play read racing a session rotation rechecks the bearer after commit',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable } = await fixture(t);
+    enable(members);
+    const { id, token } = await create();
+    await match(token, join);
+    const writer = await pool.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('UPDATE sessions SET digest=$1 WHERE player=$2', [
+        await hash(crypto.randomUUID()),
+        id,
+      ]);
+      const query = t.mock.method(Client.prototype, 'query');
+      const read = match(token, undefined, 401);
+      await t.waitFor(() => assert.ok(query.mock.callCount() >= 2));
+      await writer.query('COMMIT');
+      await read;
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+    }
+  },
+);
+
+test('a Quick Play visit observes the outcome of a concurrent ticket removal', pg, async (t) => {
+  const { pool, create, match, enable } = await fixture(t);
+  enable(members);
+  const { id, token } = await create();
+  const joined = await match(token, join);
+  const writer = await pool.connect();
+  const query = t.mock.method(Client.prototype, 'query');
+  try {
+    for (const outcome of ['ROLLBACK', 'COMMIT']) {
+      await writer.query('BEGIN');
+      await writer.query(
+        'UPDATE matching_queue SET player=NULL, ticket=NULL, expires=NULL WHERE player=$1',
+        [id],
+      );
+      query.mock.resetCalls();
+      const read = match(token);
+      // The reader must have discarded its old snapshot before the writer finishes.
+      await t.waitFor(() => assert.ok(query.mock.callCount() >= 2));
+      await writer.query(outcome);
+      const view = await read;
+      if (outcome === 'ROLLBACK') assert.deepEqual(view, joined);
+      else {
+        assert.equal(view.quick, undefined);
+        assert.deepEqual(view.games, []);
+      }
+    }
+  } finally {
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
+
+test(
   'disconnected players lose pending eligibility and active hands in quick play and parties',
   pg,
   async (t) => {
@@ -623,9 +777,13 @@ test(
     assert.equal(ballot.answers.length, 2);
     await match(c.token, move(circleId, seat, 'play'), 409);
     tick(2 * day - 1);
+    const query = t.mock.method(Client.prototype, 'query');
     assert.equal((await match(a.token)).games[1].inbox.seats[0].turn.kind, 'sent');
+    assert.equal(query.mock.callCount(), 1);
     tick(1);
+    query.mock.resetCalls();
     assert.equal((await match(a.token)).games.length, 1);
+    assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(circleId));
     const replacement = (await match(judge.token)).games[0].inbox.seats[0];
     assert.notEqual(replacement.id, seat);
     assert.equal(replacement.turn.kind, 'choose');
@@ -854,6 +1012,7 @@ test(
     assert.equal(lobby.solo?.circleId, circleId);
     const joined = await call<MatchingView>('matching', linked.token, join);
     assert.equal(joined.quick?.botFill, false);
+    assert.deepEqual(await call<MatchingView>('matching', linked.token), joined);
     await call('matching', linked.token, { kind: 'leave', circleId: joined.quick?.circleId });
   },
 );
@@ -881,7 +1040,11 @@ test(
     );
     await match(b.token, undefined, 403);
     await match(b.token, party, 403);
+    const query = t.mock.method(Client.prototype, 'query');
     const after = await match(a.token);
+    // Only the locked read should transfer the affected bucket for cleanup.
+    const preview = await query.mock.calls[0].result;
+    assert.ok(!JSON.stringify(preview).includes(circleId));
     assert.equal(after.games[0].inbox.seats[0].turn.kind, 'choose');
     assert.notEqual(after.games[0].inbox.seats[0].id, inbox.seats[0].id);
     await erase(b.token);

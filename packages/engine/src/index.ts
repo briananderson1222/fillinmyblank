@@ -82,6 +82,9 @@ export function join(
   state.seats.push(fresh(id, random, eligible));
 }
 const day = 86_400_000;
+export function roundDeadline(start: number) {
+  return start + 2 * day;
+}
 // A visit needs only the presence of a prompt, submitted answers and the
 // viewer’s outstanding hand. Use the same clock and ballot rules as a move.
 export type VisitSeat = {
@@ -96,10 +99,10 @@ function phase(seat: Seat | VisitSeat, now: number) {
   if (!seat.prompt) return 'new';
   if (seat.entries.filter((entry) => !entry.passed).length < 2) return 'expired';
   if (seat.ballotAt != null && now >= seat.ballotAt)
-    return now >= seat.ballotAt + 2 * day ? 'expired' : 'judge';
+    return now >= roundDeadline(seat.ballotAt) ? 'expired' : 'judge';
   // A completed ballot from an older snapshot remains playable.
   if (seat.entries.every((entry) => entry.answer || entry.passed)) return 'judge';
-  if (seat.postedAt != null && now >= seat.postedAt + 2 * day) return 'expired';
+  if (seat.postedAt != null && now >= roundDeadline(seat.postedAt)) return 'expired';
   return 'collect';
 }
 
@@ -206,7 +209,7 @@ function turn(seat: Seat, actor: string, now: number, timed = false): Turn {
       return {
         kind: 'judge',
         answers,
-        ...(timed && seat.ballotAt !== undefined && { closesAt: seat.ballotAt + 2 * day }),
+        ...(timed && seat.ballotAt !== undefined && { closesAt: roundDeadline(seat.ballotAt) }),
       };
     return {
       kind: 'collect',
