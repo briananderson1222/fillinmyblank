@@ -10,7 +10,16 @@ For a large pending queue on schema 230, the owner can optionally run [prepare-a
 
 After preparation, optionally run [index-activity-dispatch.sql](../apps/api/ops/index-activity-dispatch.sql) once with the same `psql` options. The concurrent index build allows normal writes but needs two scans and can wait for old transactions. Let it finish before migrating. If skipped, migration 240 builds the index itself.
 
-Pause writers and drains for migration 240. With the column prepared, plain reads can continue. Without it, adding the column also blocks reads until commit. The migration takes a read lock on `activity_events` before locking the outbox so it cannot hold up writers while waiting for a schema change on the source. Both locks use `NOWAIT`. On a conflict, retry during a quiet window. The migration reconciles pending and settled jobs even if preparation was interrupted, then creates or validates the index. Run `VACUUM (ANALYZE) activity_outbox` after commit. Upgrade the schema before deploying the new API. The previous API can still run against this schema.
+For a short maintenance window, check the prepared queue before pausing writers. A batch can skip locked jobs even when it reports zero updates. If many jobs remain, resume preparation. New writes can change the count.
+
+```sql
+SELECT count(*) AS pending_without_owner FROM activity_outbox
+WHERE channel='event' AND due IS NOT NULL AND event_player IS NULL;
+```
+
+Pause writers and drains for migration 240. With the column prepared, plain reads can continue. Without it, adding the column also blocks reads until commit. The migration takes a read lock on `activity_events` before locking the outbox so it cannot hold up writers while waiting for a schema change on the source. Both locks use `NOWAIT`. Migration 240 validates any staged index before rewriting rows, reconciles pending and settled jobs even after interrupted preparation and builds the index if missing.
+
+To limit work during the pause, set a statement timeout on the direct migration connection. For example, with `DATABASE_URL` set and no overriding connection options, run `PGOPTIONS='-c lock_timeout=10ms -c statement_timeout=250ms' npm run db:migrate`. Choose limits on a restored copy first. The two updates and any index build share one statement timeout. Other statements, cancellation and commit can add time. On a conflict or timeout the migration rolls back, preserving committed preparation batches. Check the migration ledger, finish preparation and retry during a quiet window. Run `VACUUM (ANALYZE) activity_outbox` after commit. Upgrade the schema before deploying the new API. The previous API can still run against this schema.
 
 An interrupted concurrent build may leave an invalid index. Migration 240 rejects invalid indexes and mismatched PostgreSQL 17 definitions without dropping anything. Inspect the schema, table, `pg_get_indexdef` and `pg_index.indisvalid`. After confirming the build has stopped and the index belongs to this preparation, remove it with `DROP INDEX CONCURRENTLY activity_player_dispatch` in the intended schema outside a transaction. Retry the build or let the migration build it. Resolve unrelated name collisions separately.
 

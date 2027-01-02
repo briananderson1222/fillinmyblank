@@ -102,7 +102,12 @@ test(
     const build = await readFile(new URL('../ops/index-activity-dispatch.sql', migrations), 'utf8');
     const index = async () =>
       (await pool.query("SELECT 'activity_player_dispatch'::regclass::oid AS id")).rows[0].id;
-    // A name collision must neither be trusted nor silently dropped.
+    // Leave a gap and make any attempt to fill it fail. A bad index must
+    // abort before doing the backfill, even if the transaction rolls back.
+    await pool.query("UPDATE activity_outbox SET event_player=NULL WHERE source='retry'");
+    await pool.query(
+      'ALTER TABLE activity_outbox ADD CONSTRAINT no_backfill CHECK (event_player IS NULL) NOT VALID',
+    );
     await pool.query(build.replace("channel='event'", "channel<>'event'"));
     const wrong = await index();
     await assert.rejects(migrate(pool), /Invalid or unexpected activity_player_dispatch/);
@@ -110,6 +115,8 @@ test(
     await pool.query('DROP INDEX CONCURRENTLY activity_player_dispatch');
     await pool.query(build);
     const prepared = await index();
+    await assert.rejects(migrate(pool), { code: '23514', constraint: 'no_backfill' });
+    await pool.query('ALTER TABLE activity_outbox DROP CONSTRAINT no_backfill');
     // The old drain can settle a job and the old writer can add another between phases.
     await pool.query("UPDATE activity_outbox SET due=NULL WHERE source='settled'");
     await pool.query('SELECT activity_append($1)', [

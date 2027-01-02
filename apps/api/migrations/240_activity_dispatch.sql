@@ -15,13 +15,6 @@ BEGIN
 END;
 $$;
 
-UPDATE activity_outbox q SET event_player=e.player
-FROM activity_events e
-WHERE q.source=e.event_key AND q.channel='event' AND q.due IS NOT NULL
-  AND q.event_player IS DISTINCT FROM e.player;
-UPDATE activity_outbox SET event_player=NULL
-WHERE event_player IS NOT NULL AND (channel<>'event' OR due IS NULL);
-
 -- A concurrent build can leave an invalid index behind. Verify a prebuilt
 -- index against PostgreSQL 17's canonical definition before trusting it.
 DO $$
@@ -29,16 +22,27 @@ DECLARE
   target regnamespace := (SELECT relnamespace FROM pg_class WHERE oid='activity_outbox'::regclass);
   staged regclass := to_regclass(format('%s.activity_player_dispatch',target));
 BEGIN
-  IF staged IS NULL THEN
-    CREATE INDEX activity_player_dispatch ON activity_outbox (event_player, due, job_key)
-      WHERE due IS NOT NULL AND channel='event';
-  ELSIF NOT EXISTS (
+  IF staged IS NOT NULL AND NOT EXISTS (
     SELECT FROM pg_index WHERE indexrelid=staged AND indrelid='activity_outbox'::regclass
       AND indisvalid AND indisready AND indislive
       AND pg_get_indexdef(indexrelid)=format(
         'CREATE INDEX activity_player_dispatch ON %s.activity_outbox USING btree (event_player, due, job_key) WHERE ((due IS NOT NULL) AND (channel = ''event''::text))',target)
   ) THEN
     RAISE EXCEPTION 'Invalid or unexpected activity_player_dispatch in schema %. Inspect before retrying migration 240.',target;
+  END IF;
+
+  -- Reject bad staging before rewriting any rows. Keep reconciliation and
+  -- the fallback build in one statement so statement_timeout covers both.
+  UPDATE activity_outbox q SET event_player=e.player
+  FROM activity_events e
+  WHERE q.source=e.event_key AND q.channel='event' AND q.due IS NOT NULL
+    AND q.event_player IS DISTINCT FROM e.player;
+  UPDATE activity_outbox SET event_player=NULL
+  WHERE event_player IS NOT NULL AND (channel<>'event' OR due IS NULL);
+
+  IF staged IS NULL THEN
+    CREATE INDEX activity_player_dispatch ON activity_outbox (event_player, due, job_key)
+      WHERE due IS NOT NULL AND channel='event';
   END IF;
 END;
 $$;
