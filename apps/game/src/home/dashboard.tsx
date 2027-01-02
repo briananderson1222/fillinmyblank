@@ -381,7 +381,9 @@ export function Dashboard({
     for (const key of drafts.keys()) if (!visible.has(key)) drafts.delete(key);
   }, [drafts, feed]);
   const { pending, operation, busy, play, refresh, markOverride } = session;
-  const sync = useCallback(() => refresh(true), [refresh]);
+  // Daily returns the updated round. Recheck the guest, but reuse fresh games until
+  // the usual expiry. Opening Rewards or Shop settles the entry and reads the wallet.
+  const sync = useCallback(() => refresh(place !== 'daily'), [place, refresh]);
   useActivityPush(feed.pilot && !session.demo ? token : undefined, () => navigate('activity'));
   function openGame(circleId: string, seatId?: string) {
     navigate({ circleId, seatId });

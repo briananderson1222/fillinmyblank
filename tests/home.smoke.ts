@@ -1250,6 +1250,88 @@ test('manual refresh supersedes a held check and restores only the new account',
 const resumeDashboard = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
+for (const stale of [false, true]) {
+  test(`Daily moves reuse ${stale ? 'a refreshed' : 'a fresh'} dashboard without counting a visit`, async (t) => {
+    const round = { id: 'today', prompt, closesAt: Date.now() + 86400000 };
+    const cards = [
+      { id: 'a', text: 'rain' },
+      { id: 'b', text: 'confetti' },
+    ];
+    const entered = { ...round, turn: { kind: 'vote', card, cards } };
+    const voted = { ...round, turn: { kind: 'voted', card } };
+    const shop = shopService(new MemoryShop(), {
+      isPlayer: async () => true,
+      members: async () => [],
+    });
+    await shop.award(profile.id, 4, 'settled');
+    const moves: string[] = [];
+    let visits = 0;
+    let reads = 0;
+    let loads = 0;
+    const page = await browserFixture(
+      t,
+      async (route, url) => {
+        if (url.pathname === '/v1/activity/visit') {
+          visits++;
+          return reply(route, {});
+        }
+        if (url.pathname === '/v1/shop') return reply(route, await shop.shop(profile.id));
+        if (url.pathname === '/v1/home') {
+          reads++;
+          return reply(route, {
+            profile,
+            games: [],
+            pilot: { matching: false },
+            wallet: { balance: (reads - 1) * 2, pieces: [] },
+            rewardsReady: reads > 1,
+          });
+        }
+        if (url.pathname === '/v1/daily') {
+          loads++;
+          const today = [
+            { ...round, turn: { kind: 'enter', cards: [{ id: 'c', text: card }] } },
+            entered,
+            voted,
+          ][moves.length];
+          return reply(route, { today });
+        }
+        expect(url.pathname).toBe('/v1/daily/moves');
+        const { kind } = route.request().postDataJSON();
+        moves.push(kind);
+        return reply(route, kind === 'enter' ? entered : voted);
+      },
+      'local',
+      undefined,
+      true,
+    );
+    await button(page, 'Daily Blank').click();
+    await button(page, card).click();
+    // Age the feed past the visit interval without evicting it from memory.
+    if (stale)
+      await page.clock.setSystemTime(new Date((await page.evaluate(() => Date.now())) + 900001));
+    await button(page, 'Lock in my pick').click();
+    if (stale) {
+      await expect(button(page, /^2 Laugh Coins/)).toBeVisible();
+      await button(page, 'Shop').click();
+      await expect(button(page, /4 Laugh Coins.*How to earn/)).toBeVisible();
+      await button(page, 'Back to daily blank').click();
+      await expect(button(page, /^4 Laugh Coins/)).toBeVisible();
+    }
+    await button(page, 'rain').click();
+    await button(page, 'Vote for this one').click();
+    await expect(page.getByText(/Vote’s in!/)).toBeVisible();
+    await expect(button(page, /^Play$/)).toBeEnabled();
+    await expect(button(page, stale ? /^4 Laugh Coins/ : /^0 Laugh Coins/)).toBeVisible();
+    expect([reads, loads, visits]).toEqual(stale ? [2, 2, 1] : [1, 1, 1]);
+    await page.clock.fastForward(16000);
+    await resumeDashboard(page);
+    await expect(page.getByTestId('reward-ready')).toBeVisible();
+    await expect(button(page, stale ? /^4 Laugh Coins/ : /^2 Laugh Coins/)).toBeVisible();
+    await expect.poll(() => [reads, loads, visits]).toEqual(stale ? [3, 3, 2] : [2, 2, 1]);
+    expect(moves).toEqual(['enter', 'vote']);
+  });
+}
+
 test('repeated sends keep other games moving without making old hands fresh', async (t) => {
   const games = ['Watch', 'Club A', 'Club B', 'Club C'].map((title, i) =>
     game(String(i), title, false),
