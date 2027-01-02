@@ -15,6 +15,7 @@ import { RefreshIcon } from '../home/navigation';
 import { InlineAction } from './InlineAction';
 import { useDismissOnBack } from '../feedback/back';
 import type { HomeFeatureProps } from '../home/features';
+import { usePanelMounted } from '../home/use-panel-mounted';
 import { Button } from '../home/play';
 import { ConfirmBlock, ReportOptions } from '../safety';
 import { PrivateShare, ShareInvite } from './Invites';
@@ -52,6 +53,7 @@ function FriendsPanel({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const locked = useRef(false);
+  const mounted = usePanelMounted();
   const run = useCallback(async (task: () => Promise<void>) => {
     if (locked.current) return;
     locked.current = true;
@@ -93,11 +95,12 @@ function FriendsPanel({
         setAdding(fromGame.current);
         fromGame.current = false;
         const next = await request<Profile>('profile', token);
+        if (!mounted.current) return;
         if (!next.requests) setMine(undefined);
         setProfile(next);
         await read();
       }),
-    [token, run, read],
+    [token, run, read, mounted],
   );
   useEffect(() => {
     void refresh();

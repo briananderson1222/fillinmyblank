@@ -4,7 +4,7 @@ import { UsageNotice } from '../UsageNotice';
 import { actionTarget } from '../action-target';
 import { QuickPlayLink, SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   AppState,
@@ -16,7 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { HomeFeed, HomeGame } from '@fimb/contracts';
+import type { HomeFeed, HomeGame, TableStyle } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance, JudgeCue } from '../card-motion';
 import { DeleteAccount } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
@@ -112,6 +112,51 @@ function Row({
     </Pressable>
   );
 }
+
+// Feed reads replace the seat objects. Keep only what the row shows and where it opens.
+const HomeRow = memo(function HomeRow({
+  circleId,
+  seatId,
+  openGame,
+  title,
+  detail,
+  reduce,
+  companion,
+  frame,
+  crown,
+  face,
+  quiet,
+}: TableStyle & {
+  circleId: string;
+  seatId?: string;
+  openGame: (circleId: string, seatId?: string) => void;
+  title: string;
+  detail: string;
+  reduce: boolean;
+  crown?: boolean;
+  face?: 'giggle' | 'peek';
+  quiet?: boolean;
+}) {
+  return (
+    <Row
+      title={title}
+      detail={detail}
+      quiet={quiet}
+      act={() => openGame(circleId, seatId)}
+      art={
+        crown ? (
+          <Crown width={36} />
+        ) : face ? (
+          <CardFace laughing={face === 'giggle'} width={36} />
+        ) : (
+          <TableLook look={{ companion, frame }} reduce={reduce} />
+        )
+      }
+    />
+  );
+});
+
+const seatIdFor = (seat: Seat) => (seat.mine ? undefined : seat.id);
 
 const draftKey = (game: HomeGame, seat: Seat) =>
   JSON.stringify([game.circleId, seat.id, seat.turn.kind]);
@@ -371,6 +416,16 @@ export function Dashboard({
     consume,
   );
   const needsLink = place === 'matching' && feed.quickPlayRequiresLink;
+  // Only a deliberate tap can deal. A deep link, back or reload just opens the lobby.
+  const instant = useRef(false);
+  const consumeInstant = useCallback(() => {
+    const requested = instant.current;
+    instant.current = false;
+    return requested;
+  }, []);
+  useEffect(() => {
+    if (place !== 'matching' || needsLink) instant.current = false;
+  }, [place, needsLink]);
   useEffect(() => {
     setMatchingGuest(needsLink ? feed.profile.id : undefined);
   }, [needsLink, feed.profile.id, setMatchingGuest]);
@@ -385,11 +440,26 @@ export function Dashboard({
   // the usual expiry. Opening Rewards or Shop settles the entry and reads the wallet.
   const sync = useCallback(() => refresh(place !== 'daily'), [place, refresh]);
   useActivityPush(feed.pilot && !session.demo ? token : undefined, () => navigate('activity'));
-  function openGame(circleId: string, seatId?: string) {
-    navigate({ circleId, seatId });
-  }
+  const openGame = useCallback(
+    (circleId: string, seatId?: string) => {
+      navigate({ circleId, seatId });
+    },
+    [navigate],
+  );
   function openSeat(game: HomeGame, seat: Seat) {
-    openGame(game.circleId, seat.mine ? undefined : seat.id);
+    openGame(game.circleId, seatIdFor(seat));
+  }
+  function rowProps(game: HomeGame, seat: Seat, look?: TableStyle, fallback?: 'giggle' | 'peek') {
+    return {
+      circleId: game.circleId,
+      seatId: seatIdFor(seat),
+      openGame,
+      reduce,
+      // A shared but empty look intentionally has no card face.
+      face: look ? undefined : fallback,
+      companion: look?.companion,
+      frame: look?.frame,
+    };
   }
   const { judging, hands, results } = turns(feed.games);
   const waiting = waitingOn(feed.games);
@@ -416,29 +486,48 @@ export function Dashboard({
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   // One bounded refresh schedule per visit. A new reply must not restart the timers.
-  const { autoRefresh, cancelAutomatic } = session;
+  const { autoRefresh, cancelAutomatic, offlineCheck } = session;
   const collecting = waiting.some(
     ({ game, seat }) => game.mode === 'friends' && seat.mine && seat.turn.kind === 'collect',
   );
   const watching =
-    place === 'home' && collecting && !session.error
+    place === 'home' && collecting
       ? 'home'
       : game?.mode === 'friends' &&
           !invites &&
           !safety &&
-          !session.error &&
           (seat?.turn.kind === 'collect' || seat?.turn.kind === 'sent')
         ? key
         : undefined;
+  // An alert pauses the schedule. Clearing it does not begin a new visit.
+  const attempts = useRef(0);
   useEffect(() => {
-    if (!watching) return;
-    const timers = [5000, 15000, 35000].map((delay) =>
-      setTimeout(() => {
-        if (AppState.currentState === 'active') void autoRefresh(true);
-      }, delay),
-    );
+    if (watching) attempts.current = 0;
+  }, [watching]);
+  useEffect(() => {
+    const delays = [5000, 15000, 35000];
+    const remaining = delays.length - attempts.current;
+    if (!watching || !remaining) return;
+    const check = () => {
+      if (AppState.currentState !== 'active') return;
+      attempts.current++;
+      void autoRefresh(true);
+    };
+    if (session.error) {
+      if (!offlineCheck || !attempts.current) return;
+      // The browser can reconnect between the failed request and this effect.
+      if (navigator.onLine) return check();
+      const online = (event: Event) => {
+        if (!event.isTrusted || !navigator.onLine) return;
+        window.removeEventListener('online', online);
+        check();
+      };
+      window.addEventListener('online', online);
+      return () => window.removeEventListener('online', online);
+    }
+    const timers = delays.slice(0, remaining).map((delay) => setTimeout(check, delay));
     return () => timers.forEach(clearTimeout);
-  }, [watching, autoRefresh]);
+  }, [watching, autoRefresh, session.error, offlineCheck]);
   // The page-wide check stays useful while moving between hands.
   const playing = place === 'home' || (!!seat && !safety && !invites);
   useEffect(() => {
@@ -457,8 +546,8 @@ export function Dashboard({
     profile: HomeFeed['profile'];
     wallet: HomeFeed['wallet'];
   }>();
-  const onWallet = useCallback(
-    (shop: import('@fimb/contracts').ShopView) => {
+  const onWallet = useCallback<import('../shop').ReportWallet>(
+    (shop, command) => {
       markOverride(feed.profile);
       setSnapshot({
         profile: feed.profile,
@@ -469,8 +558,19 @@ export function Dashboard({
           pieces: shop.owned,
         },
       });
+      if (command?.kind !== 'equip') return;
+      // A private pin appears only in Rewards. Recheck the account and cache age,
+      // but force a read for shared styles or any disagreement with Home.
+      const pin =
+        command.itemId === null
+          ? command.slot === 'equipped'
+          : shop.badges.some((badge) => badge.id === command.itemId && !badge.slot);
+      const unchanged =
+        shop.avatar === (feed.profile.companion ?? null) &&
+        shop.cardBack === (feed.profile.frame ?? null);
+      void refresh(!(pin && shop.equipped === command.itemId && unchanged), 'equip');
     },
-    [feed.profile, markOverride],
+    [feed.profile, markOverride, refresh],
   );
   const wallet = snapshot?.profile === feed.profile ? snapshot.wallet : feed.wallet;
   const tabs = feed.pilot ? (['daily', 'rewards', 'shop'] as const) : (['social'] as const);
@@ -620,8 +720,10 @@ export function Dashboard({
       {Screen && !needsLink && (
         <Screen
           onWallet={onWallet}
+          equipDisabled={busy}
           onRecap={onRecap}
           initialCircle={historyGroup}
+          consumeInstant={consumeInstant}
           visit={navigate}
           portrait={place === 'shop' ? { id: avatar.value, photo } : undefined}
           feed={feed}
@@ -855,20 +957,12 @@ export function Dashboard({
               {remaining.length > 0 && <Section title={`UP NEXT · ${remaining.length}`} />}
               <Stack items={remaining} limit={3} label="turns">
                 {({ game, seat }) => (
-                  <Row
+                  <HomeRow
                     key={draftKey(game, seat)}
-                    art={
-                      seat.look && !canJudge(seat) ? (
-                        <TableLook look={seat.look} reduce={reduce} />
-                      ) : canJudge(seat) ? (
-                        <Crown width={36} />
-                      ) : (
-                        <CardFace laughing={seat.mine} width={36} />
-                      )
-                    }
+                    {...rowProps(game, seat, seat.look, seat.mine ? 'giggle' : 'peek')}
+                    crown={canJudge(seat)}
                     title={seat.mine ? summary(seat, game) : `${seat.owner} · ${game.title}`}
                     detail={seat.mine ? game.title : summary(seat, game)}
-                    act={() => openSeat(game, seat)}
                   />
                 )}
               </Stack>
@@ -896,15 +990,39 @@ export function Dashboard({
                         ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}.`
                         : setup
                           ? 'Ask the host to invite friends. Play starts with 3 people.'
-                          : 'You’re free to go. The tiny lawyer got you out early. Refresh when you come back.'}
+                          : 'No turns waiting. Your next round can start right here.'}
                   </Text>
+                  {feed.pilot?.matching && (
+                    <View style={{ gap: 4 }}>
+                      <Button
+                        title={feed.pilot.bots ? 'Play now with bots →' : 'Find players →'}
+                        color={gold}
+                        disabled={busy}
+                        act={() => {
+                          instant.current = !!feed.pilot?.bots;
+                          navigate('matching');
+                        }}
+                      />
+                      <Text style={s.body}>
+                        {feed.pilot.bots
+                          ? 'Your bot table saves its own score. No waiting or invites.'
+                          : feed.quickPlayRequiresLink
+                            ? 'Connect to play with people, or practice with bots below.'
+                            : 'Choose Quick Play or a private party. Bots are always labeled.'}
+                      </Text>
+                    </View>
+                  )}
                   {!feed.games.length && (
-                    <Button title="Create or join →" act={() => navigate('profile')} color={gold} />
+                    <Button
+                      title="Create or join →"
+                      act={() => navigate('profile')}
+                      color={feed.pilot?.matching ? paper : gold}
+                    />
                   )}
                   {short && (
                     <Button
                       title="Invite friends →"
-                      color={gold}
+                      color={feed.pilot?.matching ? paper : gold}
                       act={() => navigate({ circleId: short.circleId, invites: true })}
                     />
                   )}
@@ -915,18 +1033,11 @@ export function Dashboard({
               <Stack items={results} limit={1} label="wins">
                 {({ game, seat }) =>
                   seat.last && (
-                    <Row
+                    <HomeRow
                       key={JSON.stringify([game.circleId, seat.id])}
-                      art={
-                        seat.last.look ? (
-                          <TableLook look={seat.last.look} reduce={reduce} />
-                        ) : (
-                          <CardFace laughing width={36} />
-                        )
-                      }
+                      {...rowProps(game, seat, seat.last.look, 'giggle')}
                       title={`★ ${seat.last.winner} won · ${game.title}`}
                       detail={seat.last.prompt.replace('____', seat.last.card)}
-                      act={() => openSeat(game, seat)}
                     />
                   )
                 }
@@ -934,13 +1045,12 @@ export function Dashboard({
               {waiting.length > 0 && <Section title="WAITING ON FRIENDS" />}
               <Stack items={waiting} limit={2} label="updates">
                 {({ game, seat }) => (
-                  <Row
+                  <HomeRow
                     key={draftKey(game, seat)}
+                    {...rowProps(game, seat, seat.look)}
                     quiet
-                    art={<TableLook look={seat.look} reduce={reduce} />}
                     title={`${seat.mine ? 'Your blank' : `${seat.owner}’s blank`} · ${game.title}`}
                     detail={summary(seat, game)}
-                    act={() => openSeat(game, seat)}
                   />
                 )}
               </Stack>
