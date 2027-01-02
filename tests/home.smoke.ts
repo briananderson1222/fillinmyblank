@@ -804,6 +804,108 @@ test('a pending pin cannot refresh a later page or carry over to a replacement g
   expect(homes).toEqual([null, 'next', null]);
 });
 
+test('leaving Activity during Open game keeps the new destination and refreshed games', async (t) => {
+  const shop = shopService(new MemoryShop(), {
+    isPlayer: async () => true,
+    members: async () => [],
+  });
+  let held!: Route;
+  let reads = 0;
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') {
+      if (++reads === 2) {
+        held = route;
+        return;
+      }
+      return reply(route, {
+        profile,
+        pilot: { matching: false },
+        games: [game('one', 'Evening', reads > 1)],
+      });
+    }
+    if (url.pathname === '/v1/activity')
+      return reply(route, {
+        items: [{ kind: 'turn_ready', circleId: 'one', occurredAt: Date.now() }],
+        preferences: {
+          revision: 0,
+          turns: false,
+          verdicts: false,
+          reminders: false,
+          digest: false,
+          muted: false,
+          timeZone: 'UTC',
+          quietStart: 22,
+          quietEnd: 8,
+        },
+      });
+    if (url.pathname === '/v1/shop') return reply(route, await shop.shop(profile.id));
+    expect(url.pathname).toBe('/v1/activity/visit');
+    return reply(route, {});
+  });
+  await button(page, 'Activity & reminders').click();
+  await button(page, /Open game/).click();
+  await expect.poll(() => !!held).toBe(true);
+  await button(page, 'Shop').click();
+  await expect(button(page, 'Sidekicks')).toBeVisible();
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  await expect(play).toBeDisabled();
+  await reply(held, { profile, pilot: { matching: false }, games: [game('one', 'Updated', true)] });
+  await expect(play).toBeEnabled();
+  await expect(page).toHaveURL(/\/shop$/);
+  await play.click();
+  await expect(button(page, /Pick a winner/)).toBeVisible();
+  await button(page, 'Activity & reminders').click();
+  await button(page, /Open game/).click();
+  await expect(page).toHaveURL(/\/turn$/);
+  expect(reads).toBe(3);
+});
+
+test('a late profile cannot start another friends read after leaving and returning', async (t) => {
+  let held!: Route;
+  let profiles = 0;
+  let lists = 0;
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, { profile, games: [] });
+    if (url.pathname === '/v1/profile') {
+      if (++profiles === 1) {
+        held = route;
+        return;
+      }
+      return reply(route, { ...profile, requests: true });
+    }
+    expect(url.pathname).toBe('/v1/friends');
+    lists++;
+    return reply(route, { contacts: [] });
+  });
+  await button(page, 'Friends & requests').click();
+  await expect.poll(() => !!held).toBe(true);
+  await page.goBack();
+  await button(page, 'Friends & requests').click();
+  await expect(page.getByText(/No friends here yet/)).toBeVisible();
+  await reply(held, { ...profile, requests: true });
+  await button(page, 'Refresh friends').click();
+  await expect.poll(() => profiles).toBe(3);
+  await expect(button(page, 'Refresh friends')).toBeEnabled();
+  expect(lists).toBe(2);
+});
+
+test('leaving Friends still reports session expiry from the pending profile read', async (t) => {
+  let held!: Route;
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, { profile, games: [] });
+    if (url.pathname === '/v1/identity') return reply(route, { providers: [] });
+    expect(url.pathname).toBe('/v1/profile');
+    held = route;
+  });
+  await button(page, 'Friends & requests').click();
+  await expect.poll(() => !!held).toBe(true);
+  await page.goBack();
+  await expect(button(page, 'Refresh games')).toBeVisible();
+  await reply(held, {}, 401);
+  await expect(page.getByText(/You’ve been signed out/)).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
+});
+
 test('a cached resume records a due visit without rolling back the Shop balance', async (t) => {
   const feed: HomeFeed = {
     profile,

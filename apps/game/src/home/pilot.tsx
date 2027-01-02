@@ -25,6 +25,7 @@ import { ProfileAwards } from '../progression/ProfileAwards';
 import { BotRoster } from '../matching/cast';
 import { BotSeats, MatchingLobby, MatchSafety } from '../matching';
 import type { HomeFeatureProps } from './features';
+import { usePanelMounted } from './use-panel-mounted';
 import { Button, SeatPanel, Tool, s } from './play';
 
 type Props = HomeFeatureProps;
@@ -66,6 +67,7 @@ export function Shop({ feed, onWallet, equipDisabled, token, portrait, visit }: 
   );
 }
 export function Activity({ feed, token, openGame, refresh }: Props) {
+  const mounted = usePanelMounted();
   return (
     <ActivityScreen
       playerId={feed.profile.id}
@@ -73,7 +75,7 @@ export function Activity({ feed, token, openGame, refresh }: Props) {
       request={request}
       onOpen={async (id) => {
         await refresh();
-        openGame(id);
+        if (mounted.current) openGame(id);
       }}
     />
   );
