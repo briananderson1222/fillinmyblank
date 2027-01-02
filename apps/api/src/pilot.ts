@@ -1,3 +1,4 @@
+import type { Hono } from 'hono';
 import { ratings } from './ratings.ts';
 import { identifier } from '@fimb/contracts';
 import type { Pool } from 'pg';
@@ -75,7 +76,13 @@ export function pilotServices(pool: Pool, clock = Date.now) {
 
 // Only advertise capabilities backed by this runtime. The temporary memory
 // server retains social groups and practice without pretending to persist rewards.
-export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, clock = Date.now) {
+export function pilot(
+  pool: Pool,
+  settings: PilotSettings = {},
+  local = false,
+  clock = Date.now,
+  App?: typeof Hono,
+) {
   const ids = settings.MATCHING_PLAYERS?.split(',').map((s) => s.trim().toLowerCase()) ?? [];
   const invited =
     ['available', 'paused', 'closed', ''].includes(settings.MATCHING_QUEUE ?? '') &&
@@ -98,6 +105,7 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     gate ? [gate.owner ?? '*'] : invited,
     httpsOrigin(settings.IDENTITY_WEB_ORIGIN),
     gate?.access === 'bots',
+    App,
   );
   ratings(app, pool, clock);
   app.route('/v1/game-services', gameServices(pool, settings, clock));
