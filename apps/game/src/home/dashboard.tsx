@@ -457,8 +457,8 @@ export function Dashboard({
     profile: HomeFeed['profile'];
     wallet: HomeFeed['wallet'];
   }>();
-  const onWallet = useCallback(
-    (shop: import('@fimb/contracts').ShopView) => {
+  const onWallet = useCallback<import('../shop').ReportWallet>(
+    (shop, command) => {
       markOverride(feed.profile);
       setSnapshot({
         profile: feed.profile,
@@ -469,8 +469,19 @@ export function Dashboard({
           pieces: shop.owned,
         },
       });
+      if (command?.kind !== 'equip') return;
+      // A private pin appears only in Rewards. Recheck the account and cache age,
+      // but force a read for shared styles or any disagreement with Home.
+      const pin =
+        command.itemId === null
+          ? command.slot === 'equipped'
+          : shop.badges.some((badge) => badge.id === command.itemId && !badge.slot);
+      const unchanged =
+        shop.avatar === (feed.profile.companion ?? null) &&
+        shop.cardBack === (feed.profile.frame ?? null);
+      void refresh(!(pin && shop.equipped === command.itemId && unchanged), 'equip');
     },
-    [feed.profile, markOverride],
+    [feed.profile, markOverride, refresh],
   );
   const wallet = snapshot?.profile === feed.profile ? snapshot.wallet : feed.wallet;
   const tabs = feed.pilot ? (['daily', 'rewards', 'shop'] as const) : (['social'] as const);
@@ -620,6 +631,7 @@ export function Dashboard({
       {Screen && !needsLink && (
         <Screen
           onWallet={onWallet}
+          equipDisabled={busy}
           onRecap={onRecap}
           initialCircle={historyGroup}
           visit={navigate}

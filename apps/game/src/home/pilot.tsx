@@ -48,18 +48,15 @@ export function Daily({
     />
   );
 }
-export function Shop({ feed, onWallet, token, refresh, portrait, visit }: Props) {
+export function Shop({ feed, onWallet, equipDisabled, token, portrait, visit }: Props) {
   const send = useCallback(
-    async (command?: ShopCommand) => {
-      const result = await request<ShopView>('shop', token, command);
-      if (command?.kind === 'equip') void refresh();
-      return result;
-    },
-    [token, refresh],
+    (command?: ShopCommand) => request<ShopView>('shop', token, command),
+    [token],
   );
   return (
     <ShopScreen
       onWallet={onWallet}
+      equipDisabled={equipDisabled}
       visit={visit}
       portrait={portrait && { ...portrait, profile: feed.profile }}
       token={demoToken(token) ? undefined : token}
