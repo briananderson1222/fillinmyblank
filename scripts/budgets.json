@@ -9,6 +9,7 @@
   "inviteGuestDatabaseBytes": 4096,
   "inviteGuestQueries": 5,
   "homePageBytes": 24576,
+  "cappedRewardVisitQueries": 4,
   "rewardProfileBytes": 3072,
   "rewardProfileQueries": 1,
   "inboxBytes": 6144,

@@ -1,3 +1,4 @@
+import { rewardCapped, rewardPeriod } from '@fimb/engine';
 import type { Pool } from 'pg';
 import type { GameEvent } from '../events.ts';
 import { activityKey } from './events.ts';
@@ -90,12 +91,30 @@ export function activityCheck(
   };
 }
 
-interface Fact extends Omit<Claim, 'channel'> {
+interface Fact extends Omit<Claim, 'channel' | 'items'> {
   channel: 'event';
   source: string;
+  earnedToday?: number | null;
   kind: GameEvent['kind'];
   mode: GameEvent['mode'];
 }
+
+// Only a scoped reward visit can skip a fresh, already capped fact.
+// A receipt can still owe coins, even on a newly recreated outbox job.
+// Use a scalar primary-key probe per claimed job, never a hashed anti-join.
+const rewardCount = `CASE WHEN q.attempts=1 AND
+         (SELECT 1 FROM progression_receipts WHERE event_id=q.source) IS NULL
+       THEN (SELECT days -> $6::text FROM progression_weeks
+             WHERE player_id=$4::uuid::text AND week_start=$5) -> e.kind
+       END AS "earnedToday"`;
+
+const digestItems = `CASE WHEN q.channel='digest' THEN (
+         SELECT coalesce(jsonb_agg(d),'[]'::jsonb) FROM (
+           SELECT kind, circle FROM activity_events
+           WHERE player=e.player AND digest_day=e.digest_day AND digest_generation=q.epoch
+           ORDER BY happened DESC, event_key DESC LIMIT 20
+         ) d
+       ) ELSE '[]'::jsonb END AS items`;
 
 async function claim(
   db: Pool,
@@ -103,6 +122,7 @@ async function claim(
   limit: number,
   events: true,
   player?: string,
+  period?: ReturnType<typeof rewardPeriod>,
 ): Promise<Fact[]>;
 async function claim(
   db: Pool,
@@ -111,7 +131,14 @@ async function claim(
   events: false,
   player?: string,
 ): Promise<Claim[]>;
-async function claim(db: Pool, now: number, limit: number, events: boolean, player?: string) {
+async function claim(
+  db: Pool,
+  now: number,
+  limit: number,
+  events: boolean,
+  player?: string,
+  period?: ReturnType<typeof rewardPeriod>,
+) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 32)
     throw new RangeError('Invalid batch size');
   const scope = events
@@ -132,14 +159,14 @@ async function claim(db: Pool, now: number, limit: number, events: boolean, play
        ${events && player ? 'AND e.player=$4' : ''}
      RETURNING picked.due::float8 AS scheduled, q.job_key AS key, q.channel, q.lease, q.attempts, e.player, e.circle, e.round_key AS round,
        q.source, e.kind, e.mode, e.happened::float8 AS happened,
-       CASE WHEN q.channel='digest' THEN (
-         SELECT coalesce(jsonb_agg(d),'[]'::jsonb) FROM (
-           SELECT kind, circle FROM activity_events
-           WHERE player=e.player AND digest_day=e.digest_day AND digest_generation=q.epoch
-           ORDER BY happened DESC, event_key DESC LIMIT 20
-         ) d
-       ) ELSE '[]'::jsonb END AS items`,
-    [now, limit, now + minute, ...(player ? [player] : [])],
+       ${period ? rewardCount : digestItems}`,
+    [
+      now,
+      limit,
+      now + minute,
+      ...(player ? [player] : []),
+      ...(period ? [period.week, period.day] : []),
+    ],
   );
   return rows.sort((a, b) => a.scheduled - b.scheduled || a.key.localeCompare(b.key));
 }
@@ -172,10 +199,34 @@ export async function dispatchEvents(
 ) {
   const now = clock();
   const rows = await claim(db, now, limit, true, player);
+  return deliverEvents(db, rows, consume, clock, now);
+}
+
+export async function dispatchPlayerRewards(
+  db: Pool,
+  player: string,
+  consume: (event: GameEvent) => Promise<void>,
+  clock: () => number,
+) {
+  const now = clock();
+  const period = rewardPeriod(now);
+  const rows = await claim(db, now, 8, true, player, period);
+  return deliverEvents(db, rows, consume, clock, now, period.day);
+}
+
+async function deliverEvents(
+  db: Pool,
+  rows: Fact[],
+  consume: (event: GameEvent) => Promise<void>,
+  clock: () => number,
+  now: number,
+  day?: number,
+) {
   if (!rows.length) return 0;
   const outcomes: Outcome[] = [];
   for (const {
     source,
+    earnedToday,
     key,
     lease,
     attempts,
@@ -191,6 +242,13 @@ export async function dispatchEvents(
     outcomes.push(outcome);
     if (attempts <= maxAttempts) {
       try {
+        if (
+          typeof earnedToday === 'number' &&
+          kind !== 'turn_ready' &&
+          rewardCapped(kind, earnedToday) &&
+          rewardPeriod(happened).day === day
+        )
+          continue;
         await consume({
           id: source,
           kind,

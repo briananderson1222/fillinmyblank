@@ -395,6 +395,7 @@ export { leave, erasePlayer } from './leave.ts';
 export {
   earnReward,
   profileRewards,
+  rewardCapped,
   rewardPeriod,
   weeklyRace,
   rewardRules,
