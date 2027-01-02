@@ -613,10 +613,60 @@ test('a cached resume records a due visit without rolling back the Shop balance'
   await expect(balance).toBeVisible();
   expect(reads).toBe(2);
 
+  // The server still reports the original 5 coins. Only a network read can
+  // supersede Shop, even though the new response matches the cached one.
+  await page.clock.fastForward(16000);
+  await resumeDashboard(page);
+  await expect(button(page, '5 Laugh Coins, see collectibles')).toBeVisible();
+  expect(reads).toBe(3);
+
   feed.wallet = { balance: 9, pieces: [] };
   await button(page, 'Refresh games').click();
   await expect(button(page, '9 Laugh Coins, see collectibles')).toBeVisible();
-  expect(reads).toBe(3);
+  expect(reads).toBe(4);
+});
+
+test('an unchanged home check restores the server reward indicator without a wallet update', async (t) => {
+  const feed: HomeFeed = {
+    profile,
+    games: [game('one', 'Weekend', false)],
+    pilot: { matching: false },
+    rewardsReady: true,
+  };
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/home') {
+        reads++;
+        return reply(route, feed);
+      }
+      if (url.pathname === '/v1/rewards')
+        return reply(route, {
+          level: 1,
+          xp: 20,
+          nextLevelXp: 100,
+          streak: { days: 1 },
+          challenges: [],
+          achievements: [],
+        });
+      if (url.pathname === '/v1/shop') return route.abort();
+      if (url.pathname === '/v1/rewards/rankings') return reply(route, { entries: [] });
+      return reply(route, {});
+    },
+    'local',
+    undefined,
+    true,
+  );
+  const indicator = page.getByTestId('reward-ready');
+  await expect(indicator).toBeVisible();
+  await button(page, 'Rewards & standings').click();
+  await expect(page.getByText(/Couldn’t load your coin balance/)).toBeVisible();
+  await button(page, /All games/).click();
+  await expect(indicator).toHaveCount(0);
+  await page.clock.fastForward(5100);
+  await expect(indicator).toBeVisible();
+  expect(reads).toBe(2);
 });
 
 test('the phone dock keeps a draft across a shop visit and wraps large text', async (t) => {

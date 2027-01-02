@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { HomeFeed, HomeGame, Turn } from '@fimb/contracts';
 import { createInboxCache } from '../apps/game/src/inbox-cache.ts';
-import { turns, updateGame, nextTurn, waitingOn, mergeCheck } from '../apps/game/src/home/feed.ts';
+import {
+  createHomeChecks,
+  turns,
+  updateGame,
+  nextTurn,
+  waitingOn,
+  mergeCheck,
+} from '../apps/game/src/home/feed.ts';
 
 function group(circleId: string, mine: Turn, other: Turn = { kind: 'idle' }): HomeGame {
   return {
@@ -44,6 +51,41 @@ test('ballots come first and hands and last results remain independent of the ow
     ['three'],
   );
   assert.deepEqual(turns([]), { judging: [], hands: [], results: [] });
+});
+
+test('an identical automatic read renews freshness with the exact displayed page', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const cache = createInboxCache<HomeFeed>();
+  t.after(() => cache.clear());
+  const checks = createHomeChecks();
+  const page = { profile, games: [group('one', { kind: 'expired' })] };
+  const shown = await cache.read('guest', async () => page);
+  t.mock.timers.tick(5000);
+  const check = async () => checks.snapshot(shown, structuredClone(page), new Set());
+  assert.equal(await cache.read('guest', check, true), shown);
+  assert.equal(cache.updatedAt(), 6000);
+  t.mock.timers.tick(11000);
+  assert.equal(await cache.read('guest', async () => assert.fail('still fresh')), shown);
+});
+
+test('a check replaces the page on changes, overlapping plays or local overrides', () => {
+  const checks = createHomeChecks();
+  const page = { profile, games: [group('one', { kind: 'expired' })] };
+  const fresh = structuredClone(page);
+  const idle = new Set<string>();
+  for (const changed of [
+    { ...fresh, games: [] },
+    { ...fresh, profile: { ...profile, id: 'other' } },
+    { ...fresh, nextCursor: 'next' },
+    updateGame(fresh, 'one', { ...fresh.games[0].inbox, stars: 1 }),
+  ]) {
+    assert.equal(checks.snapshot(page, changed, idle), changed);
+  }
+  assert.equal(checks.snapshot(page, fresh, new Set(['one'])), fresh);
+  checks.markOverride(page.profile);
+  const moved = updateGame(page, 'one', fresh.games[0].inbox);
+  assert.equal(checks.snapshot(moved, fresh, idle), fresh);
+  assert.equal(checks.snapshot(fresh, structuredClone(fresh), idle), fresh);
 });
 
 test('an overlapping read honors membership, preserves played circles by id and isolates profiles', () => {
