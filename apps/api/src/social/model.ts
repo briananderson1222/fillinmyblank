@@ -12,7 +12,8 @@ import {
   empty,
   erasePlayer,
   inbox,
-  join,
+  applyJoin,
+  prepareJoin,
   leave,
   RuleError,
   safeLabel,
@@ -84,6 +85,28 @@ export function newGroup(entry: Entry, now: number): Group {
     expires: entry.guest?.practice ? null : now + week,
   };
 }
+export function prepareAdmission(
+  group: GroupRoster,
+  entry: Entry,
+  actor: Actor,
+  now: number,
+  eligible: readonly string[] = [],
+) {
+  if (
+    entry.invite &&
+    (actor.practice ||
+      group.invite !== entry.invite ||
+      !group.expires ||
+      group.expires <= now ||
+      group.mode !== 'friends')
+  )
+    return missing();
+  // An older profile may predate label checks. Check the resolved name too.
+  const name = entry.name ?? actor.name;
+  checkLabel(name);
+  if (!entry.invite) checkLabel(group.title);
+  return prepareJoin(group.circle, actor.id, name, random, eligible);
+}
 export function admit(
   group: Group | undefined,
   entry: Entry,
@@ -91,20 +114,8 @@ export function admit(
   now: number,
   eligible: readonly string[] = [],
 ) {
-  if (
-    !group ||
-    (entry.invite &&
-      (group.invite !== entry.invite ||
-        !group.expires ||
-        group.expires <= now ||
-        group.mode !== 'friends'))
-  )
-    return missing();
-  // An older profile may predate label checks. Check the resolved name too.
-  const name = entry.name ?? actor.name;
-  checkLabel(name);
-  if (!entry.invite) checkLabel(group.title);
-  join(group.circle, actor.id, name, random, eligible);
+  if (!group) return missing();
+  applyJoin(group.circle, prepareAdmission(group, entry, actor, now, eligible));
   if (actor.practice) startPractice(group.circle, random, entry.guest?.botCount ?? legacyBotCount);
   return group;
 }

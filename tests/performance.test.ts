@@ -7,10 +7,60 @@ import { pilot } from '../apps/api/src/pilot.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { connect } from '../apps/api/src/pool.ts';
+import { secret } from '../apps/api/src/social/router.ts';
+import { turn } from '../apps/api/src/social/turn.ts';
 import type { GroupInfo, HomeFeed, Inbox } from '@fimb/contracts';
 import budget from '../scripts/budgets.json' with { type: 'json' };
 
 const url = process.env.TEST_DATABASE_URL;
+test(
+  'a late guest appends one seat without transferring the seven posted hands',
+  { skip: !url },
+  async (t) => {
+    if (!url) throw new Error('Test DB required');
+    const pool = connect(url, 1);
+    t.after(() => pool.end());
+    await migrate(pool);
+    let queries = 0;
+    const store = postgres(pool, () => queries++);
+    const host = secret();
+    const { invite } = await store.enter({ session: host, guest: { name: 'Host' } }, Date.now);
+    const members = [host];
+    for (let i = 1; i < 7; i++) {
+      const session = secret();
+      await store.enter({ session, invite, guest: { name: `Peer ${i}` } }, Date.now);
+      members.push(session);
+    }
+    for (const [i, session] of members.entries()) {
+      await store.get(session, (row) =>
+        turn(row, { kind: 'post', seat: row.circle.seats[i].id, index: 0 }, Date.now()),
+      );
+    }
+    const before = (await store.get(host)).circle;
+    const client = await pool.connect();
+    client.release();
+    const stream = client.connection.stream;
+    assert.ok(stream instanceof Socket);
+    const session = secret();
+    queries = 0;
+    const start = stream.bytesRead + stream.bytesWritten;
+    const group = await store.enter({ session, invite, guest: { name: 'Late' } }, Date.now);
+    const bytes = stream.bytesRead + stream.bytesWritten - start;
+    t.diagnostic(`Eighth guest exchanged ${bytes} PostgreSQL bytes in ${queries} statements`);
+    assert.equal(queries, budget.inviteGuestQueries);
+    assert.ok(bytes > 0 && bytes <= budget.inviteGuestDatabaseBytes);
+    assert.equal(group.owner, false);
+    assert.equal(group.invite, '');
+    const { player, circle } = await store.get(session);
+    assert.deepEqual(circle.players.pop(), { id: player, name: 'Late', stars: 0 });
+    const seat = circle.seats.pop();
+    assert.equal(seat?.owner, player);
+    assert.equal(seat?.prompts.length, 3);
+    assert.deepEqual(seat?.entries, []);
+    assert.deepEqual(circle, before);
+  },
+);
+
 test('bound SQL work and payload for an eight-player inbox', { skip: !url }, async (t) => {
   if (!url) throw new Error('Test DB required');
   const pool = connect(url, 2);

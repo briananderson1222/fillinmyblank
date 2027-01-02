@@ -67,6 +67,25 @@ function fresh(
     entries: [],
   };
 }
+// Admission only appends this pair. It never redeals an existing hand or audience.
+export type Join = { player: Circle['players'][number]; seat: Seat };
+export function prepareJoin(
+  state: Pick<Circle, 'players' | 'bots'>,
+  id: string,
+  name: string,
+  random: Random,
+  eligible: readonly string[] = [],
+): Join {
+  if (state.bots) throw new RuleError('Practice is solo');
+  if (state.players.length >= 8) throw new RuleError('This group is full (8 players max).');
+  if (state.players.some((p) => p.id === id || p.name.toLowerCase() === name.toLowerCase()))
+    throw new RuleError('That nickname is taken in this group. Try another.');
+  return { player: { id, name, stars: 0 }, seat: fresh(id, random, eligible) };
+}
+export function applyJoin(state: Circle, addition: Join) {
+  state.players.push(addition.player);
+  state.seats.push(addition.seat);
+}
 export function join(
   state: Circle,
   id: string,
@@ -74,12 +93,7 @@ export function join(
   random: Random,
   eligible: readonly string[] = [],
 ) {
-  if (state.bots) throw new RuleError('Practice is solo');
-  if (state.players.length >= 8) throw new RuleError('This group is full (8 players max).');
-  if (state.players.some((p) => p.id === id || p.name.toLowerCase() === name.toLowerCase()))
-    throw new RuleError('That nickname is taken in this group. Try another.');
-  state.players.push({ id, name, stars: 0 });
-  state.seats.push(fresh(id, random, eligible));
+  applyJoin(state, prepareJoin(state, id, name, random, eligible));
 }
 const day = 86_400_000;
 export function roundDeadline(start: number) {
