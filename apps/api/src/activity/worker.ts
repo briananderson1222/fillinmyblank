@@ -13,6 +13,7 @@ export interface Candidate {
   items: { kind: Recap; circle: string | null }[];
 }
 interface Claim extends Candidate {
+  happened: number;
   scheduled: number;
   lease: number;
   attempts: number;
@@ -35,6 +36,7 @@ export class TestSink {
 }
 
 const minute = 60_000;
+const noticeLifetime = 48 * 60 * minute;
 const maxAttempts = 4;
 
 // Resolve once per batch using live membership, blocks and pending turn state.
@@ -93,7 +95,6 @@ interface Fact extends Omit<Claim, 'channel'> {
   source: string;
   kind: GameEvent['kind'];
   mode: GameEvent['mode'];
-  happened: number;
 }
 
 async function claim(
@@ -227,6 +228,19 @@ export async function drainActivity(
   const now = clock();
   const rows = await claim(db, now, limit, false, player);
   if (!rows.length) return 0;
+  // activity_append can only move an event earlier. Unless the clock went
+  // backwards, policy would reject every notice in an already expired batch.
+  if (rows.every((job) => job.happened <= now - noticeLifetime)) {
+    const at = clock();
+    if (at >= now + minute) return rows.length;
+    if (at >= now) {
+      await settle(
+        db,
+        rows.map(({ key, lease }) => ({ key, lease, due: null })),
+      );
+      return rows.length;
+    }
+  }
   const allowed = await Promise.resolve()
     .then(() => check(rows))
     .catch(() => undefined);
@@ -243,7 +257,7 @@ export async function drainActivity(
        JOIN jsonb_to_recordset($1::jsonb) AS claimed(key text, lease integer)
          ON q.job_key=claimed.key AND q.lease=claimed.lease
        WHERE q.due > $2 AND NOT p.muted
-         AND e.happened > $2::bigint - 172800000
+         AND e.happened > $2::bigint - ${noticeLifetime}
          AND ${channelEnabled}
      ), hours AS (
        SELECT *, extract(hour FROM local_now) AS h FROM eligible
