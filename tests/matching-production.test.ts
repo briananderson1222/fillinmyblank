@@ -6,6 +6,7 @@ import { pilot, type PilotSettings } from '../apps/api/src/pilot.ts';
 import { finish } from '../apps/api/src/identity/store.ts';
 import { hash } from '../apps/api/src/social/router.ts';
 import { rollout } from '../apps/api/src/matching/production.ts';
+import { exclusions } from '../apps/api/src/matching/safety.ts';
 import { connect } from '../apps/api/src/pool.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { bundledWorker, pilotDatabase } from './pilot-fixture.ts';
@@ -380,6 +381,33 @@ test(
     await match(late.token, enter, 409);
   },
 );
+
+test('matching exclusions are symmetric and block rows never grant eligibility', pg, async (t) => {
+  const { pool, create, guest } = await fixture(t);
+  const [a, b, c, unlinked] = await Promise.all([create(), create(), create(), guest()]);
+  await pool.query(
+    "INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$1,'blocked')",
+    [a.id, b.id].sort(),
+  );
+  await pool.query("UPDATE matching_pilot SET state=jsonb_set(state,'{blocks}',$1)", [
+    JSON.stringify([
+      { from: c.id, to: b.id },
+      { from: unlinked.id, to: b.id },
+    ]),
+  ]);
+  const tx = await pool.connect();
+  try {
+    const { invited, blocked } = await exclusions(tx, [c.id, unlinked.id, a.id, b.id]);
+    assert.deepEqual(invited, [c.id, a.id, b.id]);
+    for (const peer of [a, c, unlinked]) {
+      assert.equal(blocked(b.id, peer.id), true);
+      assert.equal(blocked(peer.id, b.id), true);
+    }
+    assert.equal(blocked(a.id, c.id), false);
+  } finally {
+    tx.release();
+  }
+});
 
 test('paused quick play still accepts private reports, blocks and exits', pg, async (t) => {
   const { pool, match, enable, create } = await fixture(t);
