@@ -23,11 +23,13 @@ import {
   type Actor,
   type Clock,
   type Group,
+  type GroupRoster,
   type Membership,
   type Relation,
   admit,
   authenticated,
   changeGroup,
+  changeSettings,
   contacts,
   feed,
   human,
@@ -46,7 +48,8 @@ const looks = `CASE WHEN c.mode='friends' AND c.state->'players' @> '[{"shareSty
   JOIN shop_wallet w ON w.player_id=(member->>'id')::uuid
   WHERE member @> '{"shareStyle":true}'::jsonb AND (w.avatar IS NOT NULL OR w.card_back IS NOT NULL)
 ) END AS looks`;
-const fields = 'c.id,c.title,c.mode,c.state AS circle,c.invite,c.expires::float8 AS expires';
+const metadata = 'c.id,c.title,c.mode,c.invite,c.expires::float8 AS expires';
+const fields = `${metadata},c.state AS circle`;
 const signIns = `s.provider, CASE WHEN s.provider IS NOT NULL THEN
   ARRAY(SELECT provider FROM identities WHERE player=s.player ORDER BY provider) END AS providers`;
 type SignIns = { provider: Provider | null; providers: Provider[] | null };
@@ -86,20 +89,46 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
       (await query<Actor>(db, actorSql + (lock ? ' FOR NO KEY UPDATE OF p' : ''), [digest]))[0],
     );
   }
-  async function lookup(
+  function lookup(
     db: Pool | PoolClient,
     digest: string,
     id?: string,
     lock = false,
     dealAt?: number,
   ) {
+    return lookupMember<Membership & { products?: string[] }>(
+      db,
+      digest,
+      id,
+      lock,
+      `${fields},${looks}`,
+      dealAt,
+    );
+  }
+  function lookupRoster(db: Pool | PoolClient, digest: string, id: string, lock: boolean) {
+    return lookupMember<GroupRoster & { player: string }>(
+      db,
+      digest,
+      id,
+      lock,
+      `${metadata},jsonb_build_object('players',c.state->'players') AS circle`,
+    );
+  }
+  async function lookupMember<T extends GroupRoster & { player: string }>(
+    db: Pool | PoolClient,
+    digest: string,
+    id: string | undefined,
+    lock: boolean,
+    projection: string,
+    dealAt?: number,
+  ) {
     // Include the bounded entitlement projection only for new deals. Reads,
     // answers and passes do not need to consult the purchase ledger.
     const deals = dealAt !== undefined;
-    const [row] = await query<Membership & { products?: string[] }>(
+    const [row] = await query<T>(
       db,
       `
-      SELECT ${fields},${looks},s.player
+      SELECT ${projection},s.player
       ${deals ? `,CASE WHEN c.mode='friends' AND NOT c.state ? 'bots' THEN ARRAY(${activeProductsSql('circle')}) END AS products` : ''}
       FROM sessions s
       JOIN memberships m ON m.player=s.player AND m.circle=${deals ? 'coalesce($2::uuid,s.home)' : id ? '$2' : 's.home'}
@@ -188,11 +217,41 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
   }
   return {
     async enter(entry, clock) {
+      const { guest, session, offer, friends } = entry;
+      const newcomer = guest
+        ? { id: random.id(), name: guest.name, requests: true, practice: !!guest.practice }
+        : undefined;
+      // A new guest starting alone has no existing members, grants or offers to lock.
+      if (newcomer && !entry.invite && !offer && !friends) {
+        const now = clock();
+        const row = admit(newGroup(entry, now), entry, newcomer, now);
+        // Both IDs are known. Postgres checks foreign keys at the end of the statement.
+        await query(
+          pool,
+          `WITH game AS (
+            INSERT INTO circles(id,title,state,invite,expires) VALUES ($1,$2,$3,$4,$5)
+          ), profile AS (
+            INSERT INTO players(id,name,practice) VALUES ($6,$7,$8)
+          ), login AS (
+            INSERT INTO sessions(digest,player,home) VALUES ($9,$6,$1)
+          )
+          INSERT INTO memberships(player,circle) VALUES ($6,$1)`,
+          [
+            row.id,
+            row.title,
+            row.circle,
+            row.invite,
+            row.expires,
+            newcomer.id,
+            newcomer.name,
+            newcomer.practice,
+            session,
+          ],
+        );
+        return info(row, newcomer.id, now);
+      }
       return transaction(async (tx) => {
-        const { guest, session, offer, friends } = entry;
-        const player = guest
-          ? { id: random.id(), name: guest.name, requests: true, practice: !!guest.practice }
-          : await actor(tx, session, true);
+        const player = newcomer ?? (await actor(tx, session, true));
         // The actor lock serializes removal and blocks. A sender can still
         // replace an offer, so require successful consumption before commit.
         let invite = entry.invite;
@@ -384,29 +443,42 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
     },
     async group(digest, id, action, clock) {
       if (action === 'read') {
-        const row = await lookup(pool, digest, id);
+        const row = await lookupRoster(pool, digest, id, false);
         return info(row, row.player, clock());
       }
       return transaction(async (tx) => {
-        if (action === 'leave') await actor(tx, digest, true);
+        if (action !== 'leave') {
+          const row = await lookupRoster(tx, digest, id, true);
+          const now = clock();
+          changeSettings(row, action, now);
+          if (action === 'rotate' || action === 'revoke')
+            await query(tx, 'UPDATE circles SET invite=$2,expires=$3 WHERE id=$1', [
+              id,
+              row.invite,
+              row.expires,
+            ]);
+          else
+            await query(
+              tx,
+              "UPDATE circles SET state=jsonb_set(state,'{players}',$2::jsonb) WHERE id=$1",
+              [id, JSON.stringify(row.circle.players)],
+            );
+          return info(row, row.player, now);
+        }
+        await actor(tx, digest, true);
         const row = await lookup(tx, digest, id, true);
         const now = clock();
         changeGroup(row, action, now);
-        if (action === 'leave') {
-          if (row.circle.players.length)
-            await query(tx, 'SELECT highlight_leave($1,$2)', [id, row.player]);
-          else await query(tx, 'DELETE FROM highlights WHERE circle_id=$1', [id]);
-          await query(tx, 'DELETE FROM memberships WHERE player=$1 AND circle=$2', [
-            row.player,
-            id,
-          ]);
-          await query(
-            tx,
-            `UPDATE sessions SET home=(SELECT circle FROM memberships WHERE player=$1 ORDER BY circle LIMIT 1)
-            WHERE player=$1 AND home=$2`,
-            [row.player, id],
-          );
-        }
+        if (row.circle.players.length)
+          await query(tx, 'SELECT highlight_leave($1,$2)', [id, row.player]);
+        else await query(tx, 'DELETE FROM highlights WHERE circle_id=$1', [id]);
+        await query(tx, 'DELETE FROM memberships WHERE player=$1 AND circle=$2', [row.player, id]);
+        await query(
+          tx,
+          `UPDATE sessions SET home=(SELECT circle FROM memberships WHERE player=$1 ORDER BY circle LIMIT 1)
+          WHERE player=$1 AND home=$2`,
+          [row.player, id],
+        );
         if (row.circle.players.length === 0)
           await query(tx, 'DELETE FROM circles WHERE id=$1', [id]);
         else

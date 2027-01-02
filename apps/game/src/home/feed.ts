@@ -10,6 +10,39 @@ export function updateGame(feed: HomeFeed, circleId: string, inbox: Inbox): Home
   };
 }
 
+export function createHomeChecks() {
+  // Shop and Rewards overrides follow the profile object across moves. The next
+  // server read must replace that object even if the server data hasn't changed.
+  const overrides = new WeakSet<HomeFeed['profile']>();
+  return {
+    markOverride(profile: HomeFeed['profile']) {
+      overrides.add(profile);
+    },
+    snapshot(displayed: HomeFeed, fresh: HomeFeed, played: ReadonlySet<string>) {
+      if (played.size || overrides.has(displayed.profile)) return fresh;
+      // Compare the entire bounded JSON page. A different key order just costs a render.
+      return JSON.stringify(displayed) === JSON.stringify(fresh) ? displayed : fresh;
+    },
+  };
+}
+
+// Keep the server's membership list, but never roll back a circle played during the read.
+export function mergeCheck(
+  latest: HomeFeed,
+  read: HomeFeed,
+  played: ReadonlySet<string>,
+): HomeFeed {
+  if (latest.profile.id !== read.profile.id) return latest;
+  return {
+    ...read,
+    games: read.games.map((game) =>
+      played.has(game.circleId)
+        ? (latest.games.find((item) => item.circleId === game.circleId) ?? game)
+        : game,
+    ),
+  };
+}
+
 export type Target = { game: HomeGame; seat: Seat };
 
 // A new prompt and an expired round are turns, but neither has replies to judge.

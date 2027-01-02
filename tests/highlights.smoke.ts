@@ -17,7 +17,13 @@ async function panel(t: TestContext) {
   const errors: Error[] = [];
   page.on('pageerror', (err) => errors.push(err));
   await page.route('**/*', (route) => route.abort());
-  const server = { allowed: true, products: [] as string[], shopDown: false, shopReads: 0 };
+  const server = {
+    allowed: true,
+    products: [] as string[],
+    shopDown: false,
+    holdShop: false,
+    shopReads: 0,
+  };
   const calls: (HighlightAction | undefined)[] = [];
   const round: Highlight = {
     roundId: 'round',
@@ -42,11 +48,13 @@ async function panel(t: TestContext) {
   });
   await page.exposeFunction('transport', async (path: string, action?: HighlightAction) => {
     calls.push(action);
-    if (path === 'shop') {
+    if (path === 'shop?view=products') {
       assert.equal(action, undefined);
       server.shopReads++;
       if (server.shopDown) throw new Error('Unavailable');
-      return { products: server.products, owned: ['souvenir'] };
+      const products = server.products;
+      if (server.holdShop) await pending;
+      return { products, owned: ['souvenir'] };
     }
     if (path.includes('/late/')) return { rounds: [] };
     if (!action) return { rounds: [round, ...more] };
@@ -74,7 +82,7 @@ async function panel(t: TestContext) {
       const font = new FontFace('Slab', 'url(' + slab + ')');
       document.fonts.add(font);
       const root=createRoot(document.getElementById('root'));
-      window.show = circleId => root.render(<Highlights tint="eclipse" playerId="guest" circleId={circleId} request={window.transport}/>);
+      window.show = (circleId, playerId = 'guest') => root.render(<Highlights tint="eclipse" playerId={playerId} circleId={circleId} request={window.transport}/>);
     Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
     Object.defineProperty(navigator, 'share', {
       value: async (data: ShareData) => {
@@ -310,6 +318,36 @@ test('souvenir previews and PNGs use only the approved line and current products
   await expect(button('High Tide')).toHaveCount(0);
   await button('Share image').click();
   await expect(page.locator('body')).toHaveAttribute('data-shared', /image\/png/);
+});
+
+test('a lost ownership check blocks paid export and a late one cannot follow a player switch', async (t) => {
+  const { button, page, server, done } = await panel(t);
+  server.products = ['souvenir'];
+  await button('Preview share card').click();
+  await button('High Tide').click();
+  server.shopDown = true;
+  await button('Share image').click();
+  await expect(page.getByRole('alert')).toContainText('Review Classic');
+  await expect(button('High Tide')).toHaveCount(0);
+  await expect(page.locator('body')).not.toHaveAttribute('data-shared');
+  assert.equal(server.shopReads, 2);
+  await button('Close preview').click();
+
+  // Hold the previous player's successful product response while Classic loads.
+  server.shopDown = false;
+  server.holdShop = true;
+  await button('Preview share card').click();
+  await expect.poll(() => server.shopReads).toBe(3);
+  await expect(button('Download PNG')).toBeEnabled();
+  server.products = [];
+  server.holdShop = false;
+  await page.evaluate("window.show('first', 'other')");
+  await button('Preview share card').click();
+  await expect(page.getByText(/Classic is free/)).toBeVisible();
+  done();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  await expect(button('High Tide')).toHaveCount(0);
+  await expect(page.locator('body')).not.toHaveAttribute('data-shared');
 });
 
 test('most laughs follows saved moments and favorite cards stay private to the group', async (t) => {

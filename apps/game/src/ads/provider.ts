@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { AppState, Platform } from 'react-native';
 import { adRequest, supported, type Video } from './flow';
 import { present } from './present';
+import { showPrivacyChoices } from './privacy';
 
 export const build =
   applicationId === 'com.fillinmyblank.game'
@@ -21,8 +22,10 @@ export async function privacy(signal: AbortSignal) {
     info.privacyOptionsRequirementStatus !== AdsConsentPrivacyOptionsRequirementStatus.REQUIRED
   )
     return false;
-  await AdsConsent.showPrivacyOptionsForm();
-  return true;
+  return showPrivacyChoices(
+    () => AdsConsent.showPrivacyOptionsForm(),
+    () => !signal.aborted && AppState.currentState === 'active',
+  );
 }
 
 export async function load(): Promise<Video> {

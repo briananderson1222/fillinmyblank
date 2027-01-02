@@ -3,13 +3,13 @@ import type {
   HighlightAction,
   HighlightResponse,
   ShareCard,
-  ShopView,
+  ShopProducts,
 } from '@fimb/contracts';
 
 export type HighlightsRequest = (
   path: string,
   body?: HighlightAction,
-) => Promise<HighlightResponse | ShopView>;
+) => Promise<HighlightResponse | ShopProducts>;
 
 // Supply the current session's authenticated /v1 transport. Only server
 // responses can populate history or produce a card. Never persist this state.
@@ -19,7 +19,8 @@ export function highlightsClient(circleId: string, request: HighlightsRequest) {
   return {
     async souvenir() {
       try {
-        const shop = await request('shop');
+        // Older servers ignore the projection and include products in the full shop.
+        const shop = await request('shop?view=products');
         if ('products' in shop && Array.isArray(shop.products))
           return shop.products.includes('souvenir');
       } catch {

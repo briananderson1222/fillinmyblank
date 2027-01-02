@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { Client } from 'pg';
 import type { Contacts, GroupInfo, HomeFeed, MatchingView, Session } from '@fimb/contracts';
 import { pilot, type PilotSettings } from '../apps/api/src/pilot.ts';
 import { finish } from '../apps/api/src/identity/store.ts';
 import { hash } from '../apps/api/src/social/router.ts';
 import { rollout } from '../apps/api/src/matching/production.ts';
+import { exclusions } from '../apps/api/src/matching/safety.ts';
 import { connect } from '../apps/api/src/pool.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { bundledWorker, pilotDatabase } from './pilot-fixture.ts';
@@ -294,6 +296,58 @@ test(
 );
 
 test(
+  'one read without a ticket or party preserves private blocks and the bot table',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, tick, request } = await fixture(t);
+    enable(members);
+    const { token, id } = await create();
+    const query = t.mock.method(Client.prototype, 'query');
+    async function visit() {
+      query.mock.resetCalls();
+      const view = await match(token);
+      assert.equal(query.mock.callCount(), 1);
+      return view;
+    }
+    const empty = await visit();
+    assert.equal(empty.queue, 'available');
+    assert.deepEqual(empty.blocked, []);
+    assert.equal(empty.moreBlocks, false);
+    const { rows } = await pool.query<{ block_ref: string }>(
+      `WITH peers AS (
+       INSERT INTO players(id,name) SELECT gen_random_uuid(),'Peer' FROM generate_series(1,6)
+       RETURNING id
+     )
+     INSERT INTO friendships(low_id,high_id,actor,status,anonymous_block,block_ref)
+     SELECT least(id,$1),greatest(id,$1),$1,'blocked',$1,gen_random_uuid() FROM peers
+     RETURNING block_ref`,
+      [id],
+    );
+    const refs = rows.map((row) => row.block_ref).sort();
+    const table = await match(token, { ...start, botCount: 7 });
+    assert.deepEqual(table.blocked, refs.slice(0, 4));
+    assert.equal(table.moreBlocks, true);
+    assert.deepEqual(await visit(), table);
+    const next = await match(token, { kind: 'moreBlocks', after: refs[3] });
+    assert.deepEqual(next.blocked, refs.slice(4));
+    assert.equal(next.moreBlocks, false);
+    await match(token, party);
+    assert.ok((await match(token)).party);
+    tick(7 * day);
+    enable({ ...members, MATCHING_QUEUE: 'paused' });
+    assert.deepEqual(await match(token), { ...table, queue: 'paused' });
+    assert.equal((await pool.query('SELECT FROM matching_parties')).rowCount, 0);
+    assert.deepEqual(await visit(), { ...table, queue: 'paused' });
+    await pool.query('INSERT INTO matching_exclusions(player) VALUES ($1)', [id]);
+    await match(token, undefined, 403);
+    const practice = await request<Session>('', 'sessions', { name: 'Solo', practice: true }, 201);
+    await match(practice.token, undefined, 403);
+    tick(23 * day);
+    await match(token, undefined, 401);
+  },
+);
+
+test(
   'disconnected players lose pending eligibility and active hands in quick play and parties',
   pg,
   async (t) => {
@@ -327,6 +381,33 @@ test(
     await match(late.token, enter, 409);
   },
 );
+
+test('matching exclusions are symmetric and block rows never grant eligibility', pg, async (t) => {
+  const { pool, create, guest } = await fixture(t);
+  const [a, b, c, unlinked] = await Promise.all([create(), create(), create(), guest()]);
+  await pool.query(
+    "INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$1,'blocked')",
+    [a.id, b.id].sort(),
+  );
+  await pool.query("UPDATE matching_pilot SET state=jsonb_set(state,'{blocks}',$1)", [
+    JSON.stringify([
+      { from: c.id, to: b.id },
+      { from: unlinked.id, to: b.id },
+    ]),
+  ]);
+  const tx = await pool.connect();
+  try {
+    const { invited, blocked } = await exclusions(tx, [c.id, unlinked.id, a.id, b.id]);
+    assert.deepEqual(invited, [c.id, a.id, b.id]);
+    for (const peer of [a, c, unlinked]) {
+      assert.equal(blocked(b.id, peer.id), true);
+      assert.equal(blocked(peer.id, b.id), true);
+    }
+    assert.equal(blocked(a.id, c.id), false);
+  } finally {
+    tx.release();
+  }
+});
 
 test('paused quick play still accepts private reports, blocks and exits', pg, async (t) => {
   const { pool, match, enable, create } = await fixture(t);
