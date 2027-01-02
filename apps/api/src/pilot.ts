@@ -7,8 +7,9 @@ import { recordVisit } from './activity/visit.ts';
 import type { PushSettings } from './activity/push.ts';
 import { activityRouter } from './activity/router.ts';
 import { socialViewer } from './activity/social.ts';
-import { dispatchEvents } from './activity/worker.ts';
+import { dispatchEvents, dispatchPlayerRewards } from './activity/worker.ts';
 import { dailyPostgres, dailyRouter } from './daily/index.ts';
+import type { GameEvent } from './events.ts';
 import { friendsAccess } from './highlights/friends.ts';
 import { highlightsRouter } from './highlights/index.ts';
 import { postgresHighlights } from './highlights/postgres.ts';
@@ -59,17 +60,14 @@ export function pilotServices(pool: Pool, clock = Date.now) {
     clock,
   );
   const rewards = progression(pool);
+  async function applyReward(event: GameEvent) {
+    for (const grant of await rewards.consume(event))
+      await shop.award(grant.playerId, grant.amount, grant.idempotencyKey);
+  }
   function consume(player?: string) {
-    return dispatchEvents(
-      pool,
-      async (event) => {
-        for (const grant of await rewards.consume(event))
-          await shop.award(grant.playerId, grant.amount, grant.idempotencyKey);
-      },
-      clock,
-      8,
-      player,
-    );
+    return player
+      ? dispatchPlayerRewards(pool, player, applyReward, clock)
+      : dispatchEvents(pool, applyReward, clock);
   }
   return { members, shop, rewards, consume };
 }

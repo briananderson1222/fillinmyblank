@@ -2,16 +2,67 @@ import { createHash } from 'node:crypto';
 import { Socket } from 'node:net';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Client } from 'pg';
 import { api } from '../apps/api/src/http.ts';
 import { pilot } from '../apps/api/src/pilot.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { connect } from '../apps/api/src/pool.ts';
+import { secret } from '../apps/api/src/social/router.ts';
+import { turn } from '../apps/api/src/social/turn.ts';
 import { homeDigest } from '@fimb/contracts';
-import type { GroupInfo, HomeFeed, Inbox } from '@fimb/contracts';
+import type { GroupInfo, HomeFeed, Inbox, ProfileRewards } from '@fimb/contracts';
 import budget from '../scripts/budgets.json' with { type: 'json' };
 
 const url = process.env.TEST_DATABASE_URL;
+test(
+  'a late guest appends one seat without transferring the seven posted hands',
+  { skip: !url },
+  async (t) => {
+    if (!url) throw new Error('Test DB required');
+    const pool = connect(url, 1);
+    t.after(() => pool.end());
+    await migrate(pool);
+    let queries = 0;
+    const store = postgres(pool, () => queries++);
+    const host = secret();
+    const { invite } = await store.enter({ session: host, guest: { name: 'Host' } }, Date.now);
+    const members = [host];
+    for (let i = 1; i < 7; i++) {
+      const session = secret();
+      await store.enter({ session, invite, guest: { name: `Peer ${i}` } }, Date.now);
+      members.push(session);
+    }
+    for (const [i, session] of members.entries()) {
+      await store.get(session, (row) =>
+        turn(row, { kind: 'post', seat: row.circle.seats[i].id, index: 0 }, Date.now()),
+      );
+    }
+    const before = (await store.get(host)).circle;
+    const client = await pool.connect();
+    client.release();
+    const stream = client.connection.stream;
+    assert.ok(stream instanceof Socket);
+    const session = secret();
+    queries = 0;
+    const start = stream.bytesRead + stream.bytesWritten;
+    const group = await store.enter({ session, invite, guest: { name: 'Late' } }, Date.now);
+    const bytes = stream.bytesRead + stream.bytesWritten - start;
+    t.diagnostic(`Eighth guest exchanged ${bytes} PostgreSQL bytes in ${queries} statements`);
+    assert.equal(queries, budget.inviteGuestQueries);
+    assert.ok(bytes > 0 && bytes <= budget.inviteGuestDatabaseBytes);
+    assert.equal(group.owner, false);
+    assert.equal(group.invite, '');
+    const { player, circle } = await store.get(session);
+    assert.deepEqual(circle.players.pop(), { id: player, name: 'Late', stars: 0 });
+    const seat = circle.seats.pop();
+    assert.equal(seat?.owner, player);
+    assert.equal(seat?.prompts.length, 3);
+    assert.deepEqual(seat?.entries, []);
+    assert.deepEqual(circle, before);
+  },
+);
+
 test('bound SQL work and payload for an eight-player inbox', { skip: !url }, async (t) => {
   if (!url) throw new Error('Test DB required');
   const pool = connect(url, 2);
@@ -80,10 +131,11 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   t.after(() => pool.end());
   await migrate(pool);
   let queries = 0;
+  const now = Date.now();
   const app = api(
     postgres(pool, () => queries++),
     false,
-    Date.now,
+    () => now,
     ['*'],
   );
   async function send<T>(path: string, token: string, body?: unknown): Promise<T> {
@@ -171,7 +223,7 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   );
   await pool.query("UPDATE sessions SET provider='google', verified_until=$2 WHERE player=$1", [
     initial.profile.id,
-    Date.now() + 300000,
+    now + 300000,
   ]);
   queries = 0;
   const linked = await send<HomeFeed>('home?limit=8', token);
@@ -200,7 +252,7 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   }
   t.diagnostic(`Three sign-ins, same groups: ${linkedBytes} bytes, ${queries} statement`);
   // Count both database replies for this 204, including protocol overhead.
-  const visits = pilot(pool);
+  const visits = pilot(pool, {}, false, () => now);
   const client = await pool.connect();
   client.release();
   const query = t.mock.method(pool, 'query');
@@ -222,5 +274,50 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
     );
     t.diagnostic(`Visit read ${received} bytes in ${query.mock.callCount()} statements`);
   }
+  query.mock.restore();
   assert.equal(pool.waitingCount, 0);
+
+  await t.test(
+    '56 answers settle in batches of eight with bounded work after the cap',
+    async (t) => {
+      for (const game of page.games)
+        for (const seat of game.inbox.seats)
+          if (seat.turn.kind === 'answer')
+            await send(`games/${game.circleId}/moves`, token, {
+              kind: 'play',
+              seat: seat.id,
+              index: 0,
+            });
+
+      // Count transaction statements on checked-out clients as well as pool queries.
+      const sql = t.mock.method(Client.prototype, 'query');
+      let capped: ProfileRewards | undefined;
+      for (let visit = 1; visit <= 8; visit++) {
+        sql.mock.resetCalls();
+        const response = await visits.request('/v1/rewards', {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        assert.equal(response.status, 200);
+        const profile = (await response.json()) as ProfileRewards;
+        assert.equal(profile.xp, Math.min(80 * visit, 200));
+        if (visit === 3) capped = profile;
+        if (visit > 3) {
+          assert.deepEqual(profile, capped);
+          assert.equal(sql.mock.callCount(), visit === 8 ? 3 : budget.cappedRewardVisitQueries);
+        }
+        t.diagnostic(
+          `Rewards visit ${visit}: ${profile.xp} XP, ${sql.mock.callCount()} statements`,
+        );
+      }
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS settled, count(r.event_id)::int AS receipts,
+       count(*) FILTER (WHERE r.coins <> '[]'::jsonb)::int AS payouts
+       FROM activity_outbox q JOIN activity_events e ON e.event_key=q.source
+       LEFT JOIN progression_receipts r ON r.event_id=q.source
+       WHERE e.player=$1 AND q.channel='event' AND q.due IS NULL AND NOT q.failed`,
+        [initial.profile.id],
+      );
+      assert.deepEqual(rows, [{ settled: 56, receipts: 20, payouts: 1 }]);
+    },
+  );
 });

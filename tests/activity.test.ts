@@ -9,6 +9,7 @@ import type { ActivityFeed, NotificationPreferences } from '@fimb/contracts';
 import type { GameEvent } from '../apps/api/src/events.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import {
+  activityKey,
   appendActivity,
   recordActivity,
   activityBatch,
@@ -342,6 +343,92 @@ test(
 );
 
 test(
+  'only wholly expired batches skip access and policy checks at 48 hours',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, save, add } = await fixture(t);
+    await save({ reminders: true, quietStart: 0, quietEnd: 0 });
+    const sink = new TestSink();
+    const check = t.mock.fn(all);
+    const run = () => drainActivity(db, check, sink, () => start + 2 * day);
+    await add(event('turn_ready', start - 1), event('turn_ready', start));
+    const query = t.mock.method(db, 'query');
+    assert.equal(await run(), 2);
+    assert.equal(query.mock.callCount(), 2); // claim and settle
+    assert.equal(check.mock.callCount(), 0);
+    assert.equal(sink.received.size, 0);
+    const settled = await db.query(
+      'SELECT FROM activity_outbox WHERE due IS NULL AND lease=1 AND attempts=1 AND NOT failed',
+    );
+    assert.equal(settled.rowCount, 2);
+
+    await add(event('turn_ready', start), event('turn_ready', start + 1));
+    assert.equal(await run(), 2);
+    assert.equal(check.mock.callCount(), 1);
+    const [jobs] = check.mock.calls[0].arguments;
+    assert.equal(jobs.length, 2);
+    assert.deepEqual([...sink.received.keys()], [jobs[1].key]);
+
+    // A clock correction during claim can put the job back inside the window.
+    await add(event('turn_ready', start));
+    const clock = t.mock.fn(() => start + 2 * day - 1);
+    clock.mock.mockImplementationOnce(() => start + 2 * day);
+    assert.equal(await drainActivity(db, check, sink, clock), 1);
+    assert.equal(check.mock.callCount(), 2);
+    assert.equal(sink.received.size, 2);
+  },
+);
+
+test(
+  'expired notices remain reclaimable when the claim takes a full lease',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, save, add } = await fixture(t);
+    await save({ reminders: true });
+    await add(event('turn_ready'));
+    const sink = new TestSink();
+    const check = t.mock.fn(all);
+    const now = start + 2 * day;
+    const slow = t.mock.fn(() => now + 60000);
+    slow.mock.mockImplementationOnce(() => now);
+    assert.equal(await drainActivity(db, check, sink, slow), 1);
+    const run = () => drainActivity(db, check, sink, () => now + 60000);
+    assert.deepEqual((await Promise.all([run(), run()])).sort(), [0, 1]);
+    assert.equal(check.mock.callCount(), 0);
+    assert.equal(sink.received.size, 0);
+    assert.deepEqual(
+      (await db.query('SELECT due,lease,attempts,failed FROM activity_outbox')).rows,
+      [{ due: null, lease: 2, attempts: 2, failed: false }],
+    );
+  },
+);
+
+test(
+  'notification saves require exact zone names and reject stale edits even for the same zone',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, request, read, save } = await fixture(t);
+    const first = await save({ timeZone: 'America/Denver', digest: true });
+    assert.equal(first.revision, 1);
+    const query = t.mock.method(db, 'query');
+    const repeat = await request('/preferences', { ...first, quietStart: 21 });
+    assert.equal(repeat.status, 200);
+    assert.ok(query.mock.callCount() <= 2);
+    const current = { ...first, quietStart: 21, revision: 2 };
+    assert.deepEqual(await repeat.json(), current);
+    assert.equal((await request('/preferences', first)).status, 409);
+    const invalid = await request('/preferences', { ...current, timeZone: 'america/denver' });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { error: 'Check time zone' });
+    assert.deepEqual((await read()).preferences, current);
+    const changed = await save({ timeZone: 'Asia/Tokyo' });
+    assert.deepEqual(changed, { ...current, revision: 3, timeZone: 'Asia/Tokyo' });
+    assert.equal((await request('/preferences', current)).status, 409);
+    assert.deepEqual((await read()).preferences, changed);
+  },
+);
+
+test(
   'quiet hours cross midnight, missing and repeated hours, and zone changes',
   { skip: !connectionString },
   async (t) => {
@@ -529,6 +616,131 @@ test('a recap cannot include a group the player left', { skip: !connectionString
 });
 
 test(
+  'the appender directly assigns reward owners and preserves opted-in turn notices',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, save, add } = await fixture(t);
+    await save({ turns: true, reminders: true });
+    // A fallback for direct SQL inserts must not mask a regression in activity_append.
+    await db.query('ALTER TABLE activity_outbox DISABLE TRIGGER activity_dispatch_insert');
+    const peer = uid();
+    await add(event('turn_ready'), { ...event('answered'), playerId: peer }, event('won'));
+    const jobs = await db.query(
+      `SELECT e.kind,q.channel,q.event_player FROM activity_outbox q
+       JOIN activity_events e ON e.event_key=q.source ORDER BY e.kind,q.channel`,
+    );
+    assert.deepEqual(jobs.rows, [
+      { kind: 'answered', channel: 'event', event_player: peer },
+      { kind: 'turn_ready', channel: 'reminder', event_player: null },
+      { kind: 'turn_ready', channel: 'turn', event_player: null },
+      { kind: 'won', channel: 'event', event_player: player },
+    ]);
+  },
+);
+
+test(
+  'one foreground claim skips settled history and another player’s backlog',
+  { skip: !connectionString },
+  async (t) => {
+    const { db } = await fixture(t);
+    const peer = uid();
+    await db.query("INSERT INTO players(id,name) VALUES ($1,'Peer')", [peer]);
+    await db.query(
+      `INSERT INTO activity_events(event_key,round_key,player,mode,kind,happened)
+       SELECT i::text,i::text,CASE WHEN i<=2048 THEN $1::uuid ELSE $2::uuid END,
+              'daily','daily_completed',i FROM generate_series(1,8192) i`,
+      [player, peer],
+    );
+    await db.query(
+      `INSERT INTO activity_outbox(job_key,source,channel,epoch,due)
+       SELECT 'event:'||event_key,event_key,'event',0,CASE WHEN player=$1 THEN happened END
+       FROM activity_events`,
+      [peer],
+    );
+    await db.query('ANALYZE activity_events; ANALYZE activity_outbox');
+    const query = t.mock.method(db, 'query');
+    const unexpected = async () => assert.fail();
+    assert.equal(await dispatchEvents(db, unexpected, () => start, 8, player), 0);
+    assert.equal(query.mock.callCount(), 1);
+    const [sql, values] = query.mock.calls[0].arguments;
+    query.mock.restore();
+    const { rows } = await db.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, values);
+    const plan = rows[0]['QUERY PLAN'][0].Plan;
+    const blocks = plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
+    t.diagnostic(`Empty player claim with 6,144 unrelated due jobs touched ${blocks} buffers`);
+    assert.ok(blocks <= 32);
+  },
+);
+
+test(
+  'foreground claims skip locked jobs, respect due order and share leases with the global drain',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, add } = await fixture(t);
+    const peer = uid();
+    const first = event('answered', start - 1);
+    const tied = [event('won'), event('judged'), event('answered')];
+    const ids = tied.map((fact) => activityKey(fact.id)).sort();
+    const other = { ...event('won', start - 2), playerId: peer };
+    await add(other, first, ...tied, event('won', start + 1));
+    const seen: string[] = [];
+    const consume = async (fact: GameEvent) => {
+      seen.push(fact.id);
+    };
+    const tx = await db.connect();
+    try {
+      await tx.query('BEGIN');
+      await tx.query('SELECT FROM activity_outbox WHERE source=$1 FOR UPDATE', [
+        activityKey(first.id),
+      ]);
+      assert.equal(await dispatchEvents(db, consume, () => start, 2, player), 2);
+      assert.deepEqual(seen, ids.slice(0, 2));
+    } finally {
+      await tx.query('ROLLBACK');
+      tx.release();
+    }
+    seen.length = 0;
+    assert.equal(await dispatchEvents(db, consume, () => start, 8, player), 2);
+    assert.deepEqual(seen, [activityKey(first.id), ids[2]]);
+    seen.length = 0;
+    assert.equal(await dispatchEvents(db, consume, () => start), 1);
+    assert.deepEqual(seen, [activityKey(other.id)]);
+  },
+);
+
+test(
+  'a lost foreground claim can be retried globally only after lease expiry',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, add } = await fixture(t);
+    await add(event('won'));
+    const query = t.mock.method(db, 'query', async (sql: string, values: unknown[]) => {
+      const client = await db.connect();
+      try {
+        await client.query(sql, values);
+        throw new Error('lost claim response');
+      } finally {
+        client.release(true);
+      }
+    });
+    const seen: string[] = [];
+    const consume = async (fact: GameEvent) => {
+      seen.push(fact.id);
+    };
+    await assert.rejects(
+      dispatchEvents(db, consume, () => start, 8, player),
+      /lost claim response/,
+    );
+    query.mock.restore();
+    assert.equal(await dispatchEvents(db, consume, () => start + 59999), 0);
+    assert.equal(seen.length, 0);
+    assert.equal(await dispatchEvents(db, consume, () => start + 60000), 1);
+    assert.equal(await dispatchEvents(db, consume, () => start + day, 8, player), 0);
+    assert.equal(seen.length, 1);
+  },
+);
+
+test(
   'a private event consumer can replay a partial credit without opt-in or duplicate effects',
   { skip: !connectionString },
   async (t) => {
@@ -553,7 +765,7 @@ test(
     };
     assert.equal(await dispatchEvents(db, consume, () => start), 1);
     assert.equal(await dispatchEvents(db, consume, () => start), 0);
-    assert.equal(await dispatchEvents(db, consume, () => start + 60000), 1);
+    assert.equal(await dispatchEvents(db, consume, () => start + 60000, 8, player), 1);
     assert.equal(await dispatchEvents(db, consume, () => start + day), 0);
     assert.equal(receipts.size, 1);
     assert.ok(previous);

@@ -272,7 +272,13 @@ try {
       .querySelector('.character')
       .getAnimations()
       .map((a) => a.animationName);
-    const pieces = document.querySelectorAll('.piece').length;
+    const pieces = [...document.querySelectorAll('.piece')].map((piece) => {
+      const tumble = piece
+        .getAnimations({ subtree: true })
+        .find((a) => a.animationName === 'tumble');
+      const [start, end] = tumble.effect.getKeyframes();
+      return [start.transform, end.transform, start.easing, tumble.effect.getTiming().duration];
+    });
     return { deals, copies, reply, hidden, source, target, cheers, pieces };
   });
   assert.ok(motion.deals[0].delay < motion.deals[1].delay);
@@ -281,7 +287,10 @@ try {
   assert.equal(motion.reply, 'an airtight alibi');
   assert.equal(motion.hidden, 'true');
   assert.ok(motion.source && motion.target);
-  assert.ok(motion.cheers.includes('cheer') && motion.pieces > 0);
+  assert.ok(motion.cheers.includes('cheer'));
+  assert.equal(motion.pieces.length, 20);
+  for (const piece of motion.pieces)
+    assert.deepEqual(piece, ['rotate(0deg)', 'rotate(390deg)', 'ease-out', 740]);
   await demo.emulateMedia({ reducedMotion: 'reduce' });
   await expect(demo.locator('.piece, .flight')).toHaveCount(0);
   await expect.poll(() => demo.evaluate(() => document.getAnimations().length)).toBe(0);

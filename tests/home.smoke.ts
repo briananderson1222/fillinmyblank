@@ -297,6 +297,79 @@ test('slow or blocked account storage keeps one wordmark and returns to a usable
   await expect(page.getByPlaceholder('Your nickname')).toBeEditable();
 });
 
+test('Friends keeps the group name until creation succeeds and sends the latest edit', async (t) => {
+  const writes: unknown[] = [];
+  let pending!: Route;
+  const page = await browserFixture(t, async (route, url) => {
+    switch (url.pathname) {
+      case '/v1/home':
+        return reply(route, {
+          profile,
+          pilot: { matching: false },
+          games: [game('one', 'Evening', true)],
+        });
+      case '/v1/profile':
+        return reply(route, { ...profile, requests: true });
+      case '/v1/friends':
+        return reply(
+          route,
+          url.searchParams.has('cursor')
+            ? { contacts: [{ id: 'cal', name: 'Cal', status: 'friends' }] }
+            : { contacts: [{ id: 'bea', name: 'Bea', status: 'friends' }], nextCursor: 'bea' },
+        );
+      case '/v1/groups':
+        writes.push(route.request().postDataJSON());
+        pending = route;
+        return;
+      default:
+        return reply(route, {});
+    }
+  });
+  await button(page, 'Friends & requests').click();
+  const pick = button(page, 'Play together');
+  const title = page.getByLabel('New group name');
+  const create = button(page, 'Create & invite 1');
+  await pick.click();
+  await expect(title).toHaveValue('Rematch');
+  await expect(create).toBeDisabled();
+  await page.getByRole('checkbox').check();
+  await title.fill('   ');
+  await expect(create).toBeDisabled();
+  await title.fill('a'.repeat(49));
+  await expect(title).toHaveValue('a'.repeat(48));
+  await title.fill('  Été  ');
+  await button(page, 'Report player').click();
+  await button(page, /^Cancel$/).click();
+  await expect(title).toHaveValue('  Été  ');
+  await button(page, 'Cancel game').click();
+  await pick.click();
+  await expect(title).toHaveValue('  Été  ');
+  await button(page, 'More friends →').click();
+  await button(page, '← Back to top').waitFor();
+  await pick.click();
+  await button(page, 'Remove Bea ×').click();
+  await expect(title).toHaveValue('  Été  ');
+  await create.press('Enter');
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(create).toBeDisabled();
+  await expect(title).not.toBeEditable();
+  await pending.abort('failed');
+  await expect(page.getByRole('alert')).toContainText('Couldn’t confirm');
+  await expect(title).toHaveValue('  Été  ');
+  await title.fill('');
+  await title.pressSequentially('Weekend crew');
+  await create.press('Enter');
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes).toEqual([
+    { title: 'Été', friends: ['cal'] },
+    { title: 'Weekend crew', friends: ['cal'] },
+  ]);
+  await reply(pending, { circleId: 'new', title: 'Weekend crew', invite: 'private', owner: true });
+  await expect(page.getByText('Weekend crew is ready!')).toBeVisible();
+  await pick.click();
+  await expect(title).toHaveValue('Rematch');
+});
+
 test('the support reference stays inside the private account panel', async (t) => {
   const supportRef = '1234567890abcdef';
   const feed: HomeFeed = { profile, supportRef, games: [game('one', 'Book club', true)] };
@@ -371,6 +444,46 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
   await button(page, /Profile & invites/).click();
   await compact('Save avatar');
   await compact('Account & privacy');
+});
+
+test('a four-card deal keeps its stagger and stops scheduling frames once settled', async (t) => {
+  const feed = { profile, games: [game('one', 'Book club', false)] };
+  const page = await browserFixture(t, (route) => reply(route, feed));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  const frames = await page.evaluateHandle(() => {
+    const calls = { count: 0 };
+    const request = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (fn) =>
+      request((time) => {
+        calls.count++;
+        fn(time);
+      });
+    return calls;
+  });
+  await button(page, 'Play next').press('Enter');
+  const pose = (name: string) =>
+    button(page, name).evaluate((el) => {
+      if (!el.parentElement) throw new Error('Missing card frame');
+      const style = getComputedStyle(el.parentElement);
+      return [Number(style.opacity), new DOMMatrix(style.transform).m42];
+    });
+  await page.clock.runFor(96);
+  expect(await pose(card)).toEqual([
+    expect.closeTo(96 / 156.8),
+    expect.closeTo(25 - (27 * 96) / 196),
+  ]);
+  expect(await pose('puppies')).toEqual([0, 25]);
+  await page.clock.runFor(208);
+  expect(await pose(card)).toEqual([1, 0]);
+  expect((await pose('puppies'))[1]).toBeLessThan(0);
+  await page.clock.runFor(112);
+  expect(await pose('puppies')).toEqual([1, 0]);
+  const settled = await frames.evaluate((calls) => calls.count);
+  expect(settled).toBeGreaterThan(0);
+  await page.clock.runFor(96);
+  expect(await frames.evaluate((calls) => calls.count)).toBe(settled);
 });
 
 test('new table companions bounce once and settle on collapse or reduced motion', async (t) => {
@@ -1154,6 +1267,157 @@ test('a cached resume records a due visit without rolling back the Shop balance'
   expect(reads).toBe(4);
 });
 
+async function rewardsWallet(t: TestContext) {
+  const reads: Route[] = [];
+  const page = await browserFixture(
+    t,
+    async (route, { pathname }) => {
+      if (pathname === '/v1/home') {
+        const replacement = route.request().headers().authorization === 'Bearer replacement';
+        return reply(route, {
+          profile: replacement ? { id: 'other', name: 'Ren' } : profile,
+          games: [],
+          pilot: { matching: false },
+        });
+      }
+      if (pathname === '/v1/rewards')
+        return reply(route, {
+          level: 1,
+          xp: 20,
+          nextLevelXp: 100,
+          streak: { days: 1 },
+          dailyBlank: { completed: false, coins: 2, xp: 100, resetsAt: Date.UTC(2027, 4, 2) },
+          challenges: [
+            { period: 'daily', goal: 'Answer three blanks', coins: 2, progress: 1, target: 3 },
+            { period: 'weekly', goal: 'Crown three winners', coins: 4, progress: 2, target: 3 },
+          ],
+          cup: { score: 2, title: 'Bench duty', criterion: 'Judge' },
+          achievements: [],
+        });
+      if (pathname === '/v1/shop') {
+        reads.push(route);
+        return;
+      }
+      if (pathname.endsWith('/rankings/friends'))
+        return reply(route, { season: 'May', entries: [] });
+      return reply(route, {});
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await page.clock.setSystemTime(new Date(Date.UTC(2027, 4, 1, 12)));
+  const hold = async (name = 'Goals') => {
+    const index = reads.length;
+    await button(page, name).click();
+    await expect.poll(() => reads.length).toBe(index + 1);
+    return reads[index];
+  };
+  const ranks = async () => {
+    await button(page, 'Ranks').click();
+    await expect(page.getByText(/Friends top 20/)).toBeVisible();
+  };
+  const settle = async (route: Route, balance: number, claimed = true) => {
+    await reply(route, {
+      balance,
+      badges: [],
+      owned: [],
+      gift: { claimed, coins: 2, resetsAt: Date.UTC(2027, 4, 2) },
+    });
+    await expect(page.getByText(`${balance} Laugh Coins`, { exact: true })).toBeVisible();
+  };
+  const loading = page.getByText('Loading balance…');
+  return { page, hold, ranks, settle, loading };
+}
+
+test('Goals previews only the last balance and still checks payouts, gifts and revocation', async (t) => {
+  const { page, hold, ranks, settle, loading } = await rewardsWallet(t);
+  await settle(await hold('Rewards & standings'), 5, false);
+  const gift = button(page, 'Open daily gift');
+  await expect(gift).toBeVisible();
+  await ranks();
+  const refresh = await hold();
+  await expect(page.getByText(/Last balance · 5 Laugh Coins/)).toBeInViewport();
+  await expect(button(page, 'Open Daily Blank →')).toBeVisible();
+  await expect(gift).toHaveCount(0);
+  await settle(refresh, 9);
+  await expect(gift).toHaveCount(0);
+  await ranks();
+  const drop = await hold();
+  await expect(page.getByText(/Last balance · 9 Laugh Coins/)).toBeVisible();
+  await drop.abort('internetdisconnected');
+  await expect(page.getByText(/Couldn’t load your coin balance/)).toBeVisible();
+  await ranks();
+  const retry = await hold();
+  await expect(loading).toBeVisible();
+  await settle(retry, 0);
+  await ranks();
+  const revoked = await hold();
+  await expect(page.getByText(/Last balance · 0 Laugh Coins/)).toBeVisible();
+  await reply(revoked, {}, 401);
+  await expect(page.getByText(/You’ve been signed out/)).toBeVisible();
+  await expect(page.getByText(/Last balance/)).toHaveCount(0);
+});
+
+test('Goals expires a preview from request start and invalidates it on refresh and clock changes', async (t) => {
+  const { page, hold, ranks, settle, loading } = await rewardsWallet(t);
+  const midnight = Date.UTC(2027, 4, 2);
+  const time = (offset: number) => page.clock.setSystemTime(new Date(midnight + offset));
+  await time(-60_000);
+  const first = await hold('Rewards & standings');
+  await time(-50_000);
+  await settle(first, 5);
+  await ranks();
+  await time(-44_000);
+  const expired = await hold();
+  await expect(loading).toBeVisible();
+  await settle(expired, 6);
+  for (const offset of [-50_000, -5_000, 1000]) {
+    await ranks();
+    await time(offset);
+    const read = await hold();
+    await expect(loading).toBeVisible();
+    await settle(read, 7);
+  }
+  await ranks();
+  await button(page, 'Refresh rewards').click();
+  await expect(button(page, 'Refresh rewards')).toBeEnabled();
+  const manual = await hold();
+  await expect(loading).toBeVisible();
+  await settle(manual, 8);
+  await ranks();
+  await time(12_000);
+  const slow = await hold();
+  await expect(page.getByText(/Last balance · 8 Laugh Coins/)).toBeVisible();
+  await page.clock.fastForward(5000);
+  await expect(loading).toBeVisible();
+  await settle(slow, 9);
+});
+
+test('a stalled Goals read cannot block a second read or follow a replacement guest', async (t) => {
+  const { page, hold, ranks, settle, loading } = await rewardsWallet(t);
+  const old = await hold('Rewards & standings');
+  await ranks();
+  const next = await hold();
+  await expect(loading).toBeVisible();
+  await settle(next, 9);
+  await reply(old, { balance: 3, badges: [], owned: [] });
+  await ranks();
+  const pending = await hold();
+  await expect(page.getByText(/Last balance · 9 Laugh Coins/)).toBeVisible();
+  await page.goBack();
+  await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Ren Profile/)).toBeVisible();
+  const current = await hold('Rewards & standings');
+  await expect(loading).toBeVisible();
+  await settle(current, 2);
+  await reply(pending, {}, 401);
+  await ranks();
+  await hold();
+  await expect(page.getByText(/Last balance · 2 Laugh Coins/)).toBeVisible();
+});
+
 test('an unchanged home check restores the server reward indicator without a wallet update', async (t) => {
   const feed: HomeFeed = {
     profile,
@@ -1332,6 +1596,43 @@ test('diagnostics require consent and omit account data, error text and referrer
     { kind: 'started', platform: 'web', build: 0 },
     { kind: 'unhandled', platform: 'web', build: 0 },
   ]);
+});
+
+test('restoring motion skips settled entrances but a new sample pick still animates', async (t) => {
+  const page = await browserFixture(t, (route) => reply(route, { providers: [] }), '');
+  const pick = button(page, 'a tiny lawyer');
+  const card = pick.locator('..');
+  const sentence = page.getByText(/^My plus-one is/).locator('..');
+  await expect(card).toHaveCSS('transform', 'none');
+
+  // Hold frames so we can interrupt a real entrance without racing the animation clock.
+  const pending = await page.evaluateHandle(() => {
+    const frames = new Set<number>();
+    let id = 0;
+    window.requestAnimationFrame = () => {
+      frames.add(++id);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (id != null) frames.delete(id);
+    };
+    return frames;
+  });
+  const count = () => pending.evaluate((frames) => frames.size);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(card).not.toHaveCSS('transform', 'none');
+  expect(await count()).toBe(0);
+
+  await pick.click();
+  await expect(sentence).toContainText('a tiny lawyer');
+  // The sentence enters independently of the selected card's lift.
+  expect(await count()).toBeGreaterThan(1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(sentence).toHaveCSS('transform', 'none');
+  await expect.poll(count).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(sentence).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  expect(await count()).toBe(0);
 });
 
 test('sample is reversible and offline, avatar stays local until an explicit save', async (t) => {
