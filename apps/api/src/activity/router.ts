@@ -64,13 +64,15 @@ async function readFeed(
     [viewer.playerId, viewer.circleIds, now],
   );
   const { recap, ...preferences } = prefs.rows[0] ?? { ...defaults, recap: null };
+  // On PostgreSQL 17, singleton ANY keeps player in the sort order so the
+  // limit can use activity_player_recent and skip newer events from others.
   const feed = await db.query<Omit<ActivityItem, 'circleId'> & { circleId: string | null }>(
     `SELECT CASE WHEN kind='prompt_ready' THEN 'turn_ready' ELSE kind END AS kind, happened::float8 AS "occurredAt", circle AS "circleId"
      FROM activity_events
-     WHERE player=$1 AND (circle=ANY($2::uuid[]) OR mode='daily')
+     WHERE player=ANY(ARRAY[$1::uuid]) AND (circle=ANY($2::uuid[]) OR mode='daily')
        AND kind IN ('answered','judged','won','reaction_received','daily_completed','turn_ready','prompt_ready','verdict')
        AND happened BETWEEN $3 AND $4
-     ORDER BY happened DESC, event_key DESC LIMIT 20`,
+     ORDER BY player, happened DESC, event_key DESC LIMIT 20`,
     [viewer.playerId, viewer.circleIds, now - 14 * 86400000, now],
   );
   let push: ActivityFeed['push'];
@@ -182,8 +184,15 @@ export function activityRouter(
     const input = notificationPreferences.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: 'Check notification settings' }, 400);
     const p = input.data;
-    // Only IANA zones supported by this database may reach the game transaction.
-    const zone = await db.query('SELECT 1 FROM pg_timezone_names WHERE name=$1', [p.timeZone]);
+    const { playerId } = c.get('viewer');
+    // Reuse this player's validated zone. CASE skips enumerating all zones on repeat saves.
+    const zone = await db.query(
+      `SELECT 1 WHERE CASE
+         WHEN EXISTS (SELECT FROM activity_preferences WHERE player=$1 AND zone=$2) THEN true
+         ELSE EXISTS (SELECT FROM pg_timezone_names WHERE name=$2)
+       END`,
+      [playerId, p.timeZone],
+    );
     if (!zone.rowCount) return c.json({ error: 'Check time zone' }, 400);
     const saved = await db.query<NotificationPreferences>(
       `INSERT INTO activity_preferences AS a
@@ -199,7 +208,7 @@ export function activityRouter(
          digest_epoch=a.digest_epoch + ($5 OR NOT $4 OR a.zone<>$6)::int
        WHERE a.revision=$2 RETURNING ${fields}`,
       [
-        c.get('viewer').playerId,
+        playerId,
         p.revision,
         p.reminders,
         p.digest,

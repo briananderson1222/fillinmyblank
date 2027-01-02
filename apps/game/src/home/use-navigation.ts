@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Platform } from 'react-native';
 import type { HomeFeed } from '@fimb/contracts';
 import { destination, pageOf, paths, resolvePage, type Destination, type Place } from './routes';
@@ -53,30 +53,36 @@ export function useNavigation(
   const current = useRef(entry);
   // Exact seats, moderation, invite and deletion screens never leave this dashboard.
   const [entries] = useState(() => new Map([[entry.index, entry]]));
-  function show(next: Entry, backwards: boolean) {
-    if (!web) Keyboard.dismiss();
-    current.current = next;
-    entries.set(next.index, next);
-    if (entries.size > 64) entries.delete(entries.keys().next().value ?? 0);
-    setScreen({ entry: next, reverse: backwards });
-    top();
-  }
-  function navigate(place: Place, group?: string) {
-    const prev = current.current;
-    const dest = pageOf(place);
-    const last = pageOf(prev.place);
-    if (place === prev.place && group === prev.group) return;
-    // Cycling through hands is one visit to the table.
-    const replace = dest === 'turn' && last === 'turn';
-    const next = {
-      place,
-      group,
-      index: prev.index + (replace ? 0 : 1),
-      from: replace ? prev.from : last,
-    };
-    if (web) write(next, replace);
-    show(next, false);
-  }
+  const show = useCallback(
+    (next: Entry, backwards: boolean) => {
+      if (!web) Keyboard.dismiss();
+      current.current = next;
+      entries.set(next.index, next);
+      if (entries.size > 64) entries.delete(entries.keys().next().value ?? 0);
+      setScreen({ entry: next, reverse: backwards });
+      top();
+    },
+    [top, entries],
+  );
+  const navigate = useCallback(
+    (place: Place, group?: string) => {
+      const prev = current.current;
+      const dest = pageOf(place);
+      const last = pageOf(prev.place);
+      if (place === prev.place && group === prev.group) return;
+      // Cycling through hands is one visit to the table.
+      const replace = dest === 'turn' && last === 'turn';
+      const next = {
+        place,
+        group,
+        index: prev.index + (replace ? 0 : 1),
+        from: replace ? prev.from : last,
+      };
+      if (web) write(next, replace);
+      show(next, false);
+    },
+    [show],
+  );
   function home() {
     const next: Entry = { place: 'home', index: 0 };
     if (web) write(next, true);
