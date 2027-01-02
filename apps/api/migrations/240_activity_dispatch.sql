@@ -1,7 +1,16 @@
--- Do not queue an exclusive lock behind in-flight reads and writes. An
--- optional prefill can move the bulk of the backfill outside this lock.
-LOCK TABLE activity_outbox IN ACCESS EXCLUSIVE MODE NOWAIT;
-ALTER TABLE activity_outbox ADD COLUMN IF NOT EXISTS event_player uuid;
+-- Block writers and locking reads, but let plain SELECTs continue after
+-- preparation. Only an unprepared table needs the stronger metadata lock.
+LOCK TABLE activity_outbox IN EXCLUSIVE MODE NOWAIT;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='activity_outbox'::regclass
+                 AND attname='event_player' AND NOT attisdropped) THEN
+    LOCK TABLE activity_outbox IN ACCESS EXCLUSIVE MODE NOWAIT;
+    ALTER TABLE activity_outbox ADD COLUMN event_player uuid;
+  END IF;
+END;
+$$;
+
 UPDATE activity_outbox q SET event_player=e.player
 FROM activity_events e
 WHERE q.source=e.event_key AND q.channel='event' AND q.due IS NOT NULL
@@ -9,8 +18,26 @@ WHERE q.source=e.event_key AND q.channel='event' AND q.due IS NOT NULL
 UPDATE activity_outbox SET event_player=NULL
 WHERE event_player IS NOT NULL AND (channel<>'event' OR due IS NULL);
 
-CREATE INDEX activity_player_dispatch ON activity_outbox (event_player, due, job_key)
-  WHERE due IS NOT NULL AND channel='event';
+-- A concurrent build can leave an invalid index behind. Verify a prebuilt
+-- index against PostgreSQL 17's canonical definition before trusting it.
+DO $$
+DECLARE
+  target regnamespace := (SELECT relnamespace FROM pg_class WHERE oid='activity_outbox'::regclass);
+  staged regclass := to_regclass(format('%s.activity_player_dispatch',target));
+BEGIN
+  IF staged IS NULL THEN
+    CREATE INDEX activity_player_dispatch ON activity_outbox (event_player, due, job_key)
+      WHERE due IS NOT NULL AND channel='event';
+  ELSIF NOT EXISTS (
+    SELECT FROM pg_index WHERE indexrelid=staged AND indrelid='activity_outbox'::regclass
+      AND indisvalid AND indisready AND indislive
+      AND pg_get_indexdef(indexrelid)=format(
+        'CREATE INDEX activity_player_dispatch ON %s.activity_outbox USING btree (event_player, due, job_key) WHERE ((due IS NOT NULL) AND (channel = ''event''::text))',target)
+  ) THEN
+    RAISE EXCEPTION 'Invalid or unexpected activity_player_dispatch in schema %. Inspect before retrying migration 240.',target;
+  END IF;
+END;
+$$;
 
 -- The normal writer passes the owner from the inserted fact. Resolve
 -- missing owners on direct insert and replay. Clear them on settlement.

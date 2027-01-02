@@ -99,6 +99,17 @@ test(
       [friends.guest.id],
     );
     assert.equal(staged.rows[0].n, 2);
+    const build = await readFile(new URL('../ops/index-activity-dispatch.sql', migrations), 'utf8');
+    const index = async () =>
+      (await pool.query("SELECT 'activity_player_dispatch'::regclass::oid AS id")).rows[0].id;
+    // A name collision must neither be trusted nor silently dropped.
+    await pool.query(build.replace("channel='event'", "channel<>'event'"));
+    const wrong = await index();
+    await assert.rejects(migrate(pool), /Invalid or unexpected activity_player_dispatch/);
+    assert.equal(await index(), wrong);
+    await pool.query('DROP INDEX CONCURRENTLY activity_player_dispatch');
+    await pool.query(build);
+    const prepared = await index();
     // The old drain can settle a job and the old writer can add another between phases.
     await pool.query("UPDATE activity_outbox SET due=NULL WHERE source='settled'");
     await pool.query('SELECT activity_append($1)', [
@@ -116,14 +127,18 @@ test(
     const reader = await pool.connect();
     try {
       await reader.query('BEGIN');
-      await reader.query('SELECT FROM activity_outbox LIMIT 1');
+      await reader.query('SELECT FROM activity_outbox LIMIT 1 FOR UPDATE');
       await assert.rejects(migrate(pool), { code: '55P03' });
+      await reader.query('ROLLBACK');
+      await reader.query('BEGIN');
+      await reader.query('SELECT FROM activity_outbox LIMIT 1');
+      await migrate(pool);
     } finally {
       await reader.query('ROLLBACK');
       reader.release();
     }
     await migrate(pool);
-    await migrate(pool);
+    assert.equal(await index(), prepared);
     const jobs = await pool.query(
       'SELECT job_key,event_player,due::int,lease,attempts FROM activity_outbox ORDER BY job_key',
     );
