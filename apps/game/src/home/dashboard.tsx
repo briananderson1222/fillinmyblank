@@ -414,6 +414,7 @@ export function Dashboard({
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   // One bounded refresh schedule per visit. A new reply must not restart the timers.
+  const { autoRefresh, cancelAutomatic } = session;
   const collecting = waiting.some(
     ({ game, seat }) => game.mode === 'friends' && seat.mine && seat.turn.kind === 'collect',
   );
@@ -431,11 +432,16 @@ export function Dashboard({
     if (!watching) return;
     const timers = [5000, 15000, 35000].map((delay) =>
       setTimeout(() => {
-        if (AppState.currentState === 'active') void refresh(true);
+        if (AppState.currentState === 'active') void autoRefresh(true);
       }, delay),
     );
     return () => timers.forEach(clearTimeout);
-  }, [watching, refresh]);
+  }, [watching, autoRefresh]);
+  // The page-wide check stays useful while moving between hands.
+  const playing = place === 'home' || (!!seat && !safety && !invites);
+  useEffect(() => {
+    if (!playing) cancelAutomatic();
+  }, [playing, cancelAutomatic]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();
@@ -443,7 +449,7 @@ export function Dashboard({
   const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
   const otherBallots = ballots.filter((target) => target.seat !== seat);
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
-  const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
+  const expand = playing || place === 'matching';
   const extras = feed.pilot && <Extras open={navigate} {...feed.pilot} />;
   const [snapshot, setSnapshot] = useState<{
     profile: HomeFeed['profile'];
