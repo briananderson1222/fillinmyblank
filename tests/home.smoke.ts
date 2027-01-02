@@ -103,6 +103,70 @@ const reply = (route: Route, json: unknown, status = 200) =>
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
 
+test('a returning guest skips welcome on reload and can retry an offline Home', async (t) => {
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    if (calls.length === 2) return route.abort('internetdisconnected');
+    return reply(route, { profile, games: [] });
+  });
+  await expect(button(page, /Profile & invites/)).toBeVisible();
+  await page.addInitScript(() => {
+    // A check after navigation alone would miss controls that mounted for one frame.
+    new MutationObserver(() => {
+      if (document.querySelector('[aria-label="Play with friends. Host a game"]'))
+        performance.mark('welcome');
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('Check your connection');
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Profile & invites/)).toBeVisible();
+  expect(await page.evaluate(() => performance.getEntriesByName('welcome').length)).toBe(0);
+  expect(calls).toEqual(['/v1/home', '/v1/home', '/v1/home']);
+});
+
+test('slow or blocked account storage keeps one wordmark and returns to a usable welcome', async (t) => {
+  const calls: string[] = [];
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      calls.push(url.pathname);
+      return reply(route, { providers: ['email'] });
+    },
+    '',
+  );
+  await expect(button(page, 'Sign in with email')).toBeVisible();
+  calls.length = 0;
+  await page.addInitScript(() => {
+    localStorage.setItem('fimb.linked.v1', 'sealed.fixture');
+    // Hold the browser's key store open request, then simulate access being denied.
+    indexedDB.open = () => {
+      const request = {} as IDBOpenDBRequest;
+      window.addEventListener('deny-storage', () =>
+        request.onerror?.call(request, new Event('error')),
+      );
+      return request;
+    };
+  });
+  await page.reload();
+  await expect(page.getByText('Checking your game session…')).toBeVisible();
+  for (const width of [320, 900]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expect(page.getByRole('heading', { name: /FILL in my BLANK/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Privacy policy' })).toBeVisible();
+    await expect(button(page, /Play with friends|Practice with|Sign in/)).toHaveCount(0);
+  }
+  expect(calls).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event('deny-storage')));
+  await expect(page.getByRole('alert')).toContainText('Enable browser storage');
+  await expect(button(page, 'Sign in with email')).toBeEnabled();
+  expect(calls).toEqual(['/v1/identity']);
+  expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toBe('sealed.fixture');
+  await button(page, /Play with friends/).press('Enter');
+  await expect(page.getByPlaceholder('Your nickname')).toBeEditable();
+});
+
 test('the support reference stays inside the private account panel', async (t) => {
   const supportRef = '1234567890abcdef';
   const feed: HomeFeed = { profile, supportRef, games: [game('one', 'Book club', true)] };
@@ -147,7 +211,6 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
     expect(bounds.right).toBeLessThanOrEqual(320);
     expect(bounds.overflow).toBeLessThanOrEqual(1);
   }
-  // The welcome screen also offers Practice while the saved session loads.
   await expect(button(page, /Pick a winner/)).toBeVisible();
   await compact('Practice with 4 bots');
   await compact('Create or join a group');
@@ -625,6 +688,282 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   expect(writes).toBe(2);
 });
 
+async function pinShop(t: TestContext) {
+  const service = shopService(new MemoryShop(), {
+    isPlayer: async () => true,
+    members: async () => [],
+  });
+  await service.award(profile.id, 20, 'earned');
+  await service.award('other', 1, 'earned');
+  await service.shop(profile.id, { kind: 'buy', itemId: 'sunny', expectedPrice: 5 });
+  const homes: (string | null)[] = [];
+  let loseReply = false;
+  const writes: string[] = [];
+  let moves = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      const replacement = route.request().headers().authorization === 'Bearer replacement';
+      if (url.pathname === '/v1/home') {
+        const cursor = url.searchParams.get('cursor');
+        homes.push(cursor);
+        return reply(route, {
+          profile: replacement ? { id: 'other', name: 'Ren' } : profile,
+          games: [game('one', cursor ? 'Second' : 'First', false)],
+          nextCursor: cursor ? undefined : 'next',
+          pilot: { matching: false },
+          wallet: { balance: replacement ? 1 : 20, pieces: [] },
+        });
+      }
+      if (url.pathname === '/v1/shop') {
+        const command = route.request().postDataJSON();
+        if (command) writes.push(command.kind);
+        const view = await service.shop(replacement ? 'other' : profile.id, command ?? undefined);
+        if (command && loseReply) return route.abort('internetdisconnected');
+        return reply(route, view);
+      }
+      if (url.pathname.endsWith('/moves')) {
+        moves++;
+        return route.abort('internetdisconnected');
+      }
+      return reply(route, {});
+    },
+    'local',
+    undefined,
+    true,
+  );
+  const open = async () => {
+    await button(page, 'Shop').click();
+    await button(page, /Sunny side up/).click();
+  };
+  const hold = async (endpoint: string, name: string) => {
+    let held!: Route;
+    await page.route(
+      `**/v1/${endpoint}`,
+      (route) => {
+        held = route;
+      },
+      { times: 1 },
+    );
+    await button(page, name).click();
+    await expect.poll(() => !!held).toBe(true);
+    return held;
+  };
+  await expect(button(page, 'Play next')).toBeEnabled();
+  return {
+    page,
+    homes,
+    hold,
+    writes,
+    open,
+    moves: () => moves,
+    drop: () => {
+      loseReply = true;
+    },
+  };
+}
+
+test('confirmed private pins reuse the current page and wallet until Home expires', async (t) => {
+  const { page, homes, open } = await pinShop(t);
+  await button(page, 'More groups').click();
+  await expect(button(page, /Bea · Second/)).toBeVisible();
+  await open();
+  await page.clock.fastForward(10000);
+  await button(page, 'Equip badge').click();
+  await button(page, 'Remove').click();
+  await expect(page.getByText('Badge removed.')).toBeVisible();
+  await button(page, /^Play$/).click();
+  await expect(button(page, '15 Laugh Coins, see collectibles')).toBeVisible();
+  await expect(button(page, /Bea · Second/)).toBeVisible();
+  expect(homes).toEqual([null, 'next']);
+  await open();
+  await page.clock.fastForward(6000);
+  await button(page, 'Equip badge').click();
+  await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
+  await button(page, /^Play$/).click();
+  await expect(button(page, '20 Laugh Coins, see collectibles')).toBeVisible();
+  expect(homes).toEqual([null, 'next', 'next']);
+  await button(page, 'Refresh games').click();
+  await expect.poll(() => homes).toEqual([null, 'next', 'next', 'next']);
+});
+
+test('an invalidated Home recovers after equip and public style checks serialize', async (t) => {
+  const { page, homes, open, hold } = await pinShop(t);
+  await page.route('**/v1/home', (route) => route.abort('internetdisconnected'), { times: 1 });
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach');
+  await open();
+  await button(page, 'Equip badge').click();
+  await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(homes).toHaveLength(2);
+  for (const [tab, item, label] of [
+    ['Sidekicks', 'Sprout', 'sidekick'],
+    ['Card backs', 'Pool party', 'card back'],
+  ]) {
+    await button(page, tab).click();
+    await button(page, `${item}, 5 coins`).click();
+    await button(page, 'Buy for 5 coins').click();
+    const held = await hold('home', `Equip ${label}`);
+    await expect(page.getByText(`${item} equipped.`)).toBeVisible();
+    await expect(button(page, 'Remove')).toBeDisabled();
+    await held.fallback();
+    await button(page, 'Remove').click();
+    await expect(page.getByText('Style removed.')).toBeVisible();
+  }
+  await expect(button(page, /^Play$/)).toBeEnabled();
+  expect(homes).toHaveLength(6);
+});
+
+test('a lost send stays unconfirmed through a pin change and a lost removal', async (t) => {
+  const { page, homes, writes, open, moves, drop } = await pinShop(t);
+  await button(page, 'Play next').click();
+  await button(page, card).click();
+  await button(page, 'Send my card').click();
+  const warning = page.getByRole('alert');
+  await expect(warning).toContainText('refresh before trying again');
+  await open();
+  await button(page, 'Equip badge').click();
+  await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
+  await expect(warning).toContainText('refresh before trying again');
+  drop();
+  await button(page, 'Remove').click();
+  await expect(page.getByText(/Couldn’t confirm that change/)).toBeVisible();
+  await button(page, /^Refresh$/).click();
+  await expect(button(page, /Sunny side up, Owned/)).toBeVisible();
+  expect(homes).toHaveLength(1);
+  expect(writes).toEqual(['equip', 'equip']);
+  expect(moves()).toBe(1);
+});
+
+test('a pending pin cannot refresh a later page or carry over to a replacement guest', async (t) => {
+  const { page, homes, open, hold } = await pinShop(t);
+  await open();
+  const equip = await hold('shop', 'Equip badge');
+  await button(page, /^Play$/).click();
+  await button(page, 'More groups').click();
+  await expect(button(page, /Bea · Second/)).toBeVisible();
+  // Age the new page without firing the write timeout or the scheduled checks.
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.setSystemTime(new Date(now + 16000));
+  const done = page.waitForEvent('requestfinished', (request) => request.url().endsWith('/shop'));
+  await equip.fallback();
+  await done;
+  await open();
+  await page.clock.setSystemTime(new Date(now));
+  expect(homes).toEqual([null, 'next']);
+  const remove = await hold('shop', 'Remove');
+  await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
+  await remove.fallback();
+  await expect(button(page, /Ren Profile/)).toBeVisible();
+  await expect(button(page, 'Sunny side up, 5 coins')).toBeVisible();
+  await button(page, /^Play$/).click();
+  await expect(button(page, '1 Laugh Coins, see collectibles')).toBeVisible();
+  expect(homes).toEqual([null, 'next', null]);
+});
+
+test('leaving Activity during Open game keeps the new destination and refreshed games', async (t) => {
+  const shop = shopService(new MemoryShop(), {
+    isPlayer: async () => true,
+    members: async () => [],
+  });
+  let held!: Route;
+  let reads = 0;
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') {
+      if (++reads === 2) {
+        held = route;
+        return;
+      }
+      return reply(route, {
+        profile,
+        pilot: { matching: false },
+        games: [game('one', 'Evening', reads > 1)],
+      });
+    }
+    if (url.pathname === '/v1/activity')
+      return reply(route, {
+        items: [{ kind: 'turn_ready', circleId: 'one', occurredAt: Date.now() }],
+        preferences: {
+          revision: 0,
+          turns: false,
+          verdicts: false,
+          reminders: false,
+          digest: false,
+          muted: false,
+          timeZone: 'UTC',
+          quietStart: 22,
+          quietEnd: 8,
+        },
+      });
+    if (url.pathname === '/v1/shop') return reply(route, await shop.shop(profile.id));
+    expect(url.pathname).toBe('/v1/activity/visit');
+    return reply(route, {});
+  });
+  await button(page, 'Activity & reminders').click();
+  await button(page, /Open game/).click();
+  await expect.poll(() => !!held).toBe(true);
+  await button(page, 'Shop').click();
+  await expect(button(page, 'Sidekicks')).toBeVisible();
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  await expect(play).toBeDisabled();
+  await reply(held, { profile, pilot: { matching: false }, games: [game('one', 'Updated', true)] });
+  await expect(play).toBeEnabled();
+  await expect(page).toHaveURL(/\/shop$/);
+  await play.click();
+  await expect(button(page, /Pick a winner/)).toBeVisible();
+  await button(page, 'Activity & reminders').click();
+  await button(page, /Open game/).click();
+  await expect(page).toHaveURL(/\/turn$/);
+  expect(reads).toBe(3);
+});
+
+test('a late profile cannot start another friends read after leaving and returning', async (t) => {
+  let held!: Route;
+  let profiles = 0;
+  let lists = 0;
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, { profile, games: [] });
+    if (url.pathname === '/v1/profile') {
+      if (++profiles === 1) {
+        held = route;
+        return;
+      }
+      return reply(route, { ...profile, requests: true });
+    }
+    expect(url.pathname).toBe('/v1/friends');
+    lists++;
+    return reply(route, { contacts: [] });
+  });
+  await button(page, 'Friends & requests').click();
+  await expect.poll(() => !!held).toBe(true);
+  await page.goBack();
+  await button(page, 'Friends & requests').click();
+  await expect(page.getByText(/No friends here yet/)).toBeVisible();
+  await reply(held, { ...profile, requests: true });
+  await button(page, 'Refresh friends').click();
+  await expect.poll(() => profiles).toBe(3);
+  await expect(button(page, 'Refresh friends')).toBeEnabled();
+  expect(lists).toBe(2);
+});
+
+test('leaving Friends still reports session expiry from the pending profile read', async (t) => {
+  let held!: Route;
+  const page = await browserFixture(t, async (route, url) => {
+    if (url.pathname === '/v1/home') return reply(route, { profile, games: [] });
+    if (url.pathname === '/v1/identity') return reply(route, { providers: [] });
+    expect(url.pathname).toBe('/v1/profile');
+    held = route;
+  });
+  await button(page, 'Friends & requests').click();
+  await expect.poll(() => !!held).toBe(true);
+  await page.goBack();
+  await expect(button(page, 'Refresh games')).toBeVisible();
+  await reply(held, {}, 401);
+  await expect(page.getByText(/You’ve been signed out/)).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBeNull();
+});
+
 test('a cached resume records a due visit without rolling back the Shop balance', async (t) => {
   const feed: HomeFeed = {
     profile,
@@ -943,6 +1282,52 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   expect(calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(2);
 });
 
+test('inbox zoom preserves focus and columns follow the usable width', async (t) => {
+  const feed: HomeFeed = {
+    profile,
+    games: [game('one', 'Book club', true)],
+    pilot: { matching: false },
+    wallet: { balance: 8, pieces: [] },
+  };
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    return reply(route, url.pathname === '/v1/home' ? feed : {});
+  });
+  const refresh = button(page, 'Refresh games');
+  const logo = page.getByRole('heading', { name: /fill in my blank/i });
+  const columns = async () => {
+    const hand = await button(page, /Bea · Book club/).boundingBox();
+    const group = await button(page, /Book club 3 players/).boundingBox();
+    return hand && group && hand.x + hand.width < group.x;
+  };
+  await refresh.focus();
+  await expect(logo).toHaveCSS('font-size', '13px');
+  await page.setViewportSize({ width: 397, height: 740 });
+  await expect(logo).toHaveCSS('font-size', '18px');
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await expect.poll(() => page.evaluate(() => visualViewport?.scale)).toBe(2);
+  await page.setViewportSize({ width: 650, height: 480 });
+  await expect(logo).toHaveCSS('font-size', '23px');
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 1 } });
+  await expect.poll(columns).toBe(false);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 0 } });
+  await expect.poll(columns).toBe(true);
+  await page.setViewportSize({ width: 649, height: 740 });
+  await expect.poll(columns).toBe(false);
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  expect(calls).toEqual(['/v1/home', '/v1/activity/visit']);
+});
+
 test('one-handed navigation preserves drafts and never submits, even across matching seat ids', async (t) => {
   const a = game('one', 'Book club', true);
   const b = game('two', 'Weekend', false);
@@ -1083,6 +1468,68 @@ test('a busy inbox opens more turns without another request', async (t) => {
   await expect(button(page, /Bea · Club 4/)).toHaveCount(0);
   expect(calls).toBe(1);
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+});
+
+test('changed home checks update row art and open the current round in the right circle', async (t) => {
+  const a = game('one', 'Book club', false);
+  const b = game('two', 'Weekend', false);
+  const seat = b.inbox.seats[1];
+  seat.last = { winner: 'Cal', prompt, card: 'rain', look: { companion: 'miso' } };
+  const moves: [string, Move][] = [];
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/home') return reply(route, { profile, games: [a, b] });
+      moves.push([url.pathname, route.request().postDataJSON()]);
+      seat.turn = { kind: 'sent', card: 'confetti' };
+      return reply(route, b.inbox);
+    },
+    'local',
+    undefined,
+    true,
+  );
+  const hand = button(page, /Bea · Weekend/);
+  const win = button(page, /Cal won · Weekend/);
+  await expect(hand.locator('img')).toHaveCount(1);
+  await expect(win.getByLabel('miso')).toHaveCount(1);
+  await hand.click();
+  await button(page, card).click();
+  await page.goBack();
+  await expect(hand).toBeVisible();
+
+  // Same labels, different art. An explicit empty look suppresses the default face.
+  seat.look = {};
+  seat.last.look = { companion: 'sunny', frame: 'eclipse' };
+  await page.clock.fastForward(5100);
+  await expect(win.getByLabel('sunny')).toHaveCount(1);
+  await expect(win.getByLabel('Midnight sun')).toHaveCount(1);
+  await expect(hand.locator('img')).toHaveCount(0);
+  seat.owner = 'Bee';
+  seat.look = { companion: 'pipkin' };
+  seat.last.look = { companion: 'sunny', frame: 'sundae' };
+  await page.clock.fastForward(10100);
+  const renamed = button(page, /Bee · Weekend/);
+  await expect(renamed.getByLabel('pipkin')).toHaveCount(1);
+  await expect(win.getByLabel('Cherry on top')).toHaveCount(1);
+  await win.click();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
+  await page.goBack();
+  await expect(renamed).toBeVisible();
+
+  const old = await renamed.evaluateHandle((node) => node);
+  seat.id = 'fresh';
+  seat.prompt = 'The secret ingredient is ____.';
+  seat.last = { winner: 'Ari', prompt, card };
+  seat.turn = { kind: 'answer', cards: ['snow', 'confetti', 'clouds', 'kites'] };
+  await page.clock.fastForward(5100);
+  await expect(renamed).toContainText('secret ingredient');
+  await old.evaluate((node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await button(page, /Ari won · Weekend/).click();
+  await expect(button(page, 'snow')).toHaveAttribute('aria-pressed', 'false');
+  await button(page, 'confetti').click();
+  await button(page, 'Send my card').click();
+  await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
+  expect(moves).toEqual([['/v1/games/two/moves', { kind: 'play', seat: 'fresh', index: 1 }]]);
 });
 
 test('private game shares and copies just the invite code without its host', async (t) => {
@@ -1451,6 +1898,120 @@ test('repeated sends keep other games moving without making old hands fresh', as
   expect(reads).toBe(5);
   expect(writes).toEqual(['/v1/games/1/moves', '/v1/games/2/moves', '/v1/games/3/moves']);
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+async function setOffline(page: Page, offline: boolean) {
+  await page.context().setOffline(offline);
+  await page.waitForFunction((value) => navigator.onLine === !value, offline);
+}
+
+test('a visible offline check recovers a judging turn without refreshing or replaying a request', async (t) => {
+  let reads = 0;
+  let held!: Route;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect([route.request().method(), url.pathname]).toEqual(['GET', '/v1/home']);
+      if (++reads === 2) return route.abort('internetdisconnected');
+      if (reads === 3) {
+        held = route;
+        return;
+      }
+      return reply(route, { profile, games: [game('one', 'Evening', false)] });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await setOffline(page, true);
+  await setOffline(page, false);
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  expect(reads).toBe(2);
+  await setOffline(page, false);
+  await expect.poll(() => reads).toBe(3);
+  await setOffline(page, true);
+  await setOffline(page, false);
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await reply(held, { profile, games: [game('one', 'Evening', true)] });
+  await expect(button(page, /Pick a winner/)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.clock.fastForward(60000);
+  expect(reads).toBe(3);
+});
+
+test('a reconnect to waiting games spends the next check and cannot renew an exhausted schedule', async (t) => {
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      reads++;
+      if (reads === 2 || reads === 4) return route.abort('internetdisconnected');
+      return reply(route, {
+        profile,
+        games: [game('one', reads === 1 ? 'Evening' : 'Restored', false)],
+      });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  const warning = page.getByRole('alert');
+  await expect(warning).toContainText('Can’t reach the game');
+  await page.clock.fastForward(60000);
+  expect(reads).toBe(2);
+  await setOffline(page, false);
+  await expect(button(page, /Bea · Restored/)).toBeVisible();
+  await expect(warning).toHaveCount(0);
+  expect(reads).toBe(3);
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  await expect(warning).toContainText('Can’t reach the game');
+  await setOffline(page, false);
+  await page.clock.fastForward(60000);
+  await expect(warning).toBeVisible();
+  expect(reads).toBe(4);
+  await button(page, 'Refresh games').click();
+  await expect(warning).toHaveCount(0);
+  await page.clock.fastForward(60000);
+  expect(reads).toBe(5);
+});
+
+test('a hidden reconnect waits for the existing foreground restore', async (t) => {
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      if (++reads === 2) return route.abort('internetdisconnected');
+      return reply(route, { profile, games: [game('one', 'Evening', reads > 2)] });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await setOffline(page, false);
+  await page.clock.fastForward(60000);
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(reads).toBe(2);
+  await page.evaluate(() => Reflect.deleteProperty(document, 'visibilityState'));
+  await resumeDashboard(page);
+  await expect(button(page, /Pick a winner/)).toBeVisible();
+  expect(reads).toBe(3);
 });
 
 test('a successful resume clears a dropped check and restarts the schedule until expiry', async (t) => {
