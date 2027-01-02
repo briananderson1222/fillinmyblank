@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Socket } from 'node:net';
 import { test, type TestContext } from 'node:test';
 import { Client } from 'pg';
 import type { Contacts, GroupInfo, HomeFeed, MatchingView, Session } from '@fimb/contracts';
@@ -165,9 +166,11 @@ test(
       inbox.seats.map((s) => s.turn.kind),
       ['choose', 'answer', 'answer'],
     );
-    assert.equal((await match(token, start)).games[0].circleId, circleId);
+    assert.deepEqual(await match(token, start), initial);
     const seat = inbox.seats[0].id;
-    const ballot = (await match(token, move(circleId, seat))).games[0].inbox.seats[0].turn;
+    const posted = await match(token, move(circleId, seat));
+    assert.deepEqual(await match(token, start), posted);
+    const ballot = posted.games[0].inbox.seats[0].turn;
     assert.ok(ballot.kind === 'judge');
     assert.deepEqual(Object.keys(ballot.answers[0]).sort(), ['card', 'id']);
     const decision = crown(circleId, seat, ballot.answers[0].id);
@@ -233,6 +236,93 @@ test(
       assert.equal((await pool.query(`SELECT FROM ${table}`)).rowCount, 1);
   },
 );
+
+test('bot starts count once each and resume without rewriting the saved career', pg, async (t) => {
+  const { pool, guest, match, enable } = await fixture(t);
+  const { token, id } = await guest();
+  enable({ MATCHING_PLAYERS: `owner:${id}`, MATCHING_QUEUE: 'owner' });
+  const client = await pool.connect();
+  const { stream } = client.connection;
+  client.release();
+  assert.ok(stream instanceof Socket);
+  const query = t.mock.method(Client.prototype, 'query');
+  const first = await match(token, { ...start, botCount: 4 });
+  assert.equal(query.mock.callCount(), 7);
+  const revision = async () => (await pool.query('SELECT xmin FROM matching_bots')).rows;
+  const before = await revision();
+  query.mock.resetCalls();
+  const sent = stream.bytesWritten;
+  assert.deepEqual(await match(token, start), first);
+  const bytes = stream.bytesWritten - sent;
+  assert.equal(query.mock.callCount(), budgets.botResumeQueries);
+  assert.ok(bytes > 0 && bytes <= budgets.botResumeBytesSent, `Resume sent ${bytes} bytes`);
+  for (let i = 2; i < 24; i++) await match(token, start);
+  await match(token, start, 429);
+  assert.deepEqual(await revision(), before);
+});
+
+test('bot resume observes moves and exits committed during admission', pg, async (t) => {
+  const { pool, guest, match, enable } = await fixture(t);
+  enable(bots);
+  const { token } = await guest();
+  const [a, b] = await Promise.all([match(token, start), match(token, start)]);
+  assert.deepEqual(a, b);
+  const { circleId, inbox } = a.games[0];
+  const play = move(circleId, inbox.seats[1].id, 'play');
+  // Reserve one connection to hold admission while the two requests overlap.
+  pool.options.max = 3;
+  const writer = await pool.connect();
+  const query = t.mock.method(Client.prototype, 'query');
+  try {
+    for (const action of [play, { kind: 'leave', circleId }]) {
+      await writer.query('BEGIN');
+      await writer.query("SELECT FROM matching_limits WHERE category='admit' FOR UPDATE");
+      query.mock.resetCalls();
+      const resume = match(token, start);
+      await t.waitFor(() => assert.equal(query.mock.callCount(), 2));
+      const changed = await match(token, action);
+      await writer.query('COMMIT');
+      const result = await resume;
+      if (action === play) {
+        assert.deepEqual(result, changed);
+        await match(token, play, 409);
+      } else {
+        assert.notEqual(result.games[0].circleId, circleId);
+        assert.equal(result.solo?.rounds, 1);
+      }
+      assert.deepEqual(await match(token), result);
+    }
+  } finally {
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
+
+test('contended bot starts recheck the session and never return a revoked hand', pg, async (t) => {
+  const { pool, guest, match, enable } = await fixture(t);
+  enable(bots);
+  const { token, id } = await guest();
+  const first = await match(token, start);
+  const writer = await pool.connect();
+  const query = t.mock.method(Client.prototype, 'query');
+  try {
+    for (const revoke of [false, true]) {
+      await writer.query('BEGIN');
+      if (revoke) await writer.query('DELETE FROM sessions WHERE player=$1', [id]);
+      else await writer.query('SELECT FROM players WHERE id=$1 FOR NO KEY UPDATE', [id]);
+      query.mock.resetCalls();
+      const resume = match(token, start, revoke ? 401 : 200);
+      // Wait for the locked retry before releasing the conflicting writer.
+      await t.waitFor(() => assert.ok(query.mock.callCount() >= 4));
+      await writer.query('COMMIT');
+      const result = await resume;
+      if (!revoke) assert.deepEqual(result, first);
+    }
+  } finally {
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
 
 test(
   'public matching requires a linked profile before reading rooms or consuming quota',
@@ -791,6 +881,7 @@ test(
     await call('matching', token, join, 403);
     const view = await call<MatchingView>('matching', token, { ...start, botCount: 7 });
     assert.equal(view.games[0].bots.length, 7);
+    assert.deepEqual(await call('matching', token, start), view);
     const { circleId, inbox } = view.games[0];
     const play = move(circleId, inbox.seats[2].id, 'play');
     await call('matching', token, play);

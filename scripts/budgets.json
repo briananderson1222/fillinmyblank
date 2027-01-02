@@ -6,6 +6,8 @@
   "androidBytecode": 2750000,
   "visitDatabaseBytes": 9216,
   "visitQueries": 2,
+  "botResumeQueries": 3,
+  "botResumeBytesSent": 1100,
   "homePageBytes": 24576,
   "rewardProfileBytes": 3072,
   "rewardProfileQueries": 1,
