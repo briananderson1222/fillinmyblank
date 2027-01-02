@@ -126,6 +126,11 @@ test(
     ]);
     const reader = await pool.connect();
     try {
+      // A schema change on the backfill source must fail fast too.
+      await reader.query('BEGIN');
+      await reader.query('LOCK TABLE activity_events IN ACCESS EXCLUSIVE MODE');
+      await assert.rejects(migrate(pool), { code: '55P03' });
+      await reader.query('ROLLBACK');
       await reader.query('BEGIN');
       await reader.query('SELECT FROM activity_outbox LIMIT 1 FOR UPDATE');
       await assert.rejects(migrate(pool), { code: '55P03' });

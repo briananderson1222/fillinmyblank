@@ -1,3 +1,7 @@
+-- Acquire the backfill source first so a concurrent schema change cannot
+-- leave us waiting for it while blocking outbox writers.
+LOCK TABLE activity_events IN ACCESS SHARE MODE NOWAIT;
+
 -- Block writers and locking reads, but let plain SELECTs continue after
 -- preparation. Only an unprepared table needs the stronger metadata lock.
 LOCK TABLE activity_outbox IN EXCLUSIVE MODE NOWAIT;
