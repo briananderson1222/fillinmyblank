@@ -203,10 +203,11 @@ export function useSession(onInvite: (code: string) => void) {
       // A failed query invalidates its snapshot. Clear only its own alert after recovery.
       if (signal) setError((prior) => (prior?.automatic ? undefined : prior));
       publish({ token, solo: !!solo, view });
+      // Only foreground checks count as return visits. A Daily move can also reuse Home.
       if (
         'games' in view &&
         view.pilot &&
-        (previous?.token !== token || (!force && Date.now() - lastVisit.current >= 900000))
+        (previous?.token !== token || (check && !force && Date.now() - lastVisit.current >= 900000))
       ) {
         lastVisit.current = Date.now();
         void request('activity/visit', token, {}).catch(() => {
