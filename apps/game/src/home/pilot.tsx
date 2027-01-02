@@ -15,13 +15,14 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { request } from '../client';
 import { demoToken } from '../review';
 import { defaultBotCount } from '@fimb/contracts/bots';
-import { canJudge } from './feed';
+import { canJudge, turns } from './feed';
 import { paper, gold, ink } from '../card-motion';
 import { ShopScreen, ProfileBadge, ShopAvatar, CardBack } from '../shop';
 import { ActivityScreen } from '../activity/ActivityScreen';
 import { DailyScreen, dailyClient } from '../daily';
 import { Highlights } from '../highlights';
 import { ProfileAwards } from '../progression/ProfileAwards';
+import { Goals, CupSummary } from '../progression/Goals';
 import { BotRoster } from '../matching/cast';
 import { BotSeats, MatchingLobby, MatchSafety } from '../matching';
 import type { HomeFeatureProps } from './features';
@@ -156,7 +157,6 @@ export function History({ feed, token, initialCircle }: Props) {
 }
 
 export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit }: Props) {
-  const daily = () => visit?.('daily');
   const [revision, refreshed] = useState(0);
   const [profile, setProfile] = useState<ProfileRewards>();
   const hasRecap = profile && !!profile.recap;
@@ -224,17 +224,6 @@ export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit
   }, [run]);
 
   const games = feed.games.filter((g) => g.mode === 'friends');
-  const next = games.flatMap((g) => g.inbox.seats.map((seat) => ({ g, seat })));
-  const turn =
-    next.find(({ seat }) => seat.turn.kind === 'judge') ??
-    next.find(({ seat }) => seat.turn.kind === 'collect' && seat.turn.canJudge) ??
-    next.find(({ seat }) => seat.turn.kind === 'answer');
-  const play = turn
-    ? {
-        label: turn.seat.turn.kind === 'answer' ? 'Answer a blank →' : 'Pick a winner →',
-        act: () => openGame(turn.g.circleId, turn.seat.id),
-      }
-    : { label: 'Open Daily Blank →', act: daily };
   return (
     <>
       <Text style={[s.h2, { color: paper }]}>{feed.profile.name} · Rewards</Text>
@@ -245,11 +234,22 @@ export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit
           save={run}
           error={error}
           pending={pending}
-          wallet={<Wallet onWallet={onWallet} key={revision} token={token} visit={visit} />}
-          play={play}
-        >
-          <Standings token={token} games={games} revision={revision} />
-        </ProfileAwards>
+          goals={(openCup) => (
+            <GoalList
+              key={revision}
+              onWallet={onWallet}
+              token={token}
+              visit={visit}
+              games={games}
+              openGame={openGame}
+              profile={profile}
+              openCup={openCup}
+            />
+          )}
+          standings={(weekly) => (
+            <Standings token={token} games={games} revision={revision} weekly={weekly} />
+          )}
+        />
       ) : error ? (
         <Text accessibilityRole="alert" style={s.light}>
           {error}
@@ -269,7 +269,19 @@ export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit
 }
 
 // The profile read settles challenge payouts first. A wallet outage shouldn't hide ribbons.
-function Wallet({ token, visit, onWallet }: Pick<Props, 'token' | 'visit' | 'onWallet'>) {
+function GoalList({
+  token,
+  visit,
+  onWallet,
+  openGame,
+  games,
+  profile,
+  openCup,
+}: Pick<Props, 'token' | 'visit' | 'onWallet' | 'openGame'> & {
+  games: Props['feed']['games'];
+  profile: ProfileRewards;
+  openCup: () => void;
+}) {
   const [shop, setShop] = useState<ShopView | null>();
   useEffect(() => {
     let active = true;
@@ -291,41 +303,75 @@ function Wallet({ token, visit, onWallet }: Pick<Props, 'token' | 'visit' | 'onW
   const next = shop?.badges
     .filter((b) => !shop.owned.includes(b.id))
     .sort((a, b) => a.price - b.price)[0];
-  return shop ? (
+  const { judging, hands } = turns(games);
+  const judge = judging[0];
+  const answer = hands[0];
+  const invite = { label: 'Find friends →', act: () => visit?.('social') };
+  return (
     <>
-      {(shop.avatar || shop.cardBack) && (
-        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
-          <ShopAvatar id={shop.avatar} />
-          <CardBack id={shop.cardBack} />
-        </View>
-      )}
-      {badge && <ProfileBadge badge={badge} />}
-      <Text style={s.label}>
-        {shop.balance} Laugh Coin{shop.balance === 1 ? '' : 's'}
-      </Text>
-      <Text style={s.body}>
-        {next
-          ? shop.balance >= next.price
-            ? `You can afford ${next.name} · ${next.price} coins`
-            : `${next.price - shop.balance} more for ${next.name} · ${next.price} coins`
-          : 'Collection complete!'}
-      </Text>
-      {visit && (
-        <Tool
-          label={shop.gift && !shop.gift.claimed ? 'Open daily gift' : 'Visit shop'}
-          symbol="gift"
-          color={ink}
-          fallback="★"
-          act={() => visit('shop')}
-        />
+      <Goals
+        rewards={profile}
+        shop={shop}
+        daily={() => visit?.('daily')}
+        gift={() => visit?.('shop')}
+        answer={
+          answer
+            ? {
+                label: 'Answer a blank →',
+                act: () => openGame(answer.game.circleId, answer.seat.id),
+              }
+            : invite
+        }
+        judge={
+          judge
+            ? {
+                label: canJudge(judge.seat) ? 'Pick a winner →' : 'Post a blank →',
+                act: () => openGame(judge.game.circleId, judge.seat.id),
+              }
+            : answer ||
+                profile.challenges.some((c) => c.period === 'daily' && c.progress === c.target)
+              ? invite
+              : undefined
+        }
+        openCup={openCup}
+      />
+      {shop ? (
+        <>
+          {(shop.avatar || shop.cardBack) && (
+            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
+              <ShopAvatar id={shop.avatar} />
+              <CardBack id={shop.cardBack} />
+            </View>
+          )}
+          {badge && <ProfileBadge badge={badge} />}
+          <Text style={s.label}>
+            {shop.balance} Laugh Coin{shop.balance === 1 ? '' : 's'}
+          </Text>
+          <Text style={s.body}>
+            {next
+              ? shop.balance >= next.price
+                ? `You can afford ${next.name} · ${next.price} coins`
+                : `${next.price - shop.balance} more for ${next.name} · ${next.price} coins`
+              : 'Collection complete!'}
+          </Text>
+          {visit && (!shop.gift || shop.gift.claimed) && (
+            <Tool
+              label="Visit shop"
+              symbol="gift"
+              color={ink}
+              fallback="★"
+              act={() => visit('shop')}
+            />
+          )}
+        </>
+      ) : (
+        <Text style={s.body}>
+          {shop === null
+            ? 'Couldn’t load your coin balance. Refresh to try again.'
+            : 'Loading balance…'}
+        </Text>
       )}
     </>
-  ) : (
-    <Text style={s.body}>
-      {shop === null
-        ? 'Couldn’t load your coin balance. Refresh to try again.'
-        : 'Loading balance…'}
-    </Text>
   );
 }
 
@@ -333,12 +379,14 @@ function Standings({
   token,
   games,
   revision,
+  weekly,
 }: {
   token: string;
   games: Props['feed']['games'];
   revision: number;
+  weekly: boolean;
 }) {
-  const [scope, select] = useState('friends');
+  const [scope, select] = useState(weekly ? 'weekly' : 'friends');
   const scopes = [
     { id: 'friends', title: 'Friends' },
     { id: 'weekly', title: 'Weekly cup' },
@@ -384,14 +432,7 @@ function RankingRows({ token, current }: { token: string; current: string }) {
       ) : (
         <>
           {board.race ? (
-            <View style={{ gap: 5 }}>
-              <Text style={s.h2}>{board.race.title}</Text>
-              <Text style={s.body}>
-                {board.race.criterion} for 1 point per round. A new event starts Monday at midnight
-                UTC.
-              </Text>
-              <Text style={s.label}>Week of {board.season} · Friends top 20</Text>
-            </View>
+            <CupSummary board={board} />
           ) : (
             <Text style={s.label}>
               {board.season} ·{' '}
@@ -414,7 +455,8 @@ function RankingRows({ token, current }: { token: string; current: string }) {
           ))}
           {board.race ? (
             <Text style={s.body}>
-              Ties share a place. Daily XP caps apply. Practice doesn’t count.
+              Ties share a place. New event Monday at midnight UTC. Daily XP caps apply. The cup is
+              for bragging rights. Earn coins by crowning winners in Goals.
             </Text>
           ) : (
             <Text style={s.body}>
@@ -432,7 +474,7 @@ function RankingRows({ token, current }: { token: string; current: string }) {
 export function Matches(props: Props) {
   return <SessionMatches key={props.feed.profile.id} {...props} />;
 }
-function SessionMatches({ token, reduce, refresh, visit }: Props) {
+function SessionMatches({ token, reduce, refresh, visit, consumeInstant }: Props) {
   const refreshGroups = useRef(refresh);
   useEffect(() => {
     refreshGroups.current = refresh;
@@ -474,7 +516,11 @@ function SessionMatches({ token, reduce, refresh, visit }: Props) {
           (cursor && cursor === next.solo?.circleId)
         ) {
           setSelected(next.solo?.circleId);
-          if (command) choose(0);
+          if (command) {
+            const seats = next.games.find((g) => g.solo)?.inbox.seats;
+            const answer = seats?.findIndex((s) => !s.mine && s.turn.kind === 'answer') ?? -1;
+            choose(focus && answer > 0 && seats && !canJudge(seats[0]) ? answer : 0);
+          }
         } else setSelected((id) => (next.games.some((g) => g.circleId === id) ? id : undefined));
         if (command?.kind === 'block') {
           setFeedback('Player blocked.');
@@ -495,8 +541,11 @@ function SessionMatches({ token, reduce, refresh, visit }: Props) {
     [token],
   );
   useEffect(() => {
-    void send();
-  }, [send]);
+    if (consumeInstant?.()) {
+      // startBots resumes an existing table, including its original hand.
+      void send({ kind: 'startBots', botCount: defaultBotCount }, undefined, true);
+    } else void send();
+  }, [send, consumeInstant]);
   const game = view?.games.find((g) => g.circleId === selected);
   const waiting =
     game &&
@@ -553,9 +602,9 @@ function SessionMatches({ token, reduce, refresh, visit }: Props) {
           feedback={feedback}
           refresh={(cursor) => send(undefined, cursor)}
           send={(c) => send(c)}
-          open={(g) => {
+          open={(g, rematchSeat) => {
             setSelected(g.circleId);
-            setRepeat(undefined);
+            setRepeat(rematchSeat);
           }}
         />
       </View>
@@ -664,7 +713,17 @@ function SessionMatches({ token, reduce, refresh, visit }: Props) {
           }
         />
       )}
-      {game.waiting ? (
+      {repeat === game.inbox.seats[0].id &&
+      !game.rematch &&
+      game.inbox.seats[0].turn.kind === 'choose' ? (
+        <>
+          <Text accessibilityLiveRegion="polite" style={s.light}>
+            This group isn’t available for a rematch. Refresh to check again or choose the regular
+            queue.
+          </Text>
+          <Tool label="Use regular queue" disabled={!!pending} act={() => setRepeat(undefined)} />
+        </>
+      ) : game.waiting ? (
         <Text style={s.light}>Your blank is waiting for a match.</Text>
       ) : (
         game.inbox.seats
@@ -691,7 +750,7 @@ function SessionMatches({ token, reduce, refresh, visit }: Props) {
                 pending={pending}
                 play={(move) =>
                   send(
-                    game.rematch && move.kind === 'post' && move.seat === repeat
+                    move.kind === 'post' && move.seat === repeat
                       ? {
                           kind: 'rematch',
                           circleId: game.circleId,
