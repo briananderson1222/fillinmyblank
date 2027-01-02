@@ -1,4 +1,4 @@
-import type { HomeFeed, HomeGame, Inbox } from '@fimb/contracts';
+import type { HomeFeed, HomeGame, Inbox, Profile } from '@fimb/contracts';
 
 export type Snapshot = Inbox | HomeFeed;
 export type Seat = Inbox['seats'][number];
@@ -17,6 +17,15 @@ export function createHomeChecks() {
   return {
     markOverride(profile: HomeFeed['profile']) {
       overrides.add(profile);
+    },
+    withProfile(displayed: HomeFeed, saved: Profile) {
+      const { profile } = displayed;
+      if (saved?.id !== profile.id || !saved.name || overrides.has(profile)) return;
+      // Group nicknames stay fixed. Keep Home-only styles and sign-in details.
+      return {
+        ...displayed,
+        profile: { ...profile, name: saved.name, ...(saved.avatar && { avatar: saved.avatar }) },
+      };
     },
     snapshot(displayed: HomeFeed, fresh: HomeFeed, played: ReadonlySet<string>) {
       if (played.size || overrides.has(displayed.profile)) return fresh;

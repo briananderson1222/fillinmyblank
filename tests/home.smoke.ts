@@ -1202,6 +1202,108 @@ test('diagnostics require consent and omit account data, error text and referrer
   ]);
 });
 
+test('confirmed avatar and name saves keep the original Home expiry and allow manual refresh', async (t) => {
+  let reads = 0;
+  const edits: unknown[] = [];
+  const account = { ...profile };
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/profile') {
+        expect(route.request().method()).toBe('PATCH');
+        const change = route.request().postDataJSON();
+        edits.push(change);
+        Object.assign(account, change);
+        return reply(route, { ...account, requests: true });
+      }
+      if (url.pathname === '/v1/identity') return reply(route, { providers: [] });
+      return reply(route, {
+        profile: account,
+        games: [game('one', `Group ${++reads}`, true)],
+        nextCursor: 'next',
+      });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await button(page, /Profile & invites/).click();
+  await page.clock.fastForward(9000);
+  await button(page, 'Sunny avatar').click();
+  await button(page, 'Save avatar').click();
+  await expect(page.getByText('Avatar saved!')).toBeVisible();
+  await button(page, 'Account & privacy').click();
+  await page.getByLabel('Profile name', { exact: true }).fill('Ren');
+  await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
+  await button(page, 'Save profile name').click();
+  await expect(page.getByRole('heading', { name: 'Ren' })).toBeVisible();
+  expect(edits).toEqual([{ avatar: 'sunny' }, { name: 'Ren' }]);
+  await resumeDashboard(page);
+  await expect(page.getByText('Avatar saved!')).toBeVisible();
+  await expect(button(page, 'Manage Group 1')).toBeVisible();
+  expect(reads).toBe(1);
+  await page.clock.fastForward(6500);
+  await resumeDashboard(page);
+  await expect(button(page, 'Manage Group 2')).toBeVisible();
+  await button(page, 'Refresh games').click();
+  await expect(button(page, 'Manage Group 3')).toBeVisible();
+  expect(reads).toBe(3);
+});
+
+test('a delayed profile save rechecks page, age, player and stored guest before publishing', async (t) => {
+  const homes: (string | null)[] = [];
+  let held!: Route;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/profile') {
+        held = route;
+        return;
+      }
+      const replacement = route.request().headers().authorization === 'Bearer replacement';
+      const cursor = url.searchParams.get('cursor');
+      homes.push(cursor);
+      return reply(route, {
+        profile: replacement ? { id: 'other', name: 'Ren' } : profile,
+        games: [game('one', `Group ${homes.length}`, true)],
+        nextCursor: cursor ? undefined : 'next',
+      });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await button(page, 'More groups').click();
+  await expect(button(page, /Bea · Group 2/)).toBeVisible();
+  await button(page, /Profile & invites/).click();
+  await button(page, 'Sunny avatar').click();
+  for (const reason of ['cursor', 'expired', 'wrong player', 'switched']) {
+    const last = held;
+    await button(page, 'Save avatar').click();
+    await expect.poll(() => held !== last).toBe(true);
+    await expect(button(page, 'Save avatar')).toBeDisabled();
+    if (reason === 'expired') {
+      const now = await page.evaluate(() => Date.now());
+      await page.clock.setSystemTime(new Date(now + 16000));
+    }
+    if (reason === 'switched')
+      await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
+    const read = homes.length + 1;
+    await reply(held, {
+      ...profile,
+      avatar: 'sunny',
+      id: reason === 'wrong player' ? 'other' : profile.id,
+    });
+    await expect(button(page, `Manage Group ${read}`)).toBeVisible();
+    if (reason === 'switched') {
+      await expect(page.getByRole('heading', { name: 'Ren' })).toBeVisible();
+      await expect(page.getByText('Your avatar · Sprout')).toBeVisible();
+    }
+    await expect(page.getByText('Avatar saved!')).toHaveCount(0);
+  }
+  expect(homes).toEqual([null, 'next', null, null, null, null]);
+});
+
 test('sample is reversible and offline, avatar stays local until an explicit save', async (t) => {
   const calls: string[] = [];
   let account: { id: string; name: string; avatar?: string } = { ...profile };

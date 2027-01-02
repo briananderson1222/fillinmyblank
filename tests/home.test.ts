@@ -68,6 +68,42 @@ test('an identical automatic read renews freshness with the exact displayed page
   assert.equal(await cache.read('guest', async () => assert.fail('still fresh')), shown);
 });
 
+test('a profile save retains Home fields, group names and the original cache expiry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const cache = createInboxCache<HomeFeed>();
+  t.after(() => cache.clear());
+  const checks = createHomeChecks();
+  const page: HomeFeed = {
+    profile: { ...profile, provider: 'email', companion: 'miso', frame: 'ripple' },
+    games: [group('one', { kind: 'expired' })],
+    wallet: { balance: 5, pieces: [] },
+    nextCursor: 'next',
+  };
+  await cache.read('guest', async () => page);
+  t.mock.timers.tick(14999);
+  assert.ok(cache.isFresh('guest', page));
+  assert.ok(!cache.isFresh('other', page));
+  const saved = { ...profile, name: 'Ren', requests: true };
+  const next = checks.withProfile(page, saved);
+  assert.ok(next);
+  assert.deepEqual(next, { ...page, profile: { ...page.profile, name: 'Ren' } });
+  assert.equal(next.games, page.games);
+  cache.patch('guest', next);
+  assert.ok(!cache.isFresh('guest', page));
+  assert.ok(cache.isFresh('guest', next));
+  assert.equal(cache.updatedAt(), 1000);
+  t.mock.timers.tick(1);
+  assert.ok(!cache.isFresh('guest', next));
+
+  checks.markOverride(page.profile);
+  assert.equal(checks.withProfile(page, saved), undefined);
+  assert.equal(checks.withProfile(next, { ...saved, id: 'other' }), undefined);
+  await cache.read('guest', async () => next, true);
+  const offline = () => Promise.reject(new Error('offline'));
+  await assert.rejects(cache.read('guest', offline, true), /offline/);
+  assert.ok(!cache.isFresh('guest', next));
+});
+
 test('a check replaces the page on changes, overlapping plays or local overrides', () => {
   const checks = createHomeChecks();
   const page = { profile, games: [group('one', { kind: 'expired' })] };

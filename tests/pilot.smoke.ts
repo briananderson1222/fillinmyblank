@@ -325,9 +325,12 @@ test(
     ).toHaveCount(0);
     await button(guest, 'Save profile name').click();
     await expect(guest.getByText('Cloud', { exact: true })).toBeVisible();
-    await button(guest, /^Manage /)
-      .first()
-      .click();
+    // A rename can reuse Home. Refresh to pick up the other player's block
+    // before managing the one remaining group, regardless of page order.
+    await button(guest, 'Refresh games').click();
+    await expect(button(guest, 'Manage Rematch')).toHaveCount(0);
+    await expect(button(guest, /^Manage /)).toHaveCount(1);
+    await button(guest, /^Manage /).click();
     await button(guest, 'Revoke invite').click();
     await button(guest, 'Create invite').click();
     await expect(button(guest, 'Replace invite')).toBeVisible();

@@ -3,10 +3,11 @@ import type { Inbox } from '@fimb/contracts';
 
 // One ephemeral client per signed-in guest. No tokens in query keys or persistence.
 export function createInboxCache<T = Inbox>() {
+  const staleTime = 15_000;
   const client = new QueryClient({
     defaultOptions: {
       queries: {
-        staleTime: 15_000,
+        staleTime,
         gcTime: 120_000,
         retry: false,
         networkMode: 'always',
@@ -34,6 +35,16 @@ export function createInboxCache<T = Inbox>() {
     cancel,
     updatedAt,
     patch,
+    isFresh(token: string, displayed: T) {
+      const query = client.getQueryCache().find<T>({ queryKey });
+      return (
+        active === token &&
+        query !== undefined &&
+        query.state.data === displayed &&
+        query.state.fetchStatus === 'idle' &&
+        !query.isStaleByTime(staleTime)
+      );
+    },
     read(token: string, fetcher: () => Promise<T>, force = false) {
       activate(token);
       return client.fetchQuery({ queryKey, queryFn: fetcher, ...(force ? { staleTime: 0 } : {}) });

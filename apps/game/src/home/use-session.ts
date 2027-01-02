@@ -6,6 +6,7 @@ import { resumeRedirect } from '../identity/redirect';
 import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
 import type {
+  AvatarId,
   Challenge,
   ReviewerLogin,
   ReviewerErase,
@@ -13,6 +14,7 @@ import type {
   IdentityStart,
   DeleteProfile,
   Move,
+  Profile,
   Session,
 } from '@fimb/contracts';
 import {
@@ -553,6 +555,33 @@ export function useSession(onInvite: (code: string) => void) {
         await saveGuest(token);
         await restore(true, []);
       }, 'recover'),
+    saveProfile: (change: { name: string } | { avatar: AvatarId }) =>
+      run(async () => {
+        if (!guest || guest.solo || guest.token !== current.current?.token) return;
+        const { token, view } = guest;
+        const saved = await request<Profile>('profile', token, change, 'PATCH');
+        // Keep the full restore after an unconfirmed move. Otherwise, recheck storage
+        // and freshness under the edit lock, then patch and publish synchronously.
+        if (
+          view &&
+          'games' in view &&
+          !demoToken(token) &&
+          !pages.current.length &&
+          !error &&
+          !(await readGuest(true)) &&
+          (await readGuest()) === token &&
+          current.current === guest &&
+          cache.isFresh(token, view)
+        ) {
+          const next = checks.withProfile(view, saved);
+          if (next) {
+            cache.patch(token, next);
+            publish({ ...guest, view: next });
+            return;
+          }
+        }
+        await restore(true, []);
+      }, 'edit'),
     edit: (
       path: string,
       body?: unknown,
