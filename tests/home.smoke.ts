@@ -567,6 +567,180 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   expect(writes).toBe(2);
 });
 
+async function pinShop(t: TestContext) {
+  const service = shopService(new MemoryShop(), {
+    isPlayer: async () => true,
+    members: async () => [],
+  });
+  await service.award(profile.id, 20, 'earned');
+  await service.award('other', 1, 'earned');
+  await service.shop(profile.id, { kind: 'buy', itemId: 'sunny', expectedPrice: 5 });
+  const homes: (string | null)[] = [];
+  let loseReply = false;
+  const writes: string[] = [];
+  let moves = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      const replacement = route.request().headers().authorization === 'Bearer replacement';
+      if (url.pathname === '/v1/home') {
+        const cursor = url.searchParams.get('cursor');
+        homes.push(cursor);
+        return reply(route, {
+          profile: replacement ? { id: 'other', name: 'Ren' } : profile,
+          games: [game('one', cursor ? 'Second' : 'First', false)],
+          nextCursor: cursor ? undefined : 'next',
+          pilot: { matching: false },
+          wallet: { balance: replacement ? 1 : 20, pieces: [] },
+        });
+      }
+      if (url.pathname === '/v1/shop') {
+        const command = route.request().postDataJSON();
+        if (command) writes.push(command.kind);
+        const view = await service.shop(replacement ? 'other' : profile.id, command ?? undefined);
+        if (command && loseReply) return route.abort('internetdisconnected');
+        return reply(route, view);
+      }
+      if (url.pathname.endsWith('/moves')) {
+        moves++;
+        return route.abort('internetdisconnected');
+      }
+      return reply(route, {});
+    },
+    'local',
+    undefined,
+    true,
+  );
+  const open = async () => {
+    await button(page, 'Shop').click();
+    await button(page, /Sunny side up/).click();
+  };
+  const hold = async (endpoint: string, name: string) => {
+    let held!: Route;
+    await page.route(
+      `**/v1/${endpoint}`,
+      (route) => {
+        held = route;
+      },
+      { times: 1 },
+    );
+    await button(page, name).click();
+    await expect.poll(() => !!held).toBe(true);
+    return held;
+  };
+  await expect(button(page, 'Play next')).toBeEnabled();
+  return {
+    page,
+    homes,
+    hold,
+    writes,
+    open,
+    moves: () => moves,
+    drop: () => {
+      loseReply = true;
+    },
+  };
+}
+
+test('confirmed private pins reuse the current page and wallet until Home expires', async (t) => {
+  const { page, homes, open } = await pinShop(t);
+  await button(page, 'More groups').click();
+  await expect(button(page, /Bea · Second/)).toBeVisible();
+  await open();
+  await page.clock.fastForward(10000);
+  await button(page, 'Equip badge').click();
+  await button(page, 'Remove').click();
+  await expect(page.getByText('Badge removed.')).toBeVisible();
+  await button(page, /^Play$/).click();
+  await expect(button(page, '15 Laugh Coins, see collectibles')).toBeVisible();
+  await expect(button(page, /Bea · Second/)).toBeVisible();
+  expect(homes).toEqual([null, 'next']);
+  await open();
+  await page.clock.fastForward(6000);
+  await button(page, 'Equip badge').click();
+  await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
+  await button(page, /^Play$/).click();
+  await expect(button(page, '20 Laugh Coins, see collectibles')).toBeVisible();
+  expect(homes).toEqual([null, 'next', 'next']);
+  await button(page, 'Refresh games').click();
+  await expect.poll(() => homes).toEqual([null, 'next', 'next', 'next']);
+});
+
+test('an invalidated Home recovers after equip and public style checks serialize', async (t) => {
+  const { page, homes, open, hold } = await pinShop(t);
+  await page.route('**/v1/home', (route) => route.abort('internetdisconnected'), { times: 1 });
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach');
+  await open();
+  await button(page, 'Equip badge').click();
+  await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(homes).toHaveLength(2);
+  for (const [tab, item, label] of [
+    ['Sidekicks', 'Sprout', 'sidekick'],
+    ['Card backs', 'Pool party', 'card back'],
+  ]) {
+    await button(page, tab).click();
+    await button(page, `${item}, 5 coins`).click();
+    await button(page, 'Buy for 5 coins').click();
+    const held = await hold('home', `Equip ${label}`);
+    await expect(page.getByText(`${item} equipped.`)).toBeVisible();
+    await expect(button(page, 'Remove')).toBeDisabled();
+    await held.fallback();
+    await button(page, 'Remove').click();
+    await expect(page.getByText('Style removed.')).toBeVisible();
+  }
+  await expect(button(page, /^Play$/)).toBeEnabled();
+  expect(homes).toHaveLength(6);
+});
+
+test('a lost send stays unconfirmed through a pin change and a lost removal', async (t) => {
+  const { page, homes, writes, open, moves, drop } = await pinShop(t);
+  await button(page, 'Play next').click();
+  await button(page, card).click();
+  await button(page, 'Send my card').click();
+  const warning = page.getByRole('alert');
+  await expect(warning).toContainText('refresh before trying again');
+  await open();
+  await button(page, 'Equip badge').click();
+  await expect(page.getByText('Sunny side up equipped.')).toBeVisible();
+  await expect(warning).toContainText('refresh before trying again');
+  drop();
+  await button(page, 'Remove').click();
+  await expect(page.getByText(/Couldn’t confirm that change/)).toBeVisible();
+  await button(page, /^Refresh$/).click();
+  await expect(button(page, /Sunny side up, Owned/)).toBeVisible();
+  expect(homes).toHaveLength(1);
+  expect(writes).toEqual(['equip', 'equip']);
+  expect(moves()).toBe(1);
+});
+
+test('a pending pin cannot refresh a later page or carry over to a replacement guest', async (t) => {
+  const { page, homes, open, hold } = await pinShop(t);
+  await open();
+  const equip = await hold('shop', 'Equip badge');
+  await button(page, /^Play$/).click();
+  await button(page, 'More groups').click();
+  await expect(button(page, /Bea · Second/)).toBeVisible();
+  // Age the new page without firing the write timeout or the scheduled checks.
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.setSystemTime(new Date(now + 16000));
+  const done = page.waitForEvent('requestfinished', (request) => request.url().endsWith('/shop'));
+  await equip.fallback();
+  await done;
+  await open();
+  await page.clock.setSystemTime(new Date(now));
+  expect(homes).toEqual([null, 'next']);
+  const remove = await hold('shop', 'Remove');
+  await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
+  await remove.fallback();
+  await expect(button(page, /Ren Profile/)).toBeVisible();
+  await expect(button(page, 'Sunny side up, 5 coins')).toBeVisible();
+  await button(page, /^Play$/).click();
+  await expect(button(page, '1 Laugh Coins, see collectibles')).toBeVisible();
+  expect(homes).toEqual([null, 'next', null]);
+});
+
 test('a cached resume records a due visit without rolling back the Shop balance', async (t) => {
   const feed: HomeFeed = {
     profile,
@@ -883,6 +1057,52 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   await button(page, /Bea Profile/).click();
   await expect(page.getByText('Your avatar · Sprout')).toBeVisible();
   expect(calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(2);
+});
+
+test('inbox zoom preserves focus and columns follow the usable width', async (t) => {
+  const feed: HomeFeed = {
+    profile,
+    games: [game('one', 'Book club', true)],
+    pilot: { matching: false },
+    wallet: { balance: 8, pieces: [] },
+  };
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    return reply(route, url.pathname === '/v1/home' ? feed : {});
+  });
+  const refresh = button(page, 'Refresh games');
+  const logo = page.getByRole('heading', { name: /fill in my blank/i });
+  const columns = async () => {
+    const hand = await button(page, /Bea · Book club/).boundingBox();
+    const group = await button(page, /Book club 3 players/).boundingBox();
+    return hand && group && hand.x + hand.width < group.x;
+  };
+  await refresh.focus();
+  await expect(logo).toHaveCSS('font-size', '13px');
+  await page.setViewportSize({ width: 397, height: 740 });
+  await expect(logo).toHaveCSS('font-size', '18px');
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await expect.poll(() => page.evaluate(() => visualViewport?.scale)).toBe(2);
+  await page.setViewportSize({ width: 650, height: 480 });
+  await expect(logo).toHaveCSS('font-size', '23px');
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 1 } });
+  await expect.poll(columns).toBe(false);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 0 } });
+  await expect.poll(columns).toBe(true);
+  await page.setViewportSize({ width: 649, height: 740 });
+  await expect.poll(columns).toBe(false);
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  expect(calls).toEqual(['/v1/home', '/v1/activity/visit']);
 });
 
 test('one-handed navigation preserves drafts and never submits, even across matching seat ids', async (t) => {

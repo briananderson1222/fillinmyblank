@@ -39,6 +39,8 @@ export function shopRouter(
   });
   app.get('/shop', async (c) => {
     const player = c.get('playerId');
+    // Checking a frame doesn't open the wallet or claim pending rewards.
+    if (c.req.query('view') === 'products') return c.json(await service.products(player));
     await consume?.(player);
     return c.json(await service.shop(player));
   });
