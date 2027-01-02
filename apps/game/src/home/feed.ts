@@ -10,6 +10,22 @@ export function updateGame(feed: HomeFeed, circleId: string, inbox: Inbox): Home
   };
 }
 
+export function createHomeChecks() {
+  // Shop and Rewards overrides follow the profile object across moves. The next
+  // server read must replace that object even if the server data hasn't changed.
+  const overrides = new WeakSet<HomeFeed['profile']>();
+  return {
+    markOverride(profile: HomeFeed['profile']) {
+      overrides.add(profile);
+    },
+    snapshot(displayed: HomeFeed, fresh: HomeFeed, played: ReadonlySet<string>) {
+      if (played.size || overrides.has(displayed.profile)) return fresh;
+      // Compare the entire bounded JSON page. A different key order just costs a render.
+      return JSON.stringify(displayed) === JSON.stringify(fresh) ? displayed : fresh;
+    },
+  };
+}
+
 // Keep the server's membership list, but never roll back a circle played during the read.
 export function mergeCheck(
   latest: HomeFeed,
