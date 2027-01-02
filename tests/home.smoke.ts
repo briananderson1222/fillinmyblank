@@ -514,6 +514,58 @@ test('feedback is opt-in, local, quiet on lost responses and silent during repla
   expect(writes).toBe(2);
 });
 
+test('a cached resume records a due visit without rolling back the Shop balance', async (t) => {
+  const feed: HomeFeed = {
+    profile,
+    games: [game('one', 'Weekend', true)],
+    pilot: { matching: false },
+    wallet: { balance: 5, pieces: [] },
+  };
+  const service = shopService(new MemoryShop(), {
+    isPlayer: async () => true,
+    members: async () => [],
+  });
+  await service.award(profile.id, 8, 'earned');
+  let reads = 0;
+  let visits = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/home') {
+        reads++;
+        return reply(route, feed);
+      }
+      if (url.pathname === '/v1/shop') return reply(route, await service.shop(profile.id));
+      if (url.pathname === '/v1/activity/visit') visits++;
+      return reply(route, {});
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect.poll(() => visits).toBe(1);
+  // Advance past the visit interval without firing the inactive cache's eviction timer.
+  await page.clock.setSystemTime(new Date((await page.evaluate(() => Date.now())) + 900001));
+  await button(page, 'Refresh games').click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(button(page, 'Refresh games')).toBeEnabled();
+  await button(page, 'Shop').click();
+  await expect(button(page, 'Sidekicks')).toBeVisible();
+  await page.goBack();
+  const balance = button(page, '8 Laugh Coins, see collectibles');
+  await expect(balance).toBeVisible();
+  expect(visits).toBe(1);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => visits).toBe(2);
+  await expect(balance).toBeVisible();
+  expect(reads).toBe(2);
+
+  feed.wallet = { balance: 9, pieces: [] };
+  await button(page, 'Refresh games').click();
+  await expect(button(page, '9 Laugh Coins, see collectibles')).toBeVisible();
+  expect(reads).toBe(3);
+});
+
 test('the phone dock keeps a draft across a shop visit and wraps large text', async (t) => {
   const feed: HomeFeed = {
     profile,
