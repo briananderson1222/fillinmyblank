@@ -7,7 +7,7 @@ import type {
   GroupInfo,
   Profile,
 } from '@fimb/contracts';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { type ReactNode, useState, useEffect, useCallback, useRef } from 'react';
 import { Pressable, TextInput, Text, View, StyleSheet } from 'react-native';
 import { MissingRoute, request } from '../client';
 import { ink, mint, paper, gold } from '../card-motion';
@@ -47,7 +47,6 @@ function FriendsPanel({
   const [input, setInput] = useState('');
   const [mine, setMine] = useState<FriendCode>();
   const [selected, select] = useState<Contact[]>([]);
-  const [title, setTitle] = useState('Rematch');
   const [created, setCreated] = useState<GroupInfo>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -135,7 +134,7 @@ function FriendsPanel({
         : [...current, person],
     );
   }
-  function create() {
+  function create(title: string) {
     return run(async () => {
       const group = await request<GroupInfo>('groups', token, {
         title: title.trim(),
@@ -143,7 +142,6 @@ function FriendsPanel({
       });
       setCreated(group);
       select([]);
-      setTitle('Rematch');
       await refreshHome();
     });
   }
@@ -250,7 +248,7 @@ function FriendsPanel({
           {error}
         </Text>
       )}
-      {confirm ? (
+      {confirm && (
         <>
           <Text style={s.label}>{confirm.person.name}</Text>
           {confirm.action === 'block' ? (
@@ -273,30 +271,32 @@ function FriendsPanel({
             />
           )}
         </>
-      ) : (
-        <>
-          {created && (
-            <View style={s.card}>
-              <Text accessibilityLiveRegion="polite" style={s.label}>
-                {created.title} is ready!
-              </Text>
-              <Text style={s.text}>
-                Invites sent! Friends can accept in their Friends tab, and games start once 3
-                players are in. Share this code privately to add more.
-              </Text>
-              <Text style={s.code} selectable>
-                {created.invite}
-              </Text>
-              <ShareInvite code={created.invite} busy={busy} />
-              <View style={s.row}>
-                {feed.games.some((g) => g.circleId === created.circleId) &&
-                  button('Open group →', () => openGame(created.circleId))}
-                <InlineAction title="Done" disabled={busy} act={() => setCreated(undefined)} />
-              </View>
-            </View>
-          )}
-          {ready && (
-            <View style={s.card}>
+      )}
+      {!confirm && created && (
+        <View style={s.card}>
+          <Text accessibilityLiveRegion="polite" style={s.label}>
+            {created.title} is ready!
+          </Text>
+          <Text style={s.text}>
+            Invites sent! Friends can accept in their Friends tab, and games start once 3 players
+            are in. Share this code privately to add more.
+          </Text>
+          <Text style={s.code} selectable>
+            {created.invite}
+          </Text>
+          <ShareInvite code={created.invite} busy={busy} />
+          <View style={s.row}>
+            {feed.games.some((g) => g.circleId === created.circleId) &&
+              button('Open group →', () => openGame(created.circleId))}
+            <InlineAction title="Done" disabled={busy} act={() => setCreated(undefined)} />
+          </View>
+        </View>
+      )}
+      {/* Keep the draft through reports and empty selections. Only creation ends it. */}
+      {!created && (
+        <NewGame busy={busy} count={selected.length} create={create} cancel={() => select([])}>
+          {!confirm && ready && (
+            <>
               <Text style={s.title}>New game</Text>
               <Text style={s.text}>
                 Invite up to 7 friends. Only those who accept join. This replaces your earlier
@@ -314,24 +314,12 @@ function FriendsPanel({
                   </View>
                 ))}
               </View>
-              <TextInput
-                style={s.field}
-                maxLength={48}
-                accessibilityLabel="New group name"
-                value={title}
-                editable={!busy}
-                onChangeText={setTitle}
-              />
-              <CommunityRules busy={busy}>
-                {(agreed) => (
-                  <View style={s.row}>
-                    {button(`Create & invite ${selected.length}`, create, !agreed || !title.trim())}
-                    <InlineAction title="Cancel game" disabled={busy} act={() => select([])} />
-                  </View>
-                )}
-              </CommunityRules>
-            </View>
+            </>
           )}
+        </NewGame>
+      )}
+      {!confirm && (
+        <>
           {!!page?.contacts.length && (
             <InlineAction
               title={adding ? 'Show friends' : 'Add a friend or share code'}
@@ -464,6 +452,50 @@ function FriendsPanel({
     </View>
   );
 }
+
+function NewGame({
+  busy,
+  count,
+  create,
+  cancel,
+  children,
+}: {
+  busy: boolean;
+  count: number;
+  create: (title: string) => void;
+  cancel: () => void;
+  children: ReactNode;
+}) {
+  const [title, setTitle] = useState('Rematch');
+  if (!children) return null;
+  return (
+    <View style={s.card}>
+      {children}
+      <TextInput
+        style={s.field}
+        maxLength={48}
+        accessibilityLabel="New group name"
+        value={title}
+        editable={!busy}
+        onChangeText={setTitle}
+      />
+      <CommunityRules busy={busy}>
+        {(agreed) => (
+          <View style={s.row}>
+            <Button
+              title={`Create & invite ${count}`}
+              color={gold}
+              disabled={busy || !agreed || !title.trim()}
+              act={() => create(title)}
+            />
+            <InlineAction title="Cancel game" disabled={busy} act={cancel} />
+          </View>
+        )}
+      </CommunityRules>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   stack: { gap: 12, backgroundColor: paper, borderRadius: 18, padding: 14 },
   banner: {

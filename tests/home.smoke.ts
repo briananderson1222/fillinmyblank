@@ -103,6 +103,79 @@ const reply = (route: Route, json: unknown, status = 200) =>
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
 
+test('Friends keeps the group name until creation succeeds and sends the latest edit', async (t) => {
+  const writes: unknown[] = [];
+  let pending!: Route;
+  const page = await browserFixture(t, async (route, url) => {
+    switch (url.pathname) {
+      case '/v1/home':
+        return reply(route, {
+          profile,
+          pilot: { matching: false },
+          games: [game('one', 'Evening', true)],
+        });
+      case '/v1/profile':
+        return reply(route, { ...profile, requests: true });
+      case '/v1/friends':
+        return reply(
+          route,
+          url.searchParams.has('cursor')
+            ? { contacts: [{ id: 'cal', name: 'Cal', status: 'friends' }] }
+            : { contacts: [{ id: 'bea', name: 'Bea', status: 'friends' }], nextCursor: 'bea' },
+        );
+      case '/v1/groups':
+        writes.push(route.request().postDataJSON());
+        pending = route;
+        return;
+      default:
+        return reply(route, {});
+    }
+  });
+  await button(page, 'Friends & requests').click();
+  const pick = button(page, 'Play together');
+  const title = page.getByLabel('New group name');
+  const create = button(page, 'Create & invite 1');
+  await pick.click();
+  await expect(title).toHaveValue('Rematch');
+  await expect(create).toBeDisabled();
+  await page.getByRole('checkbox').check();
+  await title.fill('   ');
+  await expect(create).toBeDisabled();
+  await title.fill('a'.repeat(49));
+  await expect(title).toHaveValue('a'.repeat(48));
+  await title.fill('  Été  ');
+  await button(page, 'Report player').click();
+  await button(page, /^Cancel$/).click();
+  await expect(title).toHaveValue('  Été  ');
+  await button(page, 'Cancel game').click();
+  await pick.click();
+  await expect(title).toHaveValue('  Été  ');
+  await button(page, 'More friends →').click();
+  await button(page, '← Back to top').waitFor();
+  await pick.click();
+  await button(page, 'Remove Bea ×').click();
+  await expect(title).toHaveValue('  Été  ');
+  await create.press('Enter');
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(create).toBeDisabled();
+  await expect(title).not.toBeEditable();
+  await pending.abort('failed');
+  await expect(page.getByRole('alert')).toContainText('Couldn’t confirm');
+  await expect(title).toHaveValue('  Été  ');
+  await title.fill('');
+  await title.pressSequentially('Weekend crew');
+  await create.press('Enter');
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes).toEqual([
+    { title: 'Été', friends: ['cal'] },
+    { title: 'Weekend crew', friends: ['cal'] },
+  ]);
+  await reply(pending, { circleId: 'new', title: 'Weekend crew', invite: 'private', owner: true });
+  await expect(page.getByText('Weekend crew is ready!')).toBeVisible();
+  await pick.click();
+  await expect(title).toHaveValue('Rematch');
+});
+
 test('the support reference stays inside the private account panel', async (t) => {
   const supportRef = '1234567890abcdef';
   const feed: HomeFeed = { profile, supportRef, games: [game('one', 'Book club', true)] };
