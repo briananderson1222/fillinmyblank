@@ -134,6 +134,19 @@ export function info(group: GroupRoster, player: string, now: number): GroupInfo
   };
 }
 export function changeGroup(row: Membership, action: GroupAction, now: number) {
+  if (action !== 'leave') return changeSettings(row, action, now);
+  if (row.circle.players[0]?.id === row.player) {
+    if (row.title !== 'Friends') row.circle.titleAuthor ??= row.player;
+    row.invite = null;
+    row.expires = null;
+  }
+  leave(row.circle, row.player, now);
+}
+export function changeSettings(
+  row: GroupRoster & { player: string },
+  action: Exclude<GroupAction, 'leave'>,
+  now: number,
+) {
   if (action === 'showStyle' || action === 'hideStyle') {
     const me = row.circle.players.find((p) => p.id === row.player);
     if (!me || row.mode !== 'friends' || row.circle.bots) return missing();
@@ -144,14 +157,6 @@ export function changeGroup(row: Membership, action: GroupAction, now: number) {
     const me = row.circle.players.find((p) => p.id === row.player);
     if (!me || row.mode !== 'friends' || row.circle.bots) return missing();
     me.shareLines = action === 'allowLines';
-  }
-  if (action === 'leave') {
-    if (row.circle.players[0]?.id === row.player) {
-      if (row.title !== 'Friends') row.circle.titleAuthor ??= row.player;
-      row.invite = null;
-      row.expires = null;
-    }
-    leave(row.circle, row.player, now);
   }
   if (action === 'rotate' || action === 'revoke') {
     if (row.mode !== 'friends' || !info(row, row.player, now).owner)

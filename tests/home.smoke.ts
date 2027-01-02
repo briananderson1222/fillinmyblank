@@ -167,6 +167,79 @@ test('slow or blocked account storage keeps one wordmark and returns to a usable
   await expect(page.getByPlaceholder('Your nickname')).toBeEditable();
 });
 
+test('Friends keeps the group name until creation succeeds and sends the latest edit', async (t) => {
+  const writes: unknown[] = [];
+  let pending!: Route;
+  const page = await browserFixture(t, async (route, url) => {
+    switch (url.pathname) {
+      case '/v1/home':
+        return reply(route, {
+          profile,
+          pilot: { matching: false },
+          games: [game('one', 'Evening', true)],
+        });
+      case '/v1/profile':
+        return reply(route, { ...profile, requests: true });
+      case '/v1/friends':
+        return reply(
+          route,
+          url.searchParams.has('cursor')
+            ? { contacts: [{ id: 'cal', name: 'Cal', status: 'friends' }] }
+            : { contacts: [{ id: 'bea', name: 'Bea', status: 'friends' }], nextCursor: 'bea' },
+        );
+      case '/v1/groups':
+        writes.push(route.request().postDataJSON());
+        pending = route;
+        return;
+      default:
+        return reply(route, {});
+    }
+  });
+  await button(page, 'Friends & requests').click();
+  const pick = button(page, 'Play together');
+  const title = page.getByLabel('New group name');
+  const create = button(page, 'Create & invite 1');
+  await pick.click();
+  await expect(title).toHaveValue('Rematch');
+  await expect(create).toBeDisabled();
+  await page.getByRole('checkbox').check();
+  await title.fill('   ');
+  await expect(create).toBeDisabled();
+  await title.fill('a'.repeat(49));
+  await expect(title).toHaveValue('a'.repeat(48));
+  await title.fill('  Été  ');
+  await button(page, 'Report player').click();
+  await button(page, /^Cancel$/).click();
+  await expect(title).toHaveValue('  Été  ');
+  await button(page, 'Cancel game').click();
+  await pick.click();
+  await expect(title).toHaveValue('  Été  ');
+  await button(page, 'More friends →').click();
+  await button(page, '← Back to top').waitFor();
+  await pick.click();
+  await button(page, 'Remove Bea ×').click();
+  await expect(title).toHaveValue('  Été  ');
+  await create.press('Enter');
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(create).toBeDisabled();
+  await expect(title).not.toBeEditable();
+  await pending.abort('failed');
+  await expect(page.getByRole('alert')).toContainText('Couldn’t confirm');
+  await expect(title).toHaveValue('  Été  ');
+  await title.fill('');
+  await title.pressSequentially('Weekend crew');
+  await create.press('Enter');
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes).toEqual([
+    { title: 'Été', friends: ['cal'] },
+    { title: 'Weekend crew', friends: ['cal'] },
+  ]);
+  await reply(pending, { circleId: 'new', title: 'Weekend crew', invite: 'private', owner: true });
+  await expect(page.getByText('Weekend crew is ready!')).toBeVisible();
+  await pick.click();
+  await expect(title).toHaveValue('Rematch');
+});
+
 test('the support reference stays inside the private account panel', async (t) => {
   const supportRef = '1234567890abcdef';
   const feed: HomeFeed = { profile, supportRef, games: [game('one', 'Book club', true)] };
@@ -241,6 +314,46 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
   await button(page, /Profile & invites/).click();
   await compact('Save avatar');
   await compact('Account & privacy');
+});
+
+test('a four-card deal keeps its stagger and stops scheduling frames once settled', async (t) => {
+  const feed = { profile, games: [game('one', 'Book club', false)] };
+  const page = await browserFixture(t, (route) => reply(route, feed));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  const frames = await page.evaluateHandle(() => {
+    const calls = { count: 0 };
+    const request = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (fn) =>
+      request((time) => {
+        calls.count++;
+        fn(time);
+      });
+    return calls;
+  });
+  await button(page, 'Play next').press('Enter');
+  const pose = (name: string) =>
+    button(page, name).evaluate((el) => {
+      if (!el.parentElement) throw new Error('Missing card frame');
+      const style = getComputedStyle(el.parentElement);
+      return [Number(style.opacity), new DOMMatrix(style.transform).m42];
+    });
+  await page.clock.runFor(96);
+  expect(await pose(card)).toEqual([
+    expect.closeTo(96 / 156.8),
+    expect.closeTo(25 - (27 * 96) / 196),
+  ]);
+  expect(await pose('puppies')).toEqual([0, 25]);
+  await page.clock.runFor(208);
+  expect(await pose(card)).toEqual([1, 0]);
+  expect((await pose('puppies'))[1]).toBeLessThan(0);
+  await page.clock.runFor(112);
+  expect(await pose('puppies')).toEqual([1, 0]);
+  const settled = await frames.evaluate((calls) => calls.count);
+  expect(settled).toBeGreaterThan(0);
+  await page.clock.runFor(96);
+  expect(await frames.evaluate((calls) => calls.count)).toBe(settled);
 });
 
 test('new table companions bounce once and settle on collapse or reduced motion', async (t) => {
@@ -1200,6 +1313,43 @@ test('diagnostics require consent and omit account data, error text and referrer
     { kind: 'started', platform: 'web', build: 0 },
     { kind: 'unhandled', platform: 'web', build: 0 },
   ]);
+});
+
+test('restoring motion skips settled entrances but a new sample pick still animates', async (t) => {
+  const page = await browserFixture(t, (route) => reply(route, { providers: [] }), '');
+  const pick = button(page, 'a tiny lawyer');
+  const card = pick.locator('..');
+  const sentence = page.getByText(/^My plus-one is/).locator('..');
+  await expect(card).toHaveCSS('transform', 'none');
+
+  // Hold frames so we can interrupt a real entrance without racing the animation clock.
+  const pending = await page.evaluateHandle(() => {
+    const frames = new Set<number>();
+    let id = 0;
+    window.requestAnimationFrame = () => {
+      frames.add(++id);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (id != null) frames.delete(id);
+    };
+    return frames;
+  });
+  const count = () => pending.evaluate((frames) => frames.size);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(card).not.toHaveCSS('transform', 'none');
+  expect(await count()).toBe(0);
+
+  await pick.click();
+  await expect(sentence).toContainText('a tiny lawyer');
+  // The sentence enters independently of the selected card's lift.
+  expect(await count()).toBeGreaterThan(1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(sentence).toHaveCSS('transform', 'none');
+  await expect.poll(count).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(sentence).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  expect(await count()).toBe(0);
 });
 
 test('sample is reversible and offline, avatar stays local until an explicit save', async (t) => {
