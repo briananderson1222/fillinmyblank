@@ -20,8 +20,11 @@ test('activity and notification settings on a narrow screen', async (t) => {
     resolve(cwd, 'index.tsx'),
     `
     import {registerRootComponent} from 'expo';
+    import {useLayoutEffect} from 'react';
     import {ScrollView} from 'react-native';
+    import {SafeAreaProvider} from 'react-native-safe-area-context';
     import {ActivityScreen} from './src/activity/ActivityScreen';
+    import {useLayout} from './src/home/navigation';
     let fail=true;
     let preferences={revision:0,turns:false,verdicts:false,reminders:false,digest:false,muted:false,quietStart:22,quietEnd:8,timeZone:'UTC'};
     async function request(path,token,data) {
@@ -30,8 +33,17 @@ test('activity and notification settings on a narrow screen', async (t) => {
       preferences={...(path.endsWith('unsubscribe')?{...preferences,turns:false,verdicts:false,digest:false,reminders:false}:data),revision:preferences.revision+1};
       return preferences;
     }
-    export default function Fixture(){
+    const layouts=[];
+    function Inbox(){
+      const {wide}=useLayout(false);
+      useLayoutEffect(()=>{
+        layouts.push(wide?'wide':'narrow');
+        document.body.dataset.layouts=layouts.join(' ');
+      });
       return <ScrollView><ActivityScreen token="fixture" playerId="fixture" request={request} onOpen={id=>document.title=id}/></ScrollView>;
+    }
+    export default function Fixture(){
+      return <SafeAreaProvider><Inbox/></SafeAreaProvider>;
     }
     registerRootComponent(Fixture);`,
   );
@@ -59,6 +71,18 @@ test('activity and notification settings on a narrow screen', async (t) => {
   await page.goto('https://local.test/');
   await page.getByText('Open game →').click({ timeout: 5000 });
   await expect(page).toHaveTitle('group');
+  // Count commits of the layout consumer, independent of browser speed.
+  // Only crossing the column breakpoint should render the panel again.
+  const body = page.locator('body');
+  await expect(body).toHaveAttribute('data-layouts', 'narrow');
+  await page.evaluate(() => visualViewport?.dispatchEvent(new Event('resize')));
+  await page.setViewportSize({ width: 320, height: 480 });
+  // Deliver the height change before Chrome can coalesce it with the next resize.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  await page.setViewportSize({ width: 650, height: 480 });
+  await expect(body).toHaveAttribute('data-layouts', 'narrow wide');
+  await page.setViewportSize({ width: 320, height: 660 });
+  await expect(body).toHaveAttribute('data-layouts', 'narrow wide narrow');
   await page.getByText('Notification settings').click();
   await expect(page.getByText(/Push alerts aren’t available here yet/)).toBeVisible();
   const reminders = page.getByRole('switch', { name: 'Nudge me after 2 hours' });
