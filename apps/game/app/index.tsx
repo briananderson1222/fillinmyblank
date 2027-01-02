@@ -351,7 +351,7 @@ export default function Home() {
                     </Text>
                   </View>
                   <BotStart
-                    featured
+                    instant={(count) => void soloGame(count, () => setGame(1))}
                     reduce={reduce}
                     practice
                     play={soloGame}

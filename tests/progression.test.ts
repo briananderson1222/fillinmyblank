@@ -29,6 +29,25 @@ test('UTC counters reset at midnight, Monday and month start, including leap day
   );
 });
 
+test('the private daily card reflects only settled entries for that UTC day', () => {
+  const period = rewardPeriod(monday);
+  const reward = earnReward('daily_completed', period);
+  assert.ok(reward);
+  const today = profileRewards(monday, reward.totals, reward.days);
+  assert.deepEqual(today.dailyBlank, {
+    completed: true,
+    xp: reward.totals.xp,
+    coins: reward.payouts[0].coins,
+    resetsAt: monday + day,
+  });
+  const tomorrow = profileRewards(monday + day, reward.totals, reward.days);
+  assert.equal(tomorrow.dailyBlank?.completed, false);
+  assert.equal(tomorrow.dailyBlank?.resetsAt, monday + 2 * day);
+  assert.equal(today.cup?.score, 0);
+  assert.equal(today.challenges[0].progress, 0);
+  assert.equal(today.challenges[1].progress, 0);
+});
+
 test('all earning paths have daily ceilings and use the awarded XP for levels', () => {
   const period = rewardPeriod(monday);
   let state: ReturnType<typeof earnReward>;

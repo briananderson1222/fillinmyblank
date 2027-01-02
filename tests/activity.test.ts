@@ -26,6 +26,36 @@ import {
 import { pruneActivity, retentionReport } from '../apps/api/src/activity/metrics.ts';
 
 const connectionString = process.env.TEST_DATABASE_URL;
+
+test(
+  'return metrics deduplicate UTC days, count Daily and ignore reminders and practice',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, add } = await fixture(t);
+    const peer = uid();
+    const last = start + 7 * day - 1;
+    await add(
+      event('answered', start),
+      event('inbox_busy', start + 1),
+      event('inbox_empty', start + 2),
+      event('won', start + day),
+      { ...event('answered', start + day), mode: 'practice' },
+      event('turn_ready', start + 7 * day),
+      { ...event('inbox_empty', last), playerId: peer },
+      { ...event('inbox_busy', last + 1), playerId: peer },
+      { ...event('daily_completed', last + 7 * day), playerId: peer, mode: 'daily' },
+      { ...event('inbox_busy', last + 7 * day), playerId: peer },
+      { ...event('inbox_empty', last + 1), playerId: uid() },
+    );
+    const result = await retentionReport(db, start);
+    assert.equal(result.visitors, 2);
+    assert.equal(result.playedFirstDay, 0);
+    assert.equal(result.returnedDay1, 1);
+    assert.equal(result.returnedDay7, 1);
+    assert.equal(result.playedDay7, 1);
+    assert.ok(!JSON.stringify(result).includes(peer));
+  },
+);
 const hour = 3600000,
   day = 24 * hour;
 const start = Date.UTC(2026, 0, 1);
@@ -444,6 +474,11 @@ test(
       inboxes: 2,
       groups: 1,
       returningGroups: 1,
+      visitors: 1,
+      playedFirstDay: 1,
+      returnedDay1: 0,
+      returnedDay7: 1,
+      playedDay7: 1,
     });
     assert.equal(await pruneActivity(db, start + 28 * day), 0);
     assert.equal(await pruneActivity(db, start + 42 * day), 24);
