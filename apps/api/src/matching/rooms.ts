@@ -43,12 +43,19 @@ export async function loadRooms(
   return loaded(slots, parties);
 }
 
-function loaded(slots: Slot[], parties: Row[]) {
+// Both reads start in slot order. Keep that tie-break for equal expiries.
+export function roomState(quick: Ticket[], parties: Party[]) {
   const state = emptyMatching();
-  state.quick = slots
-    .flatMap((x) => (x.ticket ? [x.ticket] : []))
-    .sort((a, b) => a.expiresAt - b.expiresAt);
-  state.parties = parties.map((x) => x.party);
+  state.quick = quick.sort((a, b) => a.expiresAt - b.expiresAt);
+  state.parties = parties;
+  return state;
+}
+
+function loaded(slots: Slot[], parties: Row[]) {
+  const state = roomState(
+    slots.flatMap((x) => (x.ticket ? [x.ticket] : [])),
+    parties.map((x) => x.party),
+  );
   const before = new Map([...state.quick, ...state.parties].map((x) => [x.id, JSON.stringify(x)]));
   const changed = (x: Party | Ticket) => before.get(x.id) !== JSON.stringify(x);
   async function save(tx: PoolClient) {

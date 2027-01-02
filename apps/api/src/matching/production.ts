@@ -1,13 +1,22 @@
 import { identifier, type MatchingCommand, type MatchingView } from '@fimb/contracts';
-import { botTable, type BotCareer, emptyMatching, match, RuleError } from '@fimb/engine';
+import { botTable, type BotCareer, type MatchingState, match, RuleError } from '@fimb/engine';
 import type { Pool, PoolClient } from 'pg';
 import { recordActivity } from '../activity/events.ts';
 import { authenticated, human, legacyBotCount, random, SocialError } from '../social/model.ts';
 import { hash } from '../social/router.ts';
 import { turnEvents } from './events.ts';
 import { matchRoutes } from './index.ts';
-import { loadRooms } from './rooms.ts';
-import { exclusions, lockPlayers, privateBlocks, safety, throttle } from './safety.ts';
+import { loadRooms, roomState } from './rooms.ts';
+import {
+  type Exclusion,
+  exclusionQuery,
+  resolveExclusions,
+  exclusions,
+  lockPlayers,
+  privateBlocks,
+  safety,
+  throttle,
+} from './safety.ts';
 
 type Gate = { access: 'bots' | 'members'; owner?: string; paused?: boolean };
 
@@ -25,24 +34,81 @@ export function rollout(players?: string, queue?: string): Gate | undefined {
 const memberSession = `SELECT p.id,p.practice,EXISTS(SELECT FROM identities WHERE player=p.id) AS linked
   FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1`;
 
-// A visit without a ticket or party is read-only. Even expired rooms need cleanup under lock.
+// An active read takes compatible share locks on the caller only. A writer
+// holding any of them sends us through normal locked reauthorization. Read
+// the bucket and its exclusions from the same statement snapshot.
 // COUNT uses the matching_members GIN index where EXISTS can scan every party.
-const memberVisit = `WITH viewer AS MATERIALIZED (${memberSession})
+const memberVisit = `WITH viewer AS MATERIALIZED (${memberSession}),
+  tickets AS MATERIALIZED (
+    SELECT slot,player,expires,ticket FROM matching_queue WHERE player IS NOT NULL
+      AND bucket=(SELECT bucket FROM matching_queue WHERE player=(SELECT id FROM viewer))
+  )
   SELECT id,practice,linked,
     CASE WHEN linked AND NOT practice
       AND NOT EXISTS (SELECT FROM matching_exclusions WHERE player=v.id)
-      AND NOT EXISTS (SELECT FROM matching_queue WHERE player=v.id)
       AND (SELECT count(*) FROM matching_parties WHERE party->'refs' ? v.id::text)=0
+      AND (NOT EXISTS (SELECT FROM tickets) OR (
+        NOT EXISTS (SELECT FROM tickets WHERE expires<=$2)
+        AND EXISTS (SELECT FROM players p JOIN sessions s ON s.player=p.id
+          JOIN matching_queue q ON q.player=p.id
+          WHERE p.id=v.id AND s.digest=$1 FOR SHARE SKIP LOCKED)
+      ))
     THEN json_build_object(
       'career',(SELECT career FROM matching_bots WHERE player=v.id),
       'blocks',ARRAY(SELECT block_ref FROM friendships WHERE anonymous_block=v.id
-        AND block_ref>'00000000-0000-0000-0000-000000000000' ORDER BY block_ref LIMIT 5)
-    ) END AS idle
+        AND block_ref>'00000000-0000-0000-0000-000000000000' ORDER BY block_ref LIMIT 5),
+      'quick',(SELECT json_agg(ticket ORDER BY slot) FROM tickets),
+      'access',CASE WHEN EXISTS (SELECT FROM tickets) THEN
+        (SELECT json_agg(e) FROM (${exclusionQuery('ARRAY(SELECT player FROM tickets)')}) e) END
+    ) END AS visit
   FROM viewer v`;
+
+type Visit = {
+  career: BotCareer | null;
+  blocks: string[];
+  quick: MatchingState['quick'] | null;
+  access: Exclusion[] | null;
+};
 
 function blockPage(view: MatchingView, blocks: string[]) {
   view.blocked = blocks.slice(0, 4);
   view.moreBlocks = blocks.length > 4;
+}
+
+function roomRoster(state: MatchingState, actor: string, now: number) {
+  const ids = [
+    ...new Set([
+      actor,
+      ...state.quick.map((q) => q.circle.players[0].id),
+      ...state.parties.filter((p) => p.expiresAt > now).flatMap((p) => Object.keys(p.refs)),
+    ]),
+  ];
+  if (ids.length > 32) throw new RuleError('Game unavailable. Refresh your games.');
+  return ids;
+}
+
+function unchangedVisit(visit: Visit, actor: string, queue: 'paused' | 'available', now: number) {
+  const state = roomState(visit.quick ?? [], []);
+  const access = visit.quick
+    ? resolveExclusions(roomRoster(state, actor, now), visit.access ?? [])
+    : { invited: [actor], blocked: () => false };
+  if (!access.invited.includes(actor)) return;
+  const before = JSON.stringify(state);
+  const view = match(
+    state,
+    { ...access, queue, indexed: true, visiting: true },
+    actor,
+    undefined,
+    random,
+    now,
+  );
+  // Visits can clean up, deal or assign a stand-in. Discard any such
+  // result and repeat from scratch under the normal transaction locks.
+  if (before !== JSON.stringify(state)) return;
+  blockPage(view, visit.blocks);
+  view.access = 'members';
+  botTable(visit.career ?? { rounds: 0, wins: 0 }, actor, undefined, random, view);
+  return view;
 }
 
 async function lobby(
@@ -56,14 +122,7 @@ async function lobby(
 ) {
   const { state, save } = await loadRooms(tx, actor, command, clock());
   const now = clock();
-  const roster = [
-    ...new Set([
-      actor,
-      ...state.quick.map((q) => q.circle.players[0].id),
-      ...state.parties.filter((p) => p.expiresAt > now).flatMap((p) => Object.keys(p.refs)),
-    ]),
-  ];
-  if (roster.length > 32) throw new RuleError('Game unavailable. Refresh your games.');
+  const roster = roomRoster(state, actor, now);
   const { invited, blocked } = await exclusions(tx, roster);
   if (!invited.includes(actor)) throw new SocialError(403, 'Matching unavailable.');
   const events = turnEvents(state, actor, command, now);
@@ -94,7 +153,7 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
         practice: boolean;
         career?: BotCareer;
         linked?: boolean;
-        idle?: { career: BotCareer | null; blocks: string[] } | null;
+        visit?: Visit | null;
       }>(
         soloRead
           ? `SELECT p.id,p.practice,b.career FROM sessions s JOIN players p ON p.id=s.player
@@ -104,7 +163,7 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
               ? memberSession
               : memberVisit
             : 'SELECT p.id,p.practice FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1',
-        [digest],
+        gate.access === 'members' && !command ? [digest, clock()] : [digest],
       );
       const actor = human(rows[0]).id;
       if (gate.access === 'members' && !rows[0].linked)
@@ -113,20 +172,10 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
           'Connect an account in Account & privacy to use Quick play and parties.',
         );
       if (gate.owner && actor !== gate.owner) throw new SocialError(403, 'Matching unavailable.');
-      const { idle } = rows[0];
-      if (idle) {
-        const view = match(
-          emptyMatching(),
-          { invited: [actor], queue, indexed: true, visiting: true, blocked: () => false },
-          actor,
-          undefined,
-          random,
-          clock(),
-        );
-        blockPage(view, idle.blocks);
-        view.access = gate.access;
-        botTable(idle.career ?? { rounds: 0, wins: 0 }, actor, undefined, random, view);
-        return view;
+      const { visit } = rows[0];
+      if (visit) {
+        const view = unchangedVisit(visit, actor, queue, clock());
+        if (view) return view;
       }
       if (soloRead) {
         const view: MatchingView = { access: 'bots', queue: 'closed', games: [] };

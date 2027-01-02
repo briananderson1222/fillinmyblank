@@ -347,6 +347,71 @@ test(
 );
 
 test(
+  'unchanged waiting games use one statement and keep slot order for tied tickets',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, request, tick } = await fixture(t);
+    enable(members);
+    const players = await Promise.all([create(), create(), create()]);
+    const [reader, first] = players;
+    const games = [];
+    for (const player of players) games.push((await match(player.token, join)).games[0]);
+    for (const [i, { circleId, inbox }] of games.entries()) {
+      await match(players[i].token, move(circleId, inbox.seats[0].id));
+    }
+    for (const { circleId, inbox } of games.slice(1)) {
+      await match(reader.token, move(circleId, inbox.seats[0].id, 'play'));
+    }
+    // Touch the earlier slot last so heap order is not assignment order.
+    await pool.query('UPDATE matching_queue SET expires=expires WHERE player=$1', [first.id]);
+    tick(15000);
+    const query = t.mock.method(Client.prototype, 'query');
+    const view = await request<MatchingView>(reader.token, 'matching?cursor=' + games[0].circleId);
+    assert.equal(query.mock.callCount(), 1);
+    assert.deepEqual(
+      view.games.map((g) => g.circleId),
+      games.map((g) => g.circleId),
+    );
+    assert.equal(view.games[0].inbox.seats[0].turn.kind, 'collect');
+    assert.equal(view.nextQuick, undefined);
+    for (const player of players) assert.ok(!JSON.stringify(view).includes(player.id));
+    tick(2 * day);
+    const next = await match(reader.token);
+    assert.notEqual(next.games[0].inbox.seats[0].id, games[0].inbox.seats[0].id);
+    query.mock.resetCalls();
+    assert.deepEqual(await match(reader.token), next);
+    assert.equal(query.mock.callCount(), 1);
+  },
+);
+
+test(
+  'a Quick Play read racing a session rotation rechecks the bearer after commit',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable } = await fixture(t);
+    enable(members);
+    const { id, token } = await create();
+    await match(token, join);
+    const writer = await pool.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('UPDATE sessions SET digest=$1 WHERE player=$2', [
+        await hash(crypto.randomUUID()),
+        id,
+      ]);
+      const query = t.mock.method(Client.prototype, 'query');
+      const read = match(token, undefined, 401);
+      await t.waitFor(() => assert.ok(query.mock.callCount() >= 2));
+      await writer.query('COMMIT');
+      await read;
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+    }
+  },
+);
+
+test(
   'disconnected players lose pending eligibility and active hands in quick play and parties',
   pg,
   async (t) => {
@@ -826,6 +891,7 @@ test(
     assert.equal(lobby.solo?.circleId, circleId);
     const joined = await call<MatchingView>('matching', linked.token, join);
     assert.equal(joined.quick?.botFill, false);
+    assert.deepEqual(await call<MatchingView>('matching', linked.token), joined);
     await call('matching', linked.token, { kind: 'leave', circleId: joined.quick?.circleId });
   },
 );
