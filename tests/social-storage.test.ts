@@ -12,6 +12,7 @@ import { Memory, type Store } from '../apps/api/src/store.ts';
 import { type GroupAction, random } from '../apps/api/src/social/model.ts';
 import { hash, secret } from '../apps/api/src/social/router.ts';
 import { turn } from '../apps/api/src/social/turn.ts';
+import { pilotDatabase } from './pilot-fixture.ts';
 import budget from '../scripts/budgets.json' with { type: 'json' };
 
 const connectionString = process.env.TEST_DATABASE_URL;
@@ -79,6 +80,45 @@ async function membership(store: Store) {
 }
 test('invite expiry, recovery replacement and concurrent capacity in memory', () =>
   membership(new Memory()));
+
+test('fresh guests and practice each commit in one statement or leave no rows', pg, async (t) => {
+  const pool = await pilotDatabase(t);
+  let queries = 0;
+  const store = postgres(pool, () => queries++);
+  const clock = () => 1000;
+  const session = await hash(secret());
+  const entry = { session, guest: { name: 'Host' }, title: 'Game night' };
+  const results = await Promise.allSettled([store.enter(entry, clock), store.enter(entry, clock)]);
+  assert.equal(queries, 2);
+  const created = results.find((r) => r.status === 'fulfilled');
+  assert.ok(created);
+  assert.equal(results.find((r) => r.status === 'rejected')?.reason.code, '23505');
+  const group = created.value;
+  assert.equal(group.owner, true);
+  assert.equal(group.title, entry.title);
+  assert.equal(group.expiresAt, 604801000);
+  assert.ok(group.invite);
+  assert.deepEqual(await store.group(session, group.circleId, 'read', clock), group);
+
+  const practice = await hash(secret());
+  queries = 0;
+  const solo = await store.enter(
+    { session: practice, guest: { name: 'Player', practice: true, botCount: 7 } },
+    clock,
+  );
+  assert.equal(queries, 1);
+  assert.equal(solo.owner, true);
+  assert.equal(solo.invite, '');
+  assert.equal(solo.expiresAt, undefined);
+  assert.equal((await store.get(practice)).circle.bots?.length, 7);
+  // The losing digest must leave neither a spare profile nor an orphaned game.
+  const { rows } = await pool.query(`SELECT
+    (SELECT count(*)::int FROM circles) AS circles,
+    (SELECT count(*)::int FROM players) AS players,
+    (SELECT count(*)::int FROM sessions) AS sessions,
+    (SELECT count(*)::int FROM memberships) AS memberships`);
+  assert.deepEqual(rows, [{ circles: 2, players: 2, sessions: 2, memberships: 2 }]);
+});
 
 test('group settings and invite retries keep dealt hands in Postgres', pg, async (t) => {
   const pool = new Pool({ connectionString, max: 1 });

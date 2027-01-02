@@ -153,9 +153,34 @@ export default function Fixture(){
   await btn('Card backs').click();
   await expect(btn('Pool party, Equipped')).toBeVisible();
   const other = await context.newPage();
+  await other.addInitScript(() => {
+    Reflect.deleteProperty(Element.prototype, 'animate');
+  });
+  await other.emulateMedia({ reducedMotion: 'no-preference' });
   await other.goto('https://local.test/');
   await expect(other.getByRole('button', { name: /^Claim / })).toBeEnabled();
+  await other.getByRole('button', { name: /Mint condition/ }).click();
+  await expect(other.getByText('Preview · Mint condition')).toBeVisible();
+
+  // Hold actual effects so replacement and interruption never race the frame clock.
+  const effects = await page.evaluateHandle(() => {
+    const started: Animation[] = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const effect = animate.call(this, frames, options);
+      effect.pause();
+      started.push(effect);
+      return effect;
+    };
+    return started;
+  });
+  const states = () => effects.evaluate((all) => all.map((a) => a.playState));
+  await btn(/Cherry on top,/).click();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await btn(/Midnight sun,/).click();
+  await btn(/Pool party,/).click();
+  expect(await states()).toEqual(['idle', 'paused']);
+  expect(await effects.evaluate((all) => all[1].effect?.getTiming().duration)).toBe(310);
   const claim = btn(/^Claim [1-3] Laugh Coin/);
   const coins = Number((await claim.innerText()).match(/[1-3]/)?.[0]);
   let finish!: () => void;
@@ -171,9 +196,13 @@ export default function Fixture(){
   const burst = page.getByTestId('gift-coin');
   await expect(burst).toHaveCount(0);
   await expect(page.getByText(/added · Next gift at/)).toHaveCount(0);
+  expect(await states()).toEqual(['idle', 'paused']);
   finish();
   await expect(page.getByText(/added · Next gift at/)).toBeVisible();
   await expect(burst).toHaveCount(coins);
+  expect(
+    await effects.evaluate((all) => all.slice(2).map((a) => a.effect?.getTiming().duration)),
+  ).toEqual(Array(coins + 1).fill(820));
   await expect(other.getByText(/Already claimed · Next gift at/)).toBeVisible();
   await expect(page.getByText(/Win confetti until reset/)).toHaveCount(1);
   await expect(page.getByTestId('gift-week').locator('[aria-label*="today, claimed"]')).toHaveCount(
@@ -187,6 +216,10 @@ export default function Fixture(){
   await expect(btn(/^Claim /)).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(burst).toHaveCount(0);
+  await expect.poll(states).toEqual(Array(coins + 3).fill('idle'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(burst.first()).toHaveCSS('opacity', '0');
+  expect(await states()).toEqual(Array(coins + 3).fill('idle'));
   await page.reload();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(page.getByText(/Already claimed · Next gift at/)).toBeVisible();

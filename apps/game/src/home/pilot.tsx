@@ -2,6 +2,7 @@ import type {
   ProfileRewards,
   RewardDisplay,
   SeasonRankings,
+  ShopProducts,
   ShopView,
   ShopCommand,
   MatchingCommand,
@@ -24,6 +25,7 @@ import { ProfileAwards } from '../progression/ProfileAwards';
 import { BotRoster } from '../matching/cast';
 import { BotSeats, MatchingLobby, MatchSafety } from '../matching';
 import type { HomeFeatureProps } from './features';
+import { usePanelMounted } from './use-panel-mounted';
 import { Button, SeatPanel, Tool, s } from './play';
 
 type Props = HomeFeatureProps;
@@ -47,18 +49,15 @@ export function Daily({
     />
   );
 }
-export function Shop({ feed, onWallet, token, refresh, portrait, visit }: Props) {
+export function Shop({ feed, onWallet, equipDisabled, token, portrait, visit }: Props) {
   const send = useCallback(
-    async (command?: ShopCommand) => {
-      const result = await request<ShopView>('shop', token, command);
-      if (command?.kind === 'equip') void refresh();
-      return result;
-    },
-    [token, refresh],
+    (command?: ShopCommand) => request<ShopView>('shop', token, command),
+    [token],
   );
   return (
     <ShopScreen
       onWallet={onWallet}
+      equipDisabled={equipDisabled}
       visit={visit}
       portrait={portrait && { ...portrait, profile: feed.profile }}
       token={demoToken(token) ? undefined : token}
@@ -68,6 +67,7 @@ export function Shop({ feed, onWallet, token, refresh, portrait, visit }: Props)
   );
 }
 export function Activity({ feed, token, openGame, refresh }: Props) {
+  const mounted = usePanelMounted();
   return (
     <ActivityScreen
       playerId={feed.profile.id}
@@ -75,7 +75,7 @@ export function Activity({ feed, token, openGame, refresh }: Props) {
       request={request}
       onOpen={async (id) => {
         await refresh();
-        openGame(id);
+        if (mounted.current) openGame(id);
       }}
     />
   );
@@ -129,7 +129,8 @@ const filterStyles = StyleSheet.create({
 export function History({ feed, token, initialCircle }: Props) {
   const [selected, setSelected] = useState(initialCircle ?? feed.games[0]?.circleId);
   const send = useCallback(
-    (path: string, body?: HighlightAction) => request<HighlightResponse>(path, token, body),
+    (path: string, body?: HighlightAction) =>
+      request<HighlightResponse | ShopProducts>(path, token, body),
     [token],
   );
   if (!feed.games.length) return <Text style={s.light}>Join a group to see winning lines.</Text>;

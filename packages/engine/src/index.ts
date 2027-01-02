@@ -82,19 +82,38 @@ export function join(
   state.seats.push(fresh(id, random, eligible));
 }
 const day = 86_400_000;
-function phase(seat: Seat, now: number) {
+// A visit needs only the presence of a prompt, submitted answers and the
+// viewer’s outstanding hand. Use the same clock and ballot rules as a move.
+export type VisitSeat = {
+  mine: boolean;
+  prompt: boolean;
+  postedAt: number | null;
+  ballotAt: number | null;
+  entries: { passed?: true; answer?: true; pending?: true }[];
+};
+
+function phase(seat: Seat | VisitSeat, now: number) {
   if (!seat.prompt) return 'new';
   if (seat.entries.filter((entry) => !entry.passed).length < 2) return 'expired';
-  if (seat.ballotAt !== undefined && now >= seat.ballotAt)
+  if (seat.ballotAt != null && now >= seat.ballotAt)
     return now >= seat.ballotAt + 2 * day ? 'expired' : 'judge';
   // A completed ballot from an older snapshot remains playable.
   if (seat.entries.every((entry) => entry.answer || entry.passed)) return 'judge';
-  if (seat.postedAt !== undefined && now >= seat.postedAt + 2 * day) return 'expired';
+  if (seat.postedAt != null && now >= seat.postedAt + 2 * day) return 'expired';
   return 'collect';
 }
 
-function enoughToClose(seat: Seat) {
+function enoughToClose(seat: Seat | VisitSeat) {
   return seat.entries.filter((entry) => entry.answer).length >= 3;
+}
+
+export function busyInbox(seats: VisitSeat[], now: number) {
+  return seats.some((seat) => {
+    const stage = phase(seat, now);
+    if (!seat.mine) return stage === 'collect' && seat.entries.some((entry) => entry.pending);
+    if (stage === 'new') return seats.length >= 3;
+    return stage === 'judge' || stage === 'expired' || enoughToClose(seat);
+  });
 }
 
 function scheduleBallot(seat: Seat, now: number) {

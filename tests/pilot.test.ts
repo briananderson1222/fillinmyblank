@@ -135,6 +135,10 @@ async function journey(dispatch: Dispatch, persistent = false) {
     ),
   );
   const rewards = () => call<ProfileRewards>(first, 'rewards');
+  // Preview and paid export must leave the win pending for a deliberate visit.
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await call(first, 'shop?view=products'), { products: [] });
+  assert.deepEqual((await call<SeasonRankings>(owner, 'rewards/rankings/friends')).entries, []);
   const collected = await rewards();
   assert.equal(collected.xp, 65);
   assert.equal(collected.featured, 'debut');
@@ -172,8 +176,11 @@ async function journey(dispatch: Dispatch, persistent = false) {
   assert.equal((await rewards()).xp, 185);
   assert.equal((await shop()).balance, 2);
   const solo = (await call<Session>('', 'sessions', { name: 'Solo', practice: true }, 201)).token;
-  for (const path of ['rewards', 'activity', 'daily', 'shop'])
+  await call('', 'shop?view=products', undefined, 401);
+  for (const path of ['rewards', 'activity', 'daily', 'shop', 'shop?view=products'])
     await call(solo, path, undefined, 401);
+  await call(owner, 'activity/visit', {}, 204);
+  await call(solo, 'activity/visit', {}, 403);
   await call(solo, 'rewards/display', { kind: 'dismiss', xp: 10 }, 401);
   await call(solo, 'rewards/rankings/friends', undefined, 401);
   await call(solo, history, undefined, 404);
