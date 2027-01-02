@@ -180,6 +180,59 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
   await compact('Account & privacy');
 });
 
+test('keyboard replay replaces the whole winning line and settles on reduced motion', async (t) => {
+  const group = game('one', 'Book club', false);
+  const seat = group.inbox.seats[1];
+  seat.last = { winner: 'Ari', prompt, card, look: { companion: 'miso', frame: 'eclipse' } };
+  seat.wonLast = true;
+  const feed: HomeFeed = {
+    profile: { ...profile, frame: 'eclipse' },
+    games: [group],
+    wallet: { balance: 0, pieces: ['owl'] },
+  };
+  const page = await browserFixture(t, (route) => reply(route, feed));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await button(page, 'Play next').click();
+  const line = page.locator('[aria-live="polite"]').filter({ hasText: 'Ari won!' });
+  const replay = button(page, /Replay reveal/);
+  await replay.press('Enter');
+  await expect(replay).toBeFocused();
+  // Pause the browser timeline so these checks don't depend on frame rate.
+  const first = await line.evaluateHandle((el) => {
+    const animations = el.getAnimations({ subtree: true });
+    for (const a of animations) {
+      a.pause();
+      a.currentTime = 1220 * 0.56;
+    }
+    return animations;
+  });
+  expect(
+    await first.evaluate((animations) => animations.map((a) => a.effect?.getTiming().duration)),
+  ).toEqual(Array(13).fill(1220));
+  const burst = line.locator('[aria-hidden="true"]').filter({ hasText: '❄' });
+  await expect(burst).toHaveCount(11); // ten flying marks and the static badge
+  await expect(burst.first()).toHaveCSS('opacity', '1');
+  expect(
+    await burst.first().evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41),
+  ).toBeCloseTo(-72);
+  await replay.press('Space');
+  expect(
+    await first.evaluate((animations) => animations.every((a) => a.playState === 'idle')),
+  ).toBe(true);
+  await expect(replay).toBeFocused();
+  await expect
+    .poll(() => line.evaluate((el) => el.getAnimations({ subtree: true }).length))
+    .toBe(13);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(replay).toHaveCount(0);
+  await expect(burst).toHaveCount(1);
+  await expect(line).toContainText(prompt.replace('____', card));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(replay).toBeVisible();
+  expect(await line.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await expect(burst.first()).toHaveCSS('opacity', '0');
+});
+
 test('independent circles accept a verdict and a delayed play in reverse order', async (t) => {
   const a = game('one', 'Book club', false);
   const b = game('two', 'Weekend', true);
