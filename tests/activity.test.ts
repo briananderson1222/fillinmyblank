@@ -158,7 +158,9 @@ test(
         { version: 1 },
         activityBatch([ready]),
       ]);
-      assert.equal((await tx.query('SELECT * FROM activity_outbox')).rowCount, 2);
+      assert.deepEqual((await tx.query('SELECT channel FROM activity_outbox')).rows, [
+        { channel: 'reminder' },
+      ]);
       assert.equal((await read()).items.length, 0);
       await tx.query('ROLLBACK');
     } finally {
@@ -190,6 +192,37 @@ test(
     assert.equal(feed.items[0].occurredAt, start + 25);
     leave();
     assert.deepEqual((await read()).items, [daily]);
+  },
+);
+
+test(
+  'older turns stay in the feed without crowding earned rewards out of the first claim',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, add, read } = await fixture(t);
+    const turns = Array.from({ length: 9 }, () => event('turn_ready', start - 1));
+    await add(
+      ...turns,
+      event('answered'),
+      event('judged'),
+      event('won'),
+      event('reaction_received'),
+      { ...event('daily_completed'), mode: 'daily' },
+    );
+    const claimed: string[] = [];
+    const consume = async (fact: GameEvent) => {
+      claimed.push(fact.kind);
+    };
+    assert.equal(await dispatchEvents(db, consume, () => start, 8, player), 5);
+    assert.deepEqual(claimed.sort(), [
+      'answered',
+      'daily_completed',
+      'judged',
+      'reaction_received',
+      'won',
+    ]);
+    assert.equal(await dispatchEvents(db, consume, () => start), 0);
+    assert.equal((await read()).items.filter((item) => item.kind === 'turn_ready').length, 9);
   },
 );
 

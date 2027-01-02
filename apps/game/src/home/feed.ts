@@ -10,6 +10,23 @@ export function updateGame(feed: HomeFeed, circleId: string, inbox: Inbox): Home
   };
 }
 
+// Keep the server's membership list, but never roll back a circle played during the read.
+export function mergeCheck(
+  latest: HomeFeed,
+  read: HomeFeed,
+  played: ReadonlySet<string>,
+): HomeFeed {
+  if (latest.profile.id !== read.profile.id) return latest;
+  return {
+    ...read,
+    games: read.games.map((game) =>
+      played.has(game.circleId)
+        ? (latest.games.find((item) => item.circleId === game.circleId) ?? game)
+        : game,
+    ),
+  };
+}
+
 export type Target = { game: HomeGame; seat: Seat };
 
 // A new prompt and an expired round are turns, but neither has replies to judge.

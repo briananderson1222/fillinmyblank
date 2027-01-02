@@ -86,6 +86,35 @@ const button = (page: Page, name: string | RegExp) => page.getByRole('button', {
 const choices = (page: Page) => page.locator('[aria-pressed]');
 const refresh = (page: Page) => button(page, 'Refresh games').click();
 
+test('practice controls work while Slab loads and stay in place when it arrives', async (t) => {
+  const { context } = await circle(t);
+  const page = await context.newPage();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/*.ttf', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto('https://game.fillinmyblank.com/', { waitUntil: 'domcontentloaded' });
+  const add = button(page, 'Add a bot');
+  await expect(add).toBeEnabled();
+  await add.click();
+  const practice = button(page, 'Practice with 5 bots');
+  await expect(practice).toBeVisible();
+  expect(await page.evaluate(() => document.fonts.check('24px Slab'))).toBe(false);
+  const before = await practice.boundingBox();
+  release();
+  const faces = await page.evaluate(async () => {
+    const loaded = await document.fonts.load('24px Slab');
+    await document.fonts.ready;
+    return loaded.map((face) => face.display);
+  });
+  expect(faces).toEqual(['swap']);
+  expect(await practice.boundingBox()).toEqual(before);
+});
+
 test('picks are reversible, sends wait for confirmation and only participants see the reveal', async (t) => {
   const { join, pauseMove } = await circle(t);
   const judge = await join('Ari');
