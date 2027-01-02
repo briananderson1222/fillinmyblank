@@ -275,6 +275,67 @@ test(
 );
 
 test(
+  'only wholly expired batches skip access and policy checks at 48 hours',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, save, add } = await fixture(t);
+    await save({ reminders: true, quietStart: 0, quietEnd: 0 });
+    const sink = new TestSink();
+    const check = t.mock.fn(all);
+    const run = () => drainActivity(db, check, sink, () => start + 2 * day);
+    await add(event('turn_ready', start - 1), event('turn_ready', start));
+    const query = t.mock.method(db, 'query');
+    assert.equal(await run(), 2);
+    assert.equal(query.mock.callCount(), 2); // claim and settle
+    assert.equal(check.mock.callCount(), 0);
+    assert.equal(sink.received.size, 0);
+    const settled = await db.query(
+      'SELECT FROM activity_outbox WHERE due IS NULL AND lease=1 AND attempts=1 AND NOT failed',
+    );
+    assert.equal(settled.rowCount, 2);
+
+    await add(event('turn_ready', start), event('turn_ready', start + 1));
+    assert.equal(await run(), 2);
+    assert.equal(check.mock.callCount(), 1);
+    const [jobs] = check.mock.calls[0].arguments;
+    assert.equal(jobs.length, 2);
+    assert.deepEqual([...sink.received.keys()], [jobs[1].key]);
+
+    // A clock correction during claim can put the job back inside the window.
+    await add(event('turn_ready', start));
+    const clock = t.mock.fn(() => start + 2 * day - 1);
+    clock.mock.mockImplementationOnce(() => start + 2 * day);
+    assert.equal(await drainActivity(db, check, sink, clock), 1);
+    assert.equal(check.mock.callCount(), 2);
+    assert.equal(sink.received.size, 2);
+  },
+);
+
+test(
+  'expired notices remain reclaimable when the claim takes a full lease',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, save, add } = await fixture(t);
+    await save({ reminders: true });
+    await add(event('turn_ready'));
+    const sink = new TestSink();
+    const check = t.mock.fn(all);
+    const now = start + 2 * day;
+    const slow = t.mock.fn(() => now + 60000);
+    slow.mock.mockImplementationOnce(() => now);
+    assert.equal(await drainActivity(db, check, sink, slow), 1);
+    const run = () => drainActivity(db, check, sink, () => now + 60000);
+    assert.deepEqual((await Promise.all([run(), run()])).sort(), [0, 1]);
+    assert.equal(check.mock.callCount(), 0);
+    assert.equal(sink.received.size, 0);
+    assert.deepEqual(
+      (await db.query('SELECT due,lease,attempts,failed FROM activity_outbox')).rows,
+      [{ due: null, lease: 2, attempts: 2, failed: false }],
+    );
+  },
+);
+
+test(
   'quiet hours cross midnight, missing and repeated hours, and zone changes',
   { skip: !connectionString },
   async (t) => {
