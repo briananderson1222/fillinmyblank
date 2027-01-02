@@ -316,6 +316,46 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
   await compact('Account & privacy');
 });
 
+test('a four-card deal keeps its stagger and stops scheduling frames once settled', async (t) => {
+  const feed = { profile, games: [game('one', 'Book club', false)] };
+  const page = await browserFixture(t, (route) => reply(route, feed));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  const frames = await page.evaluateHandle(() => {
+    const calls = { count: 0 };
+    const request = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (fn) =>
+      request((time) => {
+        calls.count++;
+        fn(time);
+      });
+    return calls;
+  });
+  await button(page, 'Play next').press('Enter');
+  const pose = (name: string) =>
+    button(page, name).evaluate((el) => {
+      if (!el.parentElement) throw new Error('Missing card frame');
+      const style = getComputedStyle(el.parentElement);
+      return [Number(style.opacity), new DOMMatrix(style.transform).m42];
+    });
+  await page.clock.runFor(96);
+  expect(await pose(card)).toEqual([
+    expect.closeTo(96 / 156.8),
+    expect.closeTo(25 - (27 * 96) / 196),
+  ]);
+  expect(await pose('puppies')).toEqual([0, 25]);
+  await page.clock.runFor(208);
+  expect(await pose(card)).toEqual([1, 0]);
+  expect((await pose('puppies'))[1]).toBeLessThan(0);
+  await page.clock.runFor(112);
+  expect(await pose('puppies')).toEqual([1, 0]);
+  const settled = await frames.evaluate((calls) => calls.count);
+  expect(settled).toBeGreaterThan(0);
+  await page.clock.runFor(96);
+  expect(await frames.evaluate((calls) => calls.count)).toBe(settled);
+});
+
 test('new table companions bounce once and settle on collapse or reduced motion', async (t) => {
   const group = game('one', 'Book club', false);
   group.inbox.seats[0].last = { winner: 'Bea', prompt, card, look: { companion: 'sunny' } };

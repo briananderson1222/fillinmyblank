@@ -251,8 +251,12 @@ export function Choice({
   );
   const lift = useLift(selected, reduce);
   const delay = Math.min(index, 6) * 0.07;
-  const deal = useEntrance(!reduce, 490);
-  const inputRange = [delay, delay + 0.4, delay + 0.58];
+  // After this card settles, every output is clamped. On web, stop scheduling
+  // frames there and rescale the stops to keep the original 490 ms deal cadence.
+  const end = delay + 0.58;
+  const finish = Platform.OS === 'web' && onPreview ? end : 1;
+  const deal = useEntrance(!reduce, 490 * finish);
+  const inputRange = [delay / finish, (delay + 0.4) / finish, end / finish];
   const translateY = deal.interpolate({
     inputRange,
     outputRange: [25, -2, 0],
@@ -267,7 +271,7 @@ export function Choice({
   const raise = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -3] });
   const scale = lift.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.975, 1.008] });
   const opacity = deal.interpolate({
-    inputRange: [delay, delay + 0.32],
+    inputRange: [delay / finish, (delay + 0.32) / finish],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
