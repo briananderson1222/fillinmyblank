@@ -8,7 +8,9 @@ Play in several private groups under one guest profile. Each group has 3–8 pla
 
 ## Try both roles
 
-Choose **Practice** from the start screen or from an existing game. Adjust the number of bots from 2 to 7 with the minus and plus controls. The default is 4. No nickname or invite is needed.
+Choose **Play now** on the welcome screen for a four-card hand with Pip as the bot judge. Choose **Practice judging** to deal the first prompt yourself. From Home, **Play now with bots** opens the saved unranked table when bot tables are enabled. Any waiting ballot there takes priority. In people mode, **Find players** goes to the lobby for explicit opt-in. Opening a link never enrolls anyone.
+
+Choose **Practice** from an existing game to use a separate score. Adjust the number of bots from 2 to 7 with the minus and plus controls. The default is 4. No nickname or invite is needed.
 
 1. On **You**, pick one of three prompts and post it. Tap any anonymous reply to preview the sentence, then crown a winner. The winner gets one star. Your next three prompts are ready immediately.
 2. Choose **Pip** or **Dot**. Tap one of four cards, change your mind if you like and send. The bot judges your answer alongside the other bots’ cards. The latest winning line stays above the new hand.

@@ -12,19 +12,19 @@ export function BotStart({
   busy,
   dealing = false,
   practice = false,
-  featured = false,
+  instant,
   reduce = true,
 }: {
   play: (botCount: number) => void;
   busy: boolean;
   dealing?: boolean;
   practice?: boolean;
-  featured?: boolean;
+  instant?: (count: number) => void;
   reduce?: boolean;
 }) {
   const [count, setCount] = useState<number>(defaultBotCount);
   const action = practice ? 'Practice' : 'Play';
-  const color = practice && !featured ? mint : ink;
+  const color = practice ? mint : ink;
 
   function step(delta: 1 | -1) {
     const add = delta > 0;
@@ -51,9 +51,33 @@ export function BotStart({
 
   return (
     <View style={{ alignItems: 'center', gap: 4 }}>
-      <Bounce key={count} reduce={reduce}>
-        <Lineup bots={cast.slice(0, count)} size={36} />
-      </Bounce>
+      {instant && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={dealing ? 'Dealing cards' : 'Play now with bots'}
+          disabled={busy}
+          onPress={() => instant(count)}
+          style={({ pressed }) => [
+            styles.play,
+            styles.primary,
+            { gap: 12, paddingVertical: 6 },
+            (pressed || busy) && styles.dim,
+          ]}
+        >
+          <Lineup bots={cast.slice(0, 2)} size={38} />
+          <View style={{ flexShrink: 1 }}>
+            <Text style={{ color: ink, fontWeight: '900', fontSize: 20 }}>
+              {dealing ? 'Dealing…' : 'Play now →'}
+            </Text>
+            <Text style={{ color: ink, fontWeight: '600' }}>Answer Pip · Bot judge</Text>
+          </View>
+        </Pressable>
+      )}
+      {!instant && (
+        <Bounce key={count} reduce={reduce}>
+          <Lineup bots={cast.slice(0, count)} size={36} />
+        </Bounce>
+      )}
       <View style={styles.row}>
         <View style={styles.stepper}>
           {step(-1)}
@@ -69,7 +93,7 @@ export function BotStart({
           onPress={() => play(count)}
           style={({ pressed }) => [
             styles.play,
-            (!practice || featured) && styles.primary,
+            !practice && styles.primary,
             pressed && !busy && { transform: [{ translateY: 2 }, { scale: 0.97 }] },
             (pressed || busy) && styles.dim,
           ]}
@@ -79,7 +103,9 @@ export function BotStart({
               ▶
             </Text>
           </SymbolIcon>
-          <Text style={[styles.label, { color }]}>{dealing ? 'Dealing…' : action}</Text>
+          <Text style={[styles.label, { color }]}>
+            {dealing && !instant ? 'Dealing…' : instant ? 'Practice judging' : action}
+          </Text>
         </Pressable>
       </View>
     </View>

@@ -2,7 +2,7 @@ import { destination } from '../apps/game/src/home/routes.ts';
 import { test, type TestContext } from 'node:test';
 import { chromium, expect, type Page } from '@playwright/test';
 import { resolve, sep } from 'node:path';
-import type { HomeFeed, Session } from '@fimb/contracts';
+import type { HomeFeed, MatchingView, Session } from '@fimb/contracts';
 import { randomBytes } from 'node:crypto';
 import { api } from '../apps/api/src/http.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
@@ -53,6 +53,47 @@ async function pilotBrowser(t: TestContext, getApp: () => ReturnType<typeof pilo
 }
 
 test(
+  'Home deals or resumes one bot hand, a direct link never deals and a ballot takes priority',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const pool = await pilotDatabase(t);
+    const app = pilot(pool, { MATCHING_PLAYERS: 'guests', MATCHING_QUEUE: 'bots' });
+    const { context, button } = await pilotBrowser(t, () => app);
+    const page = await context.newPage();
+    let starts = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/v1/matching') && r.postData()?.includes('startBots')) starts++;
+    });
+    await page.goto('https://game.fillinmyblank.com/');
+    await button(page, /Play with friends/).click();
+    await page.getByPlaceholder('Your nickname').fill('Hazel');
+    await page.getByRole('checkbox', { name: 'I agree to the community rules' }).click();
+    await button(page, /Start a game/).click();
+    const play = button(page, 'Play now with bots →');
+    await expect(play).toBeInViewport();
+    await play.click();
+    const cards = page.locator('[aria-pressed]');
+    await expect(cards).toHaveCount(4);
+    const hand = await cards.allTextContents();
+    await page.reload();
+    await expect(button(page, 'Resume bot table')).toBeVisible();
+    expect(starts).toBe(1);
+    await page.goBack();
+    await play.click();
+    await expect(cards).toHaveCount(4);
+    expect(await cards.allTextContents()).toEqual(hand);
+    await page.getByRole('tab', { name: /You,/ }).click();
+    await cards.first().click();
+    await button(page, 'Post my blank').click();
+    await expect(button(page, 'Crown a winner')).toBeVisible();
+    await page.goBack();
+    await play.click();
+    await expect(button(page, 'Crown a winner')).toBeVisible();
+    expect(starts).toBe(3);
+  },
+);
+
+test(
   'guest bot tables support both roles, resume and rematch on a narrow reduced-motion screen',
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {
@@ -100,7 +141,7 @@ test(
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {
     const pool = await pilotDatabase(t);
-    const app = pilot(pool, { MATCHING_PLAYERS: 'consenting', MATCHING_QUEUE: 'enabled' });
+    let app = pilot(pool, { MATCHING_PLAYERS: 'consenting', MATCHING_QUEUE: 'enabled' });
     const { context, button } = await pilotBrowser(t, () => app);
     async function player() {
       const session = await finish(
@@ -145,6 +186,8 @@ test(
     await page.locator('[aria-pressed]').first().click();
     await click('Post my blank');
     await expect(page.getByText(/waiting for a match/i)).toBeVisible();
+    await click('Lobby');
+    await expect(page.getByText(/separate, unranked table/)).toBeVisible();
     await click('Play bots while waiting');
     await expect(page.getByRole('tab', { name: /Pip · BOT/ })).toBeVisible();
     await expect(page.getByText(/4 bots · Unranked/)).toBeVisible();
@@ -152,15 +195,52 @@ test(
     await expect(page.getByText(/waiting for a match/i)).toBeVisible();
     await click('Resume bots while waiting');
     await expect(page.getByRole('tab', { name: /Pip · BOT/ })).toBeVisible();
-    for (let i = 0; i < 2; i++) {
+    const players = [await player(), await player()];
+    async function match(token: string, command?: object) {
       const result = await app.request('/v1/matching', {
-        method: 'POST',
-        headers: { authorization: `Bearer ${await player()}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'optIn', botFill: false }),
+        method: command ? 'POST' : 'GET',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: command && JSON.stringify(command),
       });
       expect(result.status).toBe(200);
+      return (await result.json()) as MatchingView;
     }
+    for (const token of players) await match(token, { kind: 'optIn', botFill: false });
     await click('Check quick play');
+    await expect(page.getByText(/3 human players/)).toBeVisible();
+    for (const token of players) {
+      const game = (await match(token)).games.find((g) => g.inbox.seats[0].turn.kind === 'answer');
+      if (!game) throw new Error('Expected a private hand');
+      await match(token, {
+        kind: 'move',
+        circleId: game.circleId,
+        move: { kind: 'play', seat: game.inbox.seats[0].id, index: 0 },
+      });
+    }
+    await click('Refresh match');
+    await page.locator('[aria-pressed]').first().click();
+    await click('Crown a winner');
+    await expect(button(page, 'Rematch this group')).toBeVisible();
+    await click('Lobby');
+    await expect(page.getByText(/You 0 · Player [23] 1/)).toBeVisible();
+    await click('Favorite Player 2');
+    await expect(button(page, 'Unfavorite Player 2')).toBeVisible();
+    await expect(page.getByText(/People only/)).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await click('Rematch this group');
+    await expect(button(page, 'Rematch on · Use regular queue')).toBeVisible();
+    app = pilot(pool, { MATCHING_PLAYERS: 'consenting', MATCHING_QUEUE: 'paused' });
+    await click('Refresh match');
+    await expect(page.getByText(/isn’t available for a rematch/)).toBeVisible();
+    await expect(button(page, 'Post my blank')).toHaveCount(0);
+    app = pilot(pool, { MATCHING_PLAYERS: 'consenting', MATCHING_QUEUE: 'enabled' });
+    await click('Refresh match');
+    await page.locator('[aria-pressed]').first().click();
+    const post = page.waitForRequest(
+      (r) => r.url().endsWith('/v1/matching') && r.method() === 'POST',
+    );
+    await click('Post my blank');
+    expect((await post).postDataJSON().kind).toBe('rematch');
     await expect(page.getByText(/3 human players/)).toBeVisible();
     await click('Player 2');
     await click('Report unsafe behavior');
@@ -599,13 +679,33 @@ test(
     await button(page, /Start a game/).click();
     await button(page, 'Rewards & standings').click();
     await expect(page.getByText(/Ready for your first ribbon/)).toBeVisible();
+    await expect(page.getByText(/Today · 0 of 3 done/i)).toBeVisible();
+    await expect(button(page, 'Open daily gift')).toBeVisible();
+    await expect(page.getByText('Answer three blanks')).toBeVisible();
+    await expect(page.getByText('Crown three winners')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await expect(page.getByText(/for the week at 3 points/)).toBeVisible();
+    await button(page, /View weekly cup/).click();
+    await expect(page.getByText(/Week of .*Friends top 20/)).toBeVisible();
+    await expect(page.getByText(/No scores this week yet/)).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    await button(page, 'Goals').click();
     await button(page, 'Open Daily Blank →').click();
     await page.locator('[aria-pressed]').first().click();
     await button(page, 'Lock in my pick').click();
     await expect(page.getByText(/You’re in!/)).toBeVisible();
     await button(page, 'Back to rewards').click();
     await expect(page.getByText(/Unlocked Hot Off the Press/)).toBeVisible();
+    await expect(page.getByText(/Today · 1 of 3 done/i)).toBeVisible();
+    await expect(button(page, 'Open Daily Blank →')).toHaveCount(0);
     await expect(button(page, '2 Laugh Coins, see collectibles')).toBeVisible();
+    await button(page, 'Open daily gift').click();
+    await button(page, /^Claim [1-3] Laugh Coin/).click();
+    await expect(page.getByText(/added · Next gift at/)).toHaveCount(1);
+    await button(page, 'Back to rewards').click();
+    await expect(page.getByText(/Today · 2 of 3 done/i)).toBeVisible();
+    await expect(button(page, 'Open daily gift')).toHaveCount(0);
+    await expect(button(page, 'Visit shop')).toBeVisible();
     await button(page, 'Ribbons').click();
     await page.route('**/v1/rewards/display', async (route) => {
       if (route.request().method() === 'POST') return route.abort();
