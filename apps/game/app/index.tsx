@@ -270,6 +270,25 @@ export default function Home() {
       </SafeAreaView>
     );
   }
+  // Wait for web session lookup before mounting the welcome. Once a guest is known,
+  // show the usual refresh controls even while Home is still loading.
+  if (Platform.OS === 'web' && intro && !session.initialized) {
+    return frame(
+      <>
+        {split && brand}
+        {busy && (
+          <>
+            <Text style={s.light} accessibilityLiveRegion="polite">
+              {operation === 'identity-finish'
+                ? 'Verifying your account…'
+                : 'Checking your game session…'}
+            </Text>
+            <PrivacyLink compact />
+          </>
+        )}
+      </>,
+    );
+  }
   if (session.admin && !deleting) return frame(<Admin session={session} />);
   if (guest && view && 'games' in view && !deleting) {
     return (
@@ -332,7 +351,7 @@ export default function Home() {
                     </Text>
                   </View>
                   <BotStart
-                    featured
+                    instant={(count) => void soloGame(count, () => setGame(1))}
                     reduce={reduce}
                     practice
                     play={soloGame}

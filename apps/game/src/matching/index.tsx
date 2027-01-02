@@ -1,19 +1,22 @@
 import type { MatchingCommand, MatchingView, MatchGame } from '@fimb/contracts';
 import { useState, type ReactNode } from 'react';
 import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { defaultBotCount } from '@fimb/contracts/bots';
 import { BotRoster } from './cast';
+import { Crown } from '../crown';
+import { lobbyTurns, rematchSeat } from './lobby';
 import { BotCard } from './Bots';
 export { BotSeats } from './Bots';
 import { canJudge } from '../home/feed';
 import { Button, Tool } from '../home/play';
-import { gold, ink, paper } from '../card-motion';
+import { gold, ink, mint, paper } from '../card-motion';
 
 type Props = {
   view: MatchingView;
   busy: boolean;
   send: (action: MatchingCommand) => void;
   refresh: (cursor?: string) => void;
-  open: (game: MatchGame) => void;
+  open: (game: MatchGame, rematchSeat?: string) => void;
   feedback?: string;
 };
 function Action({
@@ -78,17 +81,10 @@ function QuickOptIn({ indexed, busy, send }: { indexed: boolean } & Pick<Props, 
 
 export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Props) {
   const [code, setCode] = useState('');
-  const [showRivals, setRivals] = useState(false);
-  const priority = (game: MatchGame) =>
-    game.inbox.seats.some(canJudge)
-      ? 0
-      : game.inbox.seats.some((s) => s.turn.kind === 'answer')
-        ? 1
-        : game.waiting
-          ? 3
-          : 2;
+  const { games, next, waiting } = lobbyTurns(view);
   const { quick, party, queue, solo } = view;
   const botGame = view.games.find((g) => g.solo);
+  const resume = () => (botGame ? open(botGame) : refresh(solo?.circleId));
   const paused = view.access === 'members' && queue === 'paused';
   return (
     <View style={s.stack}>
@@ -97,146 +93,169 @@ export function MatchingLobby({ view, busy, send, refresh, open, feedback }: Pro
           {busy ? 'Updating games…' : feedback}
         </Text>
       )}
-      {view.games
-        .filter((game) => !game.solo)
-        .sort((a, b) => priority(a) - priority(b))
-        .map((game) => {
-          const seat = game.inbox.seats[0];
-          const title =
-            game.relief === 'covering'
-              ? 'Stand-in judge'
-              : game.mode === 'party'
-                ? 'Private party'
-                : seat.mine
-                  ? 'Your blank'
-                  : `${seat.owner}’s blank`;
-          const waiting =
-            game.waiting ||
-            (seat.turn.kind === 'collect' && !seat.turn.canJudge) ||
-            seat.turn.kind === 'sent';
-          return (
-            <Panel key={game.circleId} title={title}>
+      {next && <Action title="Show ready turn" primary disabled={busy} act={() => refresh(next)} />}
+      {games.map((game) => {
+        const seat = game.inbox.seats[0];
+        const repeat = rematchSeat(view, game);
+        const title =
+          game.relief === 'covering'
+            ? 'Stand-in judge'
+            : game.mode === 'party'
+              ? 'Private party'
+              : seat.mine
+                ? 'Your blank'
+                : `${seat.owner}’s blank`;
+        const ready = game.inbox.seats.some(
+          (s) => canJudge(s) || s.turn.kind === 'answer' || s.turn.kind === 'choose',
+        );
+        return (
+          <Panel key={game.circleId} title={title}>
+            {repeat ? (
+              <>
+                <Text style={s.body}>
+                  Pick a new blank for the same group you judged. We’ll check everyone’s still
+                  available when you post.
+                </Text>
+                <Action
+                  title="Rematch this group"
+                  act={() => open(game, repeat)}
+                  disabled={busy}
+                  primary
+                />
+              </>
+            ) : (
               <Text style={s.body}>
                 {game.people} {game.people === 1 ? 'person' : 'people'}
-                {game.bots.length ? ` + ${game.bots.join(', ')}` : ''}
+                {game.bots.length ? ` + ${game.bots.join(', ')} · Unranked` : ''}
               </Text>
-              <BotRoster names={game.bots} />
-              {game.relief === 'waiting' && (
-                <Text style={s.body}>A stand-in is judging this blank.</Text>
-              )}
-              {game.waiting ? (
-                <Text style={s.body}>Looking for players! We’ll hold your blank for 24 hours.</Text>
-              ) : game.mode === 'quick' && seat.prompt ? (
-                <Text style={s.body}>{seat.prompt}</Text>
-              ) : null}
-              <Action
-                title={
-                  game.mode === 'party'
+            )}
+            <BotRoster names={game.bots} />
+            {game.relief === 'waiting' && (
+              <Text style={s.body}>A stand-in is judging this blank.</Text>
+            )}
+            {game.waiting ? (
+              <Text style={s.body}>
+                {queue === 'paused' ? 'Matching is paused.' : 'Looking for players.'} Your blank can
+                wait up to 24 hours.
+              </Text>
+            ) : game.mode === 'quick' && seat.prompt ? (
+              <Text style={s.body}>{seat.prompt}</Text>
+            ) : null}
+            <Action
+              title={
+                repeat
+                  ? 'Use regular queue'
+                  : game.mode === 'party'
                     ? 'Open party'
-                    : seat.turn.kind === 'judge' ||
-                        (seat.turn.kind === 'collect' && seat.turn.canJudge)
+                    : canJudge(seat)
                       ? 'Choose a winner'
                       : seat.turn.kind === 'answer'
                         ? 'Play a card'
                         : seat.turn.kind === 'choose'
                           ? 'Pick a blank'
                           : 'View game'
-                }
-                act={() => open(game)}
-                disabled={
-                  busy ||
-                  (game.mode === 'quick' && seat.turn.kind === 'choose' && queue !== 'available')
-                }
-                primary={!waiting}
-              />
-            </Panel>
-          );
-        })}
+              }
+              act={() => open(game)}
+              disabled={
+                busy ||
+                (game.mode === 'quick' && seat.turn.kind === 'choose' && queue !== 'available')
+              }
+              primary={ready && !repeat}
+            />
+            {game === waiting && solo && (
+              <View style={s.aside}>
+                <Text style={s.body}>
+                  Your Quick Play round stays open. Bots play at a separate, unranked table.
+                </Text>
+                <Action
+                  title={solo.circleId ? 'Resume bots while waiting' : 'Play bots while waiting'}
+                  primary
+                  disabled={busy}
+                  act={
+                    solo.circleId
+                      ? resume
+                      : () => send({ kind: 'startBots', botCount: defaultBotCount })
+                  }
+                />
+              </View>
+            )}
+          </Panel>
+        );
+      })}
       {view.nextCursor && (
         <Action title="More games" act={() => refresh(view.nextCursor)} disabled={busy} />
       )}
       {view.access !== 'bots' && (
-        <>
-          <Panel title="Quick play">
-            {queue !== 'available' && (
+        <Panel title="Quick play">
+          {queue !== 'available' && (
+            <Text style={s.body}>
+              {queue === 'paused'
+                ? 'Matching is paused. You can finish existing games.'
+                : 'Quick play is closed.'}
+            </Text>
+          )}
+          {quick ? (
+            <>
               <Text style={s.body}>
-                {queue === 'paused'
-                  ? 'Matching is paused. You can finish existing games.'
-                  : 'Quick play is closed.'}
+                {quick.botFill ? 'Bot fill is on.' : 'People only.'} Opted in until{' '}
+                {new Date(quick.expiresAt).toLocaleString()}.
               </Text>
-            )}
-            {quick ? (
-              <>
-                <Text style={s.body}>
-                  {quick.botFill ? 'Bot fill is on.' : 'People only.'} Opted in until{' '}
-                  {new Date(quick.expiresAt).toLocaleString()}.
-                </Text>
-                {quick.latest && (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {quick.latest && (
+                <View style={s.result}>
+                  <View style={s.join}>
+                    <Crown width={32} />
                     {quick.botFill && <BotRoster names={[quick.latest.winner]} />}
-                    <Text style={[s.body, { flexShrink: 1 }]}>
-                      {quick.latest.winner} won!{' '}
-                      {quick.latest.prompt.replace('____', quick.latest.card)}
-                    </Text>
+                    <Text style={s.label}>{quick.latest.winner} won!</Text>
                   </View>
-                )}
-                {!!quick.rivals?.length && (
-                  <>
-                    <Tool
-                      start
-                      color="#104e55"
-                      label="Last table"
-                      expanded={showRivals}
-                      disabled={busy}
-                      act={() => setRivals(!showRivals)}
-                    />
-                    {showRivals && (
-                      <>
-                        <Text style={s.body}>
-                          Wins at shared tables. Favorite someone privately. If they pick you too,
-                          we’ll try to seat you together. Picks reset when you stop playing
-                          together.
-                        </Text>
-                        {quick.rivals.map((r) => (
-                          <View key={r.member} style={s.join}>
-                            <Text style={s.label}>
-                              You {r.wins} · {r.name} {r.losses}
-                            </Text>
-                            <Tool
-                              color="#104e55"
-                              start
-                              label={(r.favorite ? 'Unfavorite ' : 'Favorite ') + r.name}
-                              caption={r.favorite ? '★ Favorite' : '☆ Favorite'}
-                              disabled={busy}
-                              act={() =>
-                                send({ kind: 'favorite', member: r.member, value: !r.favorite })
-                              }
-                            />
-                          </View>
-                        ))}
-                      </>
-                    )}
-                  </>
-                )}
-                <Text style={s.body}>Leaving cancels your quick play rounds.</Text>
-                <Action
-                  title="Leave quick play"
-                  act={() => send({ kind: 'leave', circleId: quick.circleId })}
-                  disabled={busy}
-                />
-              </>
-            ) : queue === 'available' ? (
-              <QuickOptIn indexed={view.access === 'members'} busy={busy} send={send} />
-            ) : null}
-          </Panel>
-        </>
+                  <Text style={s.body}>
+                    {quick.latest.prompt.replace('____', quick.latest.card)}
+                  </Text>
+                </View>
+              )}
+              {!!quick.rivals?.length && (
+                <View style={s.aside}>
+                  <Text accessibilityRole="header" style={s.label}>
+                    Last table · Rivals
+                  </Text>
+                  <Text style={s.body}>
+                    Wins when you played together. Star a player privately. If they star you too,
+                    you’re more likely to meet again.
+                  </Text>
+                  {quick.rivals.map((r) => (
+                    <View key={r.member} style={[s.rival, r.favorite && s.favorite]}>
+                      <Text style={s.score}>
+                        You {r.wins} · {r.name} {r.losses}
+                      </Text>
+                      <Tool
+                        color="#104e55"
+                        label={(r.favorite ? 'Unfavorite ' : 'Favorite ') + r.name}
+                        caption={r.favorite ? '★ Saved' : '☆ Favorite'}
+                        disabled={busy}
+                        act={() => send({ kind: 'favorite', member: r.member, value: !r.favorite })}
+                      />
+                    </View>
+                  ))}
+                  <Text style={s.note}>Stars reset when you stop playing together.</Text>
+                </View>
+              )}
+              <Text style={s.body}>Leaving cancels your quick play rounds.</Text>
+              <Action
+                title="Leave quick play"
+                act={() => send({ kind: 'leave', circleId: quick.circleId })}
+                disabled={busy}
+              />
+            </>
+          ) : queue === 'available' ? (
+            <QuickOptIn indexed={view.access === 'members'} busy={busy} send={send} />
+          ) : null}
+        </Panel>
       )}
       {solo && (
         <BotCard
           solo={solo}
           busy={busy}
           start={(botCount) => send({ kind: 'startBots', botCount })}
-          resume={() => (botGame ? open(botGame) : refresh(solo.circleId))}
+          resume={resume}
         />
       )}
       {view.access !== 'bots' && (
@@ -387,7 +406,28 @@ const s = StyleSheet.create({
   },
   heading: { fontSize: 21, fontFamily: 'Slab', color: ink },
   body: { fontSize: 16, color: ink },
-  label: { fontSize: 16, fontWeight: '800', color: ink },
+  label: { fontSize: 16, fontWeight: '800', color: ink, flexShrink: 1 },
+  result: { backgroundColor: gold, padding: 10, borderRadius: 12, gap: 6 },
+  aside: { gap: 6 },
+  rival: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    columnGap: 6,
+    backgroundColor: '#ffedbd',
+    paddingHorizontal: 8,
+    borderRadius: 12,
+  },
+  favorite: { backgroundColor: mint },
+  score: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: ink,
+    paddingVertical: 6,
+    fontVariant: ['tabular-nums'],
+  },
+  note: { fontSize: 14, color: '#37505e' },
   join: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   input: {
     flexGrow: 1,

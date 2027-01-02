@@ -7,8 +7,10 @@ import type { HomeFeed } from '@fimb/contracts';
 // into a route, a URL or persisted navigation state.
 export interface HomeFeatureProps {
   feed: HomeFeed;
+  consumeInstant?: () => boolean;
   onRecap?: (ready: boolean) => void;
-  onWallet?: (view: import('@fimb/contracts').ShopView) => void;
+  onWallet?: import('../shop').ReportWallet;
+  equipDisabled?: boolean;
   portrait?: { id: import('./avatar').AvatarId; photo?: string };
   visit?: (target: 'daily' | 'rewards' | 'shop' | 'social', group?: string) => void;
   initialCircle?: string;
