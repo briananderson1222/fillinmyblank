@@ -478,3 +478,21 @@ test(
     assert.equal((await profile(a, start + day)).recent, undefined);
   },
 );
+
+test('a returning player breaks ties by event key at the 100-event cutoff', db, async (t) => {
+  const { pool, profile } = await fixture(t);
+  await pool.query(
+    `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+     VALUES ('tie-a','a',$1,$2,'friends','won',$3), ('tie-b','b',$1,$2,'friends','verdict',$3)`,
+    [a, crypto.randomUUID(), start],
+  );
+  await pool.query(
+    `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+     SELECT i::text,i::text,CASE WHEN i<=99 THEN $1 ELSE $2 END::uuid,$3,'friends','answered',$4::bigint+i
+     FROM generate_series(1,200) i`,
+    [a, b, crypto.randomUUID(), start],
+  );
+  assert.deepEqual((await profile(a, start)).recent, { wins: 1, results: 2 });
+  assert.deepEqual((await profile(a, start + day)).recent, { wins: 0, results: 1 });
+  assert.equal((await profile(c, start + day)).recent, undefined);
+});

@@ -5,7 +5,14 @@ import type { Inbox } from '@fimb/contracts';
 export function createInboxCache<T = Inbox>() {
   const client = new QueryClient({
     defaultOptions: {
-      queries: { staleTime: 15_000, gcTime: 120_000, retry: false, networkMode: 'always' },
+      queries: {
+        staleTime: 15_000,
+        gcTime: 120_000,
+        retry: false,
+        networkMode: 'always',
+        // Keep the exact snapshot published by the read or move, including its profile identity.
+        structuralSharing: false,
+      },
     },
   });
   const queryKey = ['inbox'];
@@ -16,18 +23,27 @@ export function createInboxCache<T = Inbox>() {
       active = token;
     }
   }
+  const cancel = () => client.cancelQueries({ queryKey }, { silent: true });
+  const updatedAt = () => client.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
+  // Patch without extending freshness or canceling a read that can merge other circles.
+  function patch(token: string, result: T, timestamp = updatedAt()) {
+    if (active !== token) return;
+    client.setQueryData<T>(queryKey, result, { updatedAt: timestamp });
+  }
   return {
+    cancel,
+    updatedAt,
+    patch,
     read(token: string, fetcher: () => Promise<T>, force = false) {
       activate(token);
       return client.fetchQuery({ queryKey, queryFn: fetcher, ...(force ? { staleTime: 0 } : {}) });
     },
     async accept(token: string, result: T, partial = false) {
       if (active !== token) return;
-      await client.cancelQueries({ queryKey }, { silent: true });
+      await cancel();
       if (active !== token) return;
-      // Updating one circle must not extend the freshness of all the other circles.
-      const updatedAt = partial ? (client.getQueryState(queryKey)?.dataUpdatedAt ?? 0) : undefined;
-      client.setQueryData<T>(queryKey, result, { updatedAt });
+      if (partial) patch(token, result);
+      else client.setQueryData<T>(queryKey, result);
     },
     clear() {
       active = undefined;

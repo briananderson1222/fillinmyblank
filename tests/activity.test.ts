@@ -159,7 +159,9 @@ test(
         { version: 1 },
         activityBatch([ready]),
       ]);
-      assert.equal((await tx.query('SELECT * FROM activity_outbox')).rowCount, 2);
+      assert.deepEqual((await tx.query('SELECT channel FROM activity_outbox')).rows, [
+        { channel: 'reminder' },
+      ]);
       assert.equal((await read()).items.length, 0);
       await tx.query('ROLLBACK');
     } finally {
@@ -191,6 +193,73 @@ test(
     assert.equal(feed.items[0].occurredAt, start + 25);
     leave();
     assert.deepEqual((await read()).items, [daily]);
+  },
+);
+
+test(
+  'a returning player sees the newest 20 visible events with ties broken at the 14-day boundary',
+  { skip: !connectionString },
+  async (t) => {
+    let now = start + 14 * day;
+    const { db, add, read } = await fixture(t, () => now);
+    await db.query(
+      `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+       VALUES ('a','a',$1,$2,'friends','won',$3), ('b','b',$1,$2,'friends','prompt_ready',$3)`,
+      [player, circle, start],
+    );
+    const replies = Array.from({ length: 18 }, (_, i) => event('answered', start + i + 1));
+    const peer = uid();
+    await add(
+      ...replies,
+      ...Array.from({ length: 30 }, (_, i) => ({ ...event('won', now - i), playerId: peer })),
+      { ...event('won', now), circleId: uid() },
+      { ...event('daily_completed', now), mode: 'daily' },
+      event('posted', now),
+      event('verdict', now + 2),
+    );
+    const latest = [
+      { kind: 'daily_completed', occurredAt: now },
+      ...replies.reverse().map(({ kind, occurredAt }) => ({ kind, occurredAt, circleId: circle })),
+    ];
+    const query = t.mock.method(db, 'query');
+    assert.deepEqual((await read()).items, [
+      ...latest,
+      { kind: 'turn_ready', occurredAt: start, circleId: circle },
+    ]);
+    assert.equal(query.mock.callCount(), 2); // Preferences and feed after authorization.
+    now++;
+    assert.deepEqual((await read()).items, latest);
+  },
+);
+
+test(
+  'older turns stay in the feed without crowding earned rewards out of the first claim',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, add, read } = await fixture(t);
+    const turns = Array.from({ length: 9 }, () => event('turn_ready', start - 1));
+    await add(
+      ...turns,
+      event('answered'),
+      event('judged'),
+      event('won'),
+      event('reaction_received'),
+      { ...event('daily_completed'), mode: 'daily' },
+    );
+    const claimed: string[] = [];
+    const consume = async (fact: GameEvent) => {
+      claimed.push(fact.kind);
+    };
+    assert.equal(await dispatchEvents(db, consume, () => start, 8, player), 5);
+    assert.deepEqual(claimed.sort(), [
+      'answered',
+      'daily_completed',
+      'judged',
+      'reaction_received',
+      'won',
+    ]);
+    assert.equal(await dispatchEvents(db, consume, () => start), 0);
+    assert.equal((await read()).items.filter((item) => item.kind === 'turn_ready').length, 9);
   },
 );
 

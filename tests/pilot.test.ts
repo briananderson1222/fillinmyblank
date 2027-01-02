@@ -174,6 +174,8 @@ async function journey(dispatch: Dispatch, persistent = false) {
   const solo = (await call<Session>('', 'sessions', { name: 'Solo', practice: true }, 201)).token;
   for (const path of ['rewards', 'activity', 'daily', 'shop'])
     await call(solo, path, undefined, 401);
+  await call(owner, 'activity/visit', {}, 204);
+  await call(solo, 'activity/visit', {}, 403);
   await call(solo, 'rewards/display', { kind: 'dismiss', xp: 10 }, 401);
   await call(solo, 'rewards/rankings/friends', undefined, 401);
   await call(solo, history, undefined, 404);
