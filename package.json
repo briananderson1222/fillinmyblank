@@ -36,11 +36,11 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
-    "@types/node": "^24.19.5",
+    "@types/node": "^26.6.12",
     "miniflare": "^5.20261217.1",
     "prettier": "^3.10.3",
     "tsx": "^4.23.18",
-    "typescript": "~6.0.3"
+    "typescript": "~7.1.2"
   },
   "overrides": {
     "@expo/fingerprint": {
