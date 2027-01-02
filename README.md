@@ -8,7 +8,7 @@ Play in several private groups under one guest profile. Each group has 3–8 pla
 
 ## Try both roles
 
-Choose **Play now** on the welcome screen for a four-card hand with Pip as the bot judge. Choose **Practice judging** to deal the first prompt yourself. From Home, **Play now with bots** opens the saved unranked table when bot tables are enabled. Any waiting ballot there takes priority. In people mode, **Find players** goes to the lobby for explicit opt-in. Opening a link never enrolls anyone.
+Choose **Play now** on the welcome screen for a four-card hand with Pip as the bot judge. Choose **Judge first** to deal the first prompt yourself. From Home, **Play now with bots** opens the saved unranked table when bot tables are enabled. Any waiting ballot there takes priority. In people mode, **Find players** goes to the lobby for explicit opt-in. Opening a link never enrolls anyone.
 
 Choose **Practice** from an existing game to use a separate score. Adjust the number of bots from 2 to 7 with the minus and plus controls. The default is 4. No nickname or invite is needed.
 

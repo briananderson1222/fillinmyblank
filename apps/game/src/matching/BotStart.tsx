@@ -60,11 +60,13 @@ export function BotStart({
           style={({ pressed }) => [
             styles.play,
             styles.primary,
-            { gap: 12, paddingVertical: 6 },
+            { gap: 6, paddingVertical: 6, flexWrap: 'wrap' },
             (pressed || busy) && styles.dim,
           ]}
         >
-          <Lineup bots={cast.slice(0, 2)} size={38} />
+          <Bounce key={count} reduce={reduce}>
+            <Lineup bots={cast.slice(0, count)} size={count > 4 ? 29 : 36} />
+          </Bounce>
           <View style={{ flexShrink: 1 }}>
             <Text style={{ color: ink, fontWeight: '900', fontSize: 20 }}>
               {dealing ? 'Dealing…' : 'Play now →'}
@@ -104,7 +106,7 @@ export function BotStart({
             </Text>
           </SymbolIcon>
           <Text style={[styles.label, { color }]}>
-            {dealing && !instant ? 'Dealing…' : instant ? 'Practice judging' : action}
+            {dealing && !instant ? 'Dealing…' : instant ? 'Judge first' : action}
           </Text>
         </Pressable>
       </View>
