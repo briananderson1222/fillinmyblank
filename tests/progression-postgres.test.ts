@@ -274,6 +274,28 @@ test('the anonymous top twenty uses stable IDs to break ties at the cutoff', db,
   assert.ok(outside.entries.every((row) => row.rank === 1 && !row.mine));
 });
 
+test('named boards skip practice players before breaking a tie at twenty', db, async (t) => {
+  const rewards = await fixture(t);
+  await rewards.pool.query(
+    "INSERT INTO friendships SELECT $1,id,$1,'friends' FROM unnest($2::uuid[]) id",
+    [a, ranked],
+  );
+  // Wins also count for the weekly race on this date.
+  for (const playerId of [a, ...ranked]) await rewards.consume(fact('won', { playerId }));
+  await rewards.pool.query('UPDATE players SET practice=true WHERE id=$1', [ranked[0]]);
+  await rewards.pool.query("UPDATE players SET name='Renamed' WHERE id=$1", [ranked[19]]);
+  const query = t.mock.method(rewards.pool, 'query');
+  for (const board of ['friends', 'weekly'] as const) {
+    query.mock.resetCalls();
+    const { entries } = await rewards.rankings(a, start, board);
+    assert.equal(query.mock.callCount(), 1);
+    assert.equal(entries.length, 20);
+    assert.ok(entries.every((entry) => entry.rank === 1));
+    assert.equal(entries[0].mine, true);
+    assert.equal(entries[19].name, 'Renamed');
+  }
+});
+
 test(
   'only accepted friends see scored rounds, across groups and in either direction',
   db,
