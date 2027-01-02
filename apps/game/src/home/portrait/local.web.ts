@@ -9,31 +9,37 @@ export function write(value?: string) {
   else sessionStorage.removeItem(slot);
 }
 
-async function workingBitmap(original: ImageBitmap) {
-  // A second resample costs more than it saves on small photos.
-  if (original.width * original.height <= 4_000_000) return original;
-  // At maximum zoom square() uses a third of the shorter side.
-  const scale = (3 * edge) / Math.min(original.width, original.height);
-  if (scale >= 1) return original;
-  const resizeWidth = Math.round(original.width * scale);
-  const resizeHeight = Math.round(original.height * scale);
-  let resized: ImageBitmap;
+async function workingBitmap(file: File, original: ImageBitmap) {
+  if (file.type !== 'image/jpeg' || typeof ImageDecoder !== 'function') return original;
+  const { width, height } = original;
+  if (width * height <= 4_000_000) return original;
+  // Request JPEG scaling in eighths, rounding up to keep 192px even at 3× zoom.
+  const scale = Math.ceil((3 * edge * 8) / Math.min(width, height)) / 8;
+  if (scale > 0.5) return original;
+  const desiredWidth = Math.ceil(width * scale);
+  const desiredHeight = Math.ceil(height * scale);
+  // Decode a smaller JPEG directly. Resampling the full bitmap can leave a large mipmap cache.
+  let decoder: ImageDecoder | undefined;
+  let frame: VideoFrame | undefined;
   try {
-    resized = await createImageBitmap(original, {
-      resizeWidth,
-      resizeHeight,
-      resizeQuality: 'high',
+    decoder = new ImageDecoder({
+      data: file.stream(),
+      type: file.type,
+      desiredWidth,
+      desiredHeight,
     });
+    frame = (await decoder.decode()).image;
+    if (frame.displayWidth !== desiredWidth || frame.displayHeight !== desiredHeight)
+      return original;
+    const resized = await createImageBitmap(frame);
+    original.close();
+    return resized;
   } catch {
     return original;
+  } finally {
+    frame?.close();
+    decoder?.close();
   }
-  // Some browsers accept the options but ignore them.
-  if (resized.width !== resizeWidth || resized.height !== resizeHeight) {
-    resized.close();
-    return original;
-  }
-  original.close();
-  return resized;
 }
 
 export async function pick(): Promise<Picture | undefined> {
@@ -52,7 +58,7 @@ export async function pick(): Promise<Picture | undefined> {
   const original = await createImageBitmap(file);
   // Keep the oriented source coordinates for every pan, zoom and edge clamp.
   const { width, height } = original;
-  const image = await workingBitmap(original);
+  const image = await workingBitmap(file, original);
   const scaleX = image.width / width;
   const scaleY = image.height / height;
   return {

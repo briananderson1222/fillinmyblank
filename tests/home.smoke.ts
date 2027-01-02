@@ -1205,34 +1205,52 @@ test('web crops keep the rotated photo framing and release every bitmap on cance
         return red > blue ? 'red' : 'blue';
       });
     });
-  const decoder = await page.evaluateHandle(() => window.createImageBitmap);
-  for (const mode of ['resize', 'ignore', 'reject']) {
-    const bitmaps = await page.evaluateHandle(
-      ({ decoder, mode }) => {
+  const native = await page.evaluateHandle(() => ({ createImageBitmap, ImageDecoder }));
+  for (const mode of ['resize', 'ignore', 'reject', 'unsupported']) {
+    const resources = await page.evaluateHandle(
+      ({ native, mode }) => {
         const images: ImageBitmap[] = [];
-        window.createImageBitmap = new Proxy(decoder, {
+        const frames: VideoFrame[] = [];
+        window.createImageBitmap = new Proxy(native.createImageBitmap, {
           async apply(target, receiver, args) {
-            if (args[0] instanceof ImageBitmap) {
-              if (mode === 'reject') throw new Error('Resize unsupported');
-              if (mode === 'ignore') args.length = 1;
-            }
             const image = await Reflect.apply(target, receiver, args);
             images.push(image);
             return image;
           },
         });
-        return images;
+        if (mode === 'unsupported') Reflect.deleteProperty(window, 'ImageDecoder');
+        else
+          window.ImageDecoder = class extends native.ImageDecoder {
+            constructor(options: ImageDecoderInit) {
+              if (mode === 'ignore') {
+                delete options.desiredWidth;
+                delete options.desiredHeight;
+              }
+              super(options);
+            }
+            async decode() {
+              if (mode === 'reject') throw new Error('Resize failed');
+              const result = await super.decode();
+              frames.push(result.image);
+              return result;
+            }
+          };
+        return { images, frames };
       },
-      { decoder, mode },
+      { native, mode },
     );
     const chooser = page.waitForEvent('filechooser');
     await button(page, 'Choose photo').click();
     await (await chooser).setFiles({ name: 'rotated.jpg', mimeType: 'image/jpeg', buffer });
     await expect(crop).toBeVisible();
     const live = () =>
-      bitmaps.evaluate((images) => images.filter((b) => b.width).map((b) => [b.width, b.height]));
-    expect(await bitmaps.evaluate((images) => images.length)).toBe(mode === 'reject' ? 1 : 2);
-    expect(await live()).toEqual(mode === 'resize' ? [[576, 1152]] : [[1800, 3601]]);
+      resources.evaluate(({ images }) =>
+        images.filter((b) => b.width).map((b) => [b.width, b.height]),
+      );
+    expect(
+      await resources.evaluate(({ frames }) => frames.map((frame) => frame.displayWidth)),
+    ).toEqual(mode === 'resize' || mode === 'ignore' ? [0] : []);
+    expect(await live()).toEqual(mode === 'resize' ? [[675, 1351]] : [[1800, 3601]]);
     expect(await colors()).toEqual(['blue', 'red']);
     const zoom = button(page, 'Zoom in');
     for (let i = 0; i < 4; i++) await zoom.click();
