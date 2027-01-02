@@ -188,11 +188,41 @@ export function postgres(pool: Pool, countQuery?: () => void, record?: RecordEve
   }
   return {
     async enter(entry, clock) {
+      const { guest, session, offer, friends } = entry;
+      const newcomer = guest
+        ? { id: random.id(), name: guest.name, requests: true, practice: !!guest.practice }
+        : undefined;
+      // A new guest starting alone has no existing members, grants or offers to lock.
+      if (newcomer && !entry.invite && !offer && !friends) {
+        const now = clock();
+        const row = admit(newGroup(entry, now), entry, newcomer, now);
+        // Both IDs are known. Postgres checks foreign keys at the end of the statement.
+        await query(
+          pool,
+          `WITH game AS (
+            INSERT INTO circles(id,title,state,invite,expires) VALUES ($1,$2,$3,$4,$5)
+          ), profile AS (
+            INSERT INTO players(id,name,practice) VALUES ($6,$7,$8)
+          ), login AS (
+            INSERT INTO sessions(digest,player,home) VALUES ($9,$6,$1)
+          )
+          INSERT INTO memberships(player,circle) VALUES ($6,$1)`,
+          [
+            row.id,
+            row.title,
+            row.circle,
+            row.invite,
+            row.expires,
+            newcomer.id,
+            newcomer.name,
+            newcomer.practice,
+            session,
+          ],
+        );
+        return info(row, newcomer.id, now);
+      }
       return transaction(async (tx) => {
-        const { guest, session, offer, friends } = entry;
-        const player = guest
-          ? { id: random.id(), name: guest.name, requests: true, practice: !!guest.practice }
-          : await actor(tx, session, true);
+        const player = newcomer ?? (await actor(tx, session, true));
         // The actor lock serializes removal and blocks. A sender can still
         // replace an offer, so require successful consumption before commit.
         let invite = entry.invite;
