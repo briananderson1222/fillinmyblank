@@ -43,4 +43,5 @@ export interface ShopView {
   products: string[];
   packs: { id: string; name: string }[];
 }
+export type ShopProducts = Pick<ShopView, 'products'>;
 export type GroupPacks = Pick<ShopView, 'packs'>;
