@@ -180,6 +180,64 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
   await compact('Account & privacy');
 });
 
+test('new table companions bounce once and settle on collapse or reduced motion', async (t) => {
+  const group = game('one', 'Book club', false);
+  group.inbox.seats[0].last = { winner: 'Bea', prompt, card, look: { companion: 'sunny' } };
+  group.inbox.seats[1].last = {
+    winner: 'Cal',
+    prompt,
+    card,
+    look: { companion: 'miso', frame: 'eclipse' },
+  };
+  const page = await browserFixture(t, (route) => reply(route, { profile, games: [group] }));
+  const show = button(page, /Show all 2 wins/);
+  const miso = button(page, /Cal won/);
+  const sunny = button(page, /Bea won/);
+  await expect(show).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  async function expand() {
+    await show.click();
+    return miso.evaluateHandle((row) => {
+      const [entry] = row.getAnimations({ subtree: true });
+      const target = (entry.effect as KeyframeEffect).target;
+      if (!target) throw new Error('Missing companion');
+      entry.pause();
+      return { entry, target };
+    });
+  }
+  const first = await expand();
+  expect(await sunny.evaluate((row) => row.getAnimations({ subtree: true }).length)).toBe(0);
+  const poses = await first.evaluate(({ entry, target }) => {
+    return [0, 0.16, 0.32, 0.58, 0.84].map((offset) => {
+      entry.currentTime = 480 * offset;
+      const m = new DOMMatrix(getComputedStyle(target).transform);
+      return [
+        m.m42,
+        Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI),
+        Math.round(Math.hypot(m.b, m.a) * 100),
+      ];
+    });
+  });
+  expect(poses).toEqual([
+    [0, 0, 64],
+    [-3.5, 6, 64],
+    [-7, 12, 64],
+    [1, -6, 64],
+    [-3, 3, 64],
+  ]);
+  await button(page, /Show fewer wins/).click();
+  expect(await first.evaluate(({ entry }) => entry.playState)).toBe('idle');
+  const next = await expand();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(() => next.evaluate(({ entry }) => entry.playState)).toBe('idle');
+  expect(await next.evaluate(({ target }) => getComputedStyle(target).transform)).toBe(
+    'matrix(0.64, 0, 0, 0.64, 0, 0)',
+  );
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(button(page, /Show fewer wins/)).toBeVisible();
+  expect(await miso.evaluate((row) => row.getAnimations({ subtree: true }).length)).toBe(0);
+});
+
 test('keyboard replay replaces the whole winning line and settles on reduced motion', async (t) => {
   const group = game('one', 'Book club', false);
   const seat = group.inbox.seats[1];
@@ -202,13 +260,13 @@ test('keyboard replay replaces the whole winning line and settles on reduced mot
     const animations = el.getAnimations({ subtree: true });
     for (const a of animations) {
       a.pause();
-      a.currentTime = 1220 * 0.56;
+      a.currentTime = Number(a.effect?.getTiming().duration) * 0.56;
     }
     return animations;
   });
   expect(
     await first.evaluate((animations) => animations.map((a) => a.effect?.getTiming().duration)),
-  ).toEqual(Array(13).fill(1220));
+  ).toEqual([480, ...Array(13).fill(1220)]); // companion, then the reveal
   const burst = line.locator('[aria-hidden="true"]').filter({ hasText: '❄' });
   await expect(burst).toHaveCount(11); // ten flying marks and the static badge
   await expect(burst.first()).toHaveCSS('opacity', '1');
@@ -222,7 +280,7 @@ test('keyboard replay replaces the whole winning line and settles on reduced mot
   await expect(replay).toBeFocused();
   await expect
     .poll(() => line.evaluate((el) => el.getAnimations({ subtree: true }).length))
-    .toBe(13);
+    .toBe(14);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(replay).toHaveCount(0);
   await expect(burst).toHaveCount(1);
