@@ -4,7 +4,7 @@ import { UsageNotice } from '../UsageNotice';
 import { actionTarget } from '../action-target';
 import { QuickPlayLink, SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   AppState,
@@ -416,29 +416,48 @@ export function Dashboard({
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   // One bounded refresh schedule per visit. A new reply must not restart the timers.
-  const { autoRefresh, cancelAutomatic } = session;
+  const { autoRefresh, cancelAutomatic, offlineCheck } = session;
   const collecting = waiting.some(
     ({ game, seat }) => game.mode === 'friends' && seat.mine && seat.turn.kind === 'collect',
   );
   const watching =
-    place === 'home' && collecting && !session.error
+    place === 'home' && collecting
       ? 'home'
       : game?.mode === 'friends' &&
           !invites &&
           !safety &&
-          !session.error &&
           (seat?.turn.kind === 'collect' || seat?.turn.kind === 'sent')
         ? key
         : undefined;
+  // An alert pauses the schedule. Clearing it does not begin a new visit.
+  const attempts = useRef(0);
   useEffect(() => {
-    if (!watching) return;
-    const timers = [5000, 15000, 35000].map((delay) =>
-      setTimeout(() => {
-        if (AppState.currentState === 'active') void autoRefresh(true);
-      }, delay),
-    );
+    if (watching) attempts.current = 0;
+  }, [watching]);
+  useEffect(() => {
+    const delays = [5000, 15000, 35000];
+    const remaining = delays.length - attempts.current;
+    if (!watching || !remaining) return;
+    const check = () => {
+      if (AppState.currentState !== 'active') return;
+      attempts.current++;
+      void autoRefresh(true);
+    };
+    if (session.error) {
+      if (!offlineCheck || !attempts.current) return;
+      // The browser can reconnect between the failed request and this effect.
+      if (navigator.onLine) return check();
+      const online = (event: Event) => {
+        if (!event.isTrusted || !navigator.onLine) return;
+        window.removeEventListener('online', online);
+        check();
+      };
+      window.addEventListener('online', online);
+      return () => window.removeEventListener('online', online);
+    }
+    const timers = delays.slice(0, remaining).map((delay) => setTimeout(check, delay));
     return () => timers.forEach(clearTimeout);
-  }, [watching, autoRefresh]);
+  }, [watching, autoRefresh, session.error, offlineCheck]);
   // The page-wide check stays useful while moving between hands.
   const playing = place === 'home' || (!!seat && !safety && !invites);
   useEffect(() => {
@@ -457,8 +476,8 @@ export function Dashboard({
     profile: HomeFeed['profile'];
     wallet: HomeFeed['wallet'];
   }>();
-  const onWallet = useCallback(
-    (shop: import('@fimb/contracts').ShopView) => {
+  const onWallet = useCallback<import('../shop').ReportWallet>(
+    (shop, command) => {
       markOverride(feed.profile);
       setSnapshot({
         profile: feed.profile,
@@ -469,8 +488,19 @@ export function Dashboard({
           pieces: shop.owned,
         },
       });
+      if (command?.kind !== 'equip') return;
+      // A private pin appears only in Rewards. Recheck the account and cache age,
+      // but force a read for shared styles or any disagreement with Home.
+      const pin =
+        command.itemId === null
+          ? command.slot === 'equipped'
+          : shop.badges.some((badge) => badge.id === command.itemId && !badge.slot);
+      const unchanged =
+        shop.avatar === (feed.profile.companion ?? null) &&
+        shop.cardBack === (feed.profile.frame ?? null);
+      void refresh(!(pin && shop.equipped === command.itemId && unchanged), 'equip');
     },
-    [feed.profile, markOverride],
+    [feed.profile, markOverride, refresh],
   );
   const wallet = snapshot?.profile === feed.profile ? snapshot.wallet : feed.wallet;
   const tabs = feed.pilot ? (['daily', 'rewards', 'shop'] as const) : (['social'] as const);
@@ -620,6 +650,7 @@ export function Dashboard({
       {Screen && !needsLink && (
         <Screen
           onWallet={onWallet}
+          equipDisabled={busy}
           onRecap={onRecap}
           initialCircle={historyGroup}
           visit={navigate}

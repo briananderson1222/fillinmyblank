@@ -4,6 +4,8 @@
   "webAssets": 250000,
   "iosBytecode": 2750000,
   "androidBytecode": 2750000,
+  "visitDatabaseBytes": 9216,
+  "visitQueries": 2,
   "homePageBytes": 24576,
   "rewardProfileBytes": 3072,
   "rewardProfileQueries": 1,
