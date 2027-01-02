@@ -8,6 +8,7 @@ import {
   inbox,
   join,
   type Random,
+  roundDeadline,
   RuleError,
 } from '../index.ts';
 
@@ -60,6 +61,19 @@ export function emptyMatching(): MatchingState {
 const owner = (room: Room) => room.circle.players[0].id;
 const contains = (room: Room, id: string) => room.circle.players.some((p) => p.id === id);
 const unavailable = () => new RuleError('Game unavailable. Refresh your games.');
+
+const pendingDeadline = (since: number) => since + day;
+
+// A storage hint only. Eligibility, dealing and stand-ins still depend on the
+// full roster, and match() always decides which changes to make.
+export function quickCleanupAt(q: Ticket) {
+  if (q.pending) return pendingDeadline(q.pending.since);
+  const seat = q.circle.seats[0];
+  const start = seat.ballotAt ?? seat.postedAt;
+  if (start === undefined) return q.reliefUntil;
+  const deadline = roundDeadline(start);
+  return Math.min(q.reliefUntil ?? deadline, deadline);
+}
 
 function relief(q: Ticket) {
   return q.reliefUntil ? q.circle.players.at(-1)?.id : undefined;
@@ -199,7 +213,7 @@ export function match(
       const humans = q.circle.players.filter((p) => !q.bots.includes(p.id)).map((p) => p.id);
       if (
         humans.some((id, i) => !ticket(id) || !compatible(id, humans.slice(0, i))) ||
-        (q.pending && q.pending.since + day <= now) ||
+        (q.pending && pendingDeadline(q.pending.since) <= now) ||
         inbox(q.circle, owner(q), '', now).seats[0].turn.kind === 'expired'
       )
         cancel(q, random);

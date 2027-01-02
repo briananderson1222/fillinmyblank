@@ -9,6 +9,21 @@ import { hash, json, secret, sessionDigest, social } from './social/router.ts';
 import { SocialError, view } from './social/model.ts';
 import { turn } from './social/turn.ts';
 
+export function publicApi(local: boolean, webOrigin?: string, App = Hono) {
+  const app = new App();
+  app.use(
+    '*',
+    cors({
+      maxAge: 600,
+      origin: local
+        ? ['http://localhost:8081', 'http://127.0.0.1:8081', ...(webOrigin ? [webOrigin] : [])]
+        : [webOrigin ?? 'https://game.fillinmyblank.com'],
+    }),
+  );
+  app.get('/health', (c) => c.json({ ok: true }));
+  return app;
+}
+
 export function api(
   store?: Store,
   local = false,
@@ -16,17 +31,9 @@ export function api(
   invited?: readonly string[],
   webOrigin?: string,
   botsOnly = false,
+  App?: typeof Hono,
 ) {
-  const app = new Hono();
-  app.use(
-    '*',
-    cors({
-      origin: local
-        ? ['http://localhost:8081', 'http://127.0.0.1:8081', ...(webOrigin ? [webOrigin] : [])]
-        : [webOrigin ?? 'https://game.fillinmyblank.com'],
-    }),
-  );
-  app.get('/health', (c) => c.json({ ok: true }));
+  const app = publicApi(local, webOrigin, App);
   app.use('/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (!store)

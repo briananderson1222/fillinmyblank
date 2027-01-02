@@ -59,6 +59,7 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
     ['two', { playerId: b }],
     ['solo', { playerId: practice, practice: true }],
     ['robot', { playerId: bot, automated: true }],
+    ['inactive', { playerId: crypto.randomUUID() }],
   ]);
   const app = new Hono().route(
     '/v1',
@@ -79,11 +80,15 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
     return (await response.json()) as ShopView;
   }
   assert.equal((await send('unknown')).status, 401);
+  const products = (token = 'one') => send(token, undefined, '?view=products');
+  assert.equal((await products('unknown')).status, 401);
+  assert.equal((await products('inactive')).status, 403);
   for (const [token, player] of [
     ['solo', practice],
     ['robot', bot],
   ]) {
     assert.equal((await send(token)).status, 403);
+    assert.equal((await products(token)).status, 403);
     await assert.rejects(service.award(player, 10, 'practice'), /Set up a profile to use the shop/);
     assert.equal((await store.wallet(player)).balance, 0);
   }
@@ -177,6 +182,12 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
   }
   const proof = provider.issue(receipt);
   const reconcile = (p: unknown, expected?: string) => service.reconcile(provider, p, expected);
+  const souvenir = { ...receipt, transactionId: `frame-${a}`, product: 'souvenir' };
+  await reconcile(provider.issue(souvenir));
+  assert.deepEqual(await (await products()).json(), { products: ['souvenir'] });
+  assert.deepEqual(await (await products('two')).json(), { products: [] });
+  await reconcile(provider.issue({ ...souvenir, refunded: true }));
+  assert.deepEqual(await (await products()).json(), { products: [] });
   await assert.rejects(reconcile(receipt), /Invalid purchase/);
   await assert.rejects(reconcile(proof, b), /Invalid purchase/);
   for (const product of ['club', 'winter-pass', 'fake'])
@@ -219,6 +230,7 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
     /Conflicting/,
   );
   now = 1050;
+  assert.deepEqual(await (await products()).json(), { products: ['winter-pass'] });
   assert.equal((await view()).packs.length, 1);
   await reconcile(
     provider.issue({ ...subscription, transactionId: `renew-${a}`, expiresAt: 1200 }),
@@ -227,6 +239,7 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
   now = 1100;
   assert.equal((await view()).packs.length, 2);
   now = 1200;
+  assert.deepEqual(await (await products()).json(), { products: [] });
   assert.deepEqual(await view(), result);
   assert.deepEqual(await (await group()).json(), { packs: [] });
   // Parallel credits must survive a concurrent debit, without replacing the newer balance.
@@ -298,6 +311,7 @@ async function exercise(store: ShopStore, pool?: ReturnType<typeof connect>) {
     Array(7).fill(false),
   );
   sessions.delete('one');
+  assert.equal((await products()).status, 401);
   assert.equal((await send('one', equip)).status, 401);
   return { player: a, result };
 }

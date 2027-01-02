@@ -27,11 +27,14 @@ const snapshot = `
        FROM progression_runs WHERE player_id=$1 AND first_day <= $3
        ORDER BY first_day DESC LIMIT 1) AS previous`;
 
+// On PostgreSQL 17, equality lets the planner drop player from ORDER BY and
+// scan activity_retention past every newer event. Singleton ANY keeps the
+// full activity_player_recent ordering for the limited scan.
 const profile = `
   SELECT p.totals, p.featured, p.seen, ${snapshot},
   (SELECT json_build_object('wins',count(*) FILTER (WHERE kind='won'),'results',count(*))
-   FROM (SELECT kind,mode FROM activity_events WHERE player=$1::text::uuid AND happened<=$4
-     ORDER BY happened DESC,event_key DESC LIMIT 100) latest
+   FROM (SELECT kind,mode FROM activity_events WHERE player=ANY(ARRAY[$1::text::uuid]) AND happened<=$4
+     ORDER BY player,happened DESC,event_key DESC LIMIT 100) latest
    WHERE mode='friends' AND kind IN ('won','verdict')) AS recent
   FROM (VALUES ($1::text)) AS viewer(id)
   LEFT JOIN progression_profiles p ON p.player_id=viewer.id`;
@@ -70,26 +73,32 @@ const persist = `
   )
   SELECT player_id FROM receipt`;
 
-// One snapshot for both directions of accepted friendships and their live
-// names. Never reuse the anonymous aggregate: older seasons include Daily XP.
-const peers = `
+// Aggregate scores before looking up live names. When PostgreSQL overestimates
+// accepted friendships, the inner order lets it probe players in rank order
+// instead of hashing everyone. Exclude practice players before the cutoff.
+function namedBoard(scores: string) {
+  return `
   WITH peers(id) AS (
     SELECT $2::uuid
     UNION ALL SELECT high_id FROM friendships WHERE low_id=$2 AND status='friends'
     UNION ALL SELECT low_id FROM friendships WHERE high_id=$2 AND status='friends'
-  )`;
-const weekBoard = `${peers}
-  SELECT p.id::text AS player_id,p.name,sum((d.value->>$3::text)::int)::int AS score
-  FROM peers JOIN players p ON p.id=peers.id AND NOT p.practice
-  JOIN progression_weeks w ON w.player_id=p.id::text AND w.week_start=$1
-  CROSS JOIN LATERAL jsonb_each(w.days) d
-  WHERE (d.value->>$3::text)::int>0
-  GROUP BY p.id ORDER BY score DESC,p.id LIMIT 20`;
-const friendsBoard = `${peers}
-  SELECT p.id::text AS player_id,p.name,sum(s.score)::int AS score
-  FROM peers JOIN players p ON p.id=peers.id AND NOT p.practice
-  JOIN progression_scores s ON s.player_id=p.id::text AND s.season=$1 AND s.scope <> ''
-  GROUP BY p.id ORDER BY score DESC,p.id LIMIT 20`;
+  ), ranked AS (${scores}
+    GROUP BY peers.id ORDER BY score DESC,peers.id
+  )
+  SELECT ranked.id::text AS player_id,p.name,ranked.score
+  FROM ranked JOIN players p ON p.id=ranked.id AND NOT p.practice
+  ORDER BY ranked.score DESC,ranked.id LIMIT 20`;
+}
+
+const weekBoard = namedBoard(`
+    SELECT peers.id,sum((d.value->>$3::text)::int)::int AS score
+    FROM peers JOIN progression_weeks w ON w.player_id=peers.id::text AND w.week_start=$1
+    CROSS JOIN LATERAL jsonb_each(w.days) d
+    WHERE (d.value->>$3::text)::int>0`);
+// Never reuse the anonymous aggregate: older seasons include Daily XP.
+const friendsBoard = namedBoard(`
+    SELECT peers.id,sum(s.score)::int AS score
+    FROM peers JOIN progression_scores s ON s.player_id=peers.id::text AND s.season=$1 AND s.scope <> ''`);
 
 export function progression(
   pool: Pool,

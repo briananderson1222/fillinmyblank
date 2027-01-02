@@ -1,4 +1,4 @@
-import type { GroupPacks, ShopCommand, ShopView } from '@fimb/contracts';
+import type { GroupPacks, ShopCommand, ShopProducts, ShopView } from '@fimb/contracts';
 import { rewardPeriod } from '@fimb/engine';
 import { giftAt, giftSource } from './gifts.ts';
 import { accessiblePacks, badges, products } from './catalog.ts';
@@ -90,6 +90,11 @@ export function shopService(store: ShopStore, access: ShopAccess, clock = Date.n
         throw new ShopError('Invalid reward', 400);
       await requirePlayer(playerId);
       await store.award(playerId, amount, sourceId);
+    },
+
+    async products(playerId: string): Promise<ShopProducts> {
+      await requirePlayer(playerId);
+      return { products: await store.activeProducts([playerId], clock()) };
     },
 
     async shop(playerId: string, command?: ShopCommand) {

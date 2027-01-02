@@ -15,6 +15,8 @@ import type { Result } from '@fimb/contracts';
 import { usePreferences } from './feedback/preferences';
 import { BotFace, type Bot } from './matching/cast';
 import { CardFace, Crown } from './crown';
+import { useBrowserReveal } from './browser-reveal';
+import * as timeline from './reveal-timeline';
 
 export const ink = '#142736',
   mint = '#63ebc1',
@@ -46,8 +48,11 @@ export function useReducedMotion() {
 // A new pick or replay mounts at zero. Disabling motion settles it immediately.
 export function useEntrance(enabled: boolean, duration: number) {
   const [progress] = useState(() => new Animated.Value(enabled ? 0 : 1));
+  const settled = useRef(!enabled);
   useEffect(() => {
+    if (settled.current) return;
     if (!enabled) {
+      settled.current = true;
       progress.setValue(1);
       return;
     }
@@ -57,7 +62,10 @@ export function useEntrance(enabled: boolean, duration: number) {
       easing: Easing.linear,
       useNativeDriver: Platform.OS !== 'web',
     });
-    animation.start();
+    animation.start(({ finished }) => {
+      // Cleanup can interrupt an entrance before Strict Mode restarts the effect.
+      if (finished) settled.current = true;
+    });
     return () => animation.stop();
   }, [enabled, duration, progress]);
   return progress;
@@ -243,8 +251,12 @@ export function Choice({
   );
   const lift = useLift(selected, reduce);
   const delay = Math.min(index, 6) * 0.07;
-  const deal = useEntrance(!reduce, 490);
-  const inputRange = [delay, delay + 0.4, delay + 0.58];
+  // After this card settles, every output is clamped. On web, stop scheduling
+  // frames there and rescale the stops to keep the original 490 ms deal cadence.
+  const end = delay + 0.58;
+  const finish = Platform.OS === 'web' && onPreview ? end : 1;
+  const deal = useEntrance(!reduce, 490 * finish);
+  const inputRange = [delay / finish, (delay + 0.4) / finish, end / finish];
   const translateY = deal.interpolate({
     inputRange,
     outputRange: [25, -2, 0],
@@ -259,7 +271,7 @@ export function Choice({
   const raise = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -3] });
   const scale = lift.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.975, 1.008] });
   const opacity = deal.interpolate({
-    inputRange: [delay, delay + 0.32],
+    inputRange: [delay / finish, (delay + 0.32) / finish],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
@@ -355,35 +367,23 @@ type RevealProps = {
 };
 
 function Reveal({ look, burst, result, reduce, stars, bot, remark }: RevealProps) {
-  const progress = useEntrance(!reduce, 1220);
-  const inputRange = [0, 0.19, 0.36, 0.52, 0.66, 1];
-  const translateY = progress.interpolate({ inputRange, outputRange: [0, 7, -18, 3, -2, 0] });
-  const rotate = progress.interpolate({
-    inputRange,
-    outputRange: ['-6deg', '-14deg', '12deg', '-6deg', '3deg', '0deg'],
-  });
-  const scale = progress.interpolate({
-    inputRange,
-    outputRange: [0.85, 0.76, 1.16, 0.95, 1.04, 1],
-  });
-  const pop = progress.interpolate({
-    inputRange: [0, 0.23, 0.38, 0.49, 1],
-    outputRange: [0.85, 0.85, 1.08, 1, 1],
-  });
-  const show = progress.interpolate({ inputRange: [0, 0.22, 0.31, 1], outputRange: [0, 0, 1, 1] });
-  const opacity = progress.interpolate({
-    inputRange: [0, 0.22, 0.31, 0.72, 1],
-    outputRange: [0, 0, 1, 1, 0],
-  });
-  const flip = progress.interpolate({
-    inputRange: [0, 0.21, 0.42, 0.54, 1],
-    outputRange: ['75deg', '75deg', '-6deg', '0deg', '0deg'],
-  });
+  const refs = useBrowserReveal(reduce, scraps);
+  // Leave settled styles underneath browser effects so they need no forwards fill.
+  const progress = useEntrance(!reduce && !refs, timeline.duration);
+  const { inputRange } = timeline.jump;
+  const translateY = progress.interpolate({ inputRange, outputRange: timeline.jump.translateY });
+  const rotate = progress.interpolate({ inputRange, outputRange: timeline.jump.rotate });
+  const scale = progress.interpolate({ inputRange, outputRange: timeline.jump.scale });
+  const pop = progress.interpolate(timeline.pop);
+  const show = progress.interpolate(timeline.show);
+  const opacity = progress.interpolate(timeline.fade);
+  const flip = progress.interpolate(timeline.flip);
   return (
     <>
       <View style={s.row}>
         <View pointerEvents="none">
           <Animated.View
+            ref={refs?.crown}
             aria-hidden
             style={!reduce && { transform: [{ translateY }, { rotate }, { scale }] }}
           >
@@ -409,21 +409,17 @@ function Reveal({ look, burst, result, reduce, stars, bot, remark }: RevealProps
           </Animated.View>
           {!reduce &&
             scraps.map(([x, y, backgroundColor], i) => {
-              const translateX = progress.interpolate({
-                inputRange: [0, 0.22, 0.56, 1],
-                outputRange: [0, 0, x, x * 1.18],
-              });
-              const lift = progress.interpolate({
-                inputRange: [0, 0.22, 0.41, 0.57, 0.75, 1],
-                outputRange: [0, 0, y * 0.84, y, y + 22, y + 101],
-              });
+              const path = timeline.flight(x, y);
+              const translateX = progress.interpolate(path.drift);
+              const lift = progress.interpolate(path.lift);
               const spin = progress.interpolate({
                 inputRange: [0, 1],
-                outputRange: ['0deg', x > 0 ? '510deg' : '-440deg'],
+                outputRange: ['0deg', `${path.degrees}deg`],
               });
               return (
                 <Animated.View
                   key={x}
+                  ref={refs?.scraps[i]}
                   aria-hidden
                   style={[
                     s.scrap,
@@ -457,7 +453,10 @@ function Reveal({ look, burst, result, reduce, stars, bot, remark }: RevealProps
             )}
             {look}
           </View>
-          <Animated.View style={!reduce && { opacity: show, transform: [{ scale: pop }] }}>
+          <Animated.View
+            ref={refs?.winner}
+            style={!reduce && { opacity: show, transform: [{ scale: pop }] }}
+          >
             <Text style={[s.winner, bot && { fontSize: 19, lineHeight: 26 }]}>
               {result.winner} won!
             </Text>
@@ -471,9 +470,13 @@ function Reveal({ look, burst, result, reduce, stars, bot, remark }: RevealProps
         </View>
       </View>
       <Animated.View
+        ref={refs?.quote}
         style={[
           s.quote,
-          !reduce && { opacity: show, transform: [{ perspective: 700 }, { rotateX: flip }] },
+          !reduce && {
+            opacity: show,
+            transform: [{ perspective: timeline.perspective }, { rotateX: flip }],
+          },
         ]}
       >
         <Sentence prompt={result.prompt} card={result.card} />

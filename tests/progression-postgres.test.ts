@@ -274,6 +274,28 @@ test('the anonymous top twenty uses stable IDs to break ties at the cutoff', db,
   assert.ok(outside.entries.every((row) => row.rank === 1 && !row.mine));
 });
 
+test('named boards skip practice players before breaking a tie at twenty', db, async (t) => {
+  const rewards = await fixture(t);
+  await rewards.pool.query(
+    "INSERT INTO friendships SELECT $1,id,$1,'friends' FROM unnest($2::uuid[]) id",
+    [a, ranked],
+  );
+  // Wins also count for the weekly race on this date.
+  for (const playerId of [a, ...ranked]) await rewards.consume(fact('won', { playerId }));
+  await rewards.pool.query('UPDATE players SET practice=true WHERE id=$1', [ranked[0]]);
+  await rewards.pool.query("UPDATE players SET name='Renamed' WHERE id=$1", [ranked[19]]);
+  const query = t.mock.method(rewards.pool, 'query');
+  for (const board of ['friends', 'weekly'] as const) {
+    query.mock.resetCalls();
+    const { entries } = await rewards.rankings(a, start, board);
+    assert.equal(query.mock.callCount(), 1);
+    assert.equal(entries.length, 20);
+    assert.ok(entries.every((entry) => entry.rank === 1));
+    assert.equal(entries[0].mine, true);
+    assert.equal(entries[19].name, 'Renamed');
+  }
+});
+
 test(
   'only accepted friends see scored rounds, across groups and in either direction',
   db,
@@ -421,6 +443,11 @@ test(
       assert.equal(fresh.endsAt, now + 7 * day);
       assert.ok(fresh.race);
       themes.add(fresh.race.title);
+      assert.deepEqual((await rewards.profile(a, now)).cup, {
+        ...fresh.race,
+        score: 0,
+        endsAt: fresh.endsAt,
+      });
       for (const playerId of [a, b, c]) {
         await rewards.consume(fact('answered', { playerId, occurredAt: now }));
         await rewards.consume(fact('daily_completed', { playerId, occurredAt: now }));
@@ -434,6 +461,9 @@ test(
         }
       }
       const scores = (await board()).entries;
+      const mine = await rewards.profile(a, now);
+      assert.equal(mine.cup?.score, scores.find((row) => row.mine)?.score);
+      assert.equal(mine.dailyBlank?.completed, true);
       assert.deepEqual(scores, [
         { rank: 1, mine: true, score: 1, name: 'Player' },
         { rank: 1, mine: false, score: 1, name: 'Player' },
@@ -478,3 +508,21 @@ test(
     assert.equal((await profile(a, start + day)).recent, undefined);
   },
 );
+
+test('a returning player breaks ties by event key at the 100-event cutoff', db, async (t) => {
+  const { pool, profile } = await fixture(t);
+  await pool.query(
+    `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+     VALUES ('tie-a','a',$1,$2,'friends','won',$3), ('tie-b','b',$1,$2,'friends','verdict',$3)`,
+    [a, crypto.randomUUID(), start],
+  );
+  await pool.query(
+    `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+     SELECT i::text,i::text,CASE WHEN i<=99 THEN $1 ELSE $2 END::uuid,$3,'friends','answered',$4::bigint+i
+     FROM generate_series(1,200) i`,
+    [a, b, crypto.randomUUID(), start],
+  );
+  assert.deepEqual((await profile(a, start)).recent, { wins: 1, results: 2 });
+  assert.deepEqual((await profile(a, start + day)).recent, { wins: 0, results: 1 });
+  assert.equal((await profile(c, start + day)).recent, undefined);
+});

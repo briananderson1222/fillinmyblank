@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { Pool } from 'pg';
 import { migrate } from '../migrate.ts';
+import type { Username } from './accounts.ts';
 import { review } from './router.ts';
 
 const url = process.env.REVIEW_DATABASE_URL;
@@ -40,6 +41,44 @@ for (const row of (
 ).rows)
   await drop(row.nspname);
 
+// Only two private schemas may survive logout. Mark readiness after every
+// seed move. The FK removes the marker in the account deletion transaction.
+async function open(username: Username) {
+  const schema = username === 'apple-review' ? 'reviewer_apple' : 'reviewer_play';
+  const marker = schema + '.review_ready';
+  const present = (await admin.query('SELECT to_regclass($1) IS NOT NULL AS found', [marker]))
+    .rows[0].found;
+  const resume = present && (await admin.query('SELECT 1 FROM ' + marker + ' LIMIT 1')).rowCount;
+  const reset = async () => {
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+  };
+  if (!resume) {
+    // Incomplete first sign-in or a deletion interrupted before cleanup.
+    await reset();
+    await admin.query('CREATE SCHEMA ' + schema);
+  }
+  const pool = new Pool({ ...config, options: '-c search_path=' + schema });
+  const dispose = async (erase = false) => {
+    await pool.end();
+    if (erase) await reset();
+  };
+  try {
+    await migrate(pool);
+    const ready = async () => {
+      await pool.query(`CREATE TABLE review_ready(player uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE);
+        INSERT INTO review_ready SELECT player FROM identities WHERE provider='email'`);
+    };
+    return { pool, dispose, ready: resume ? undefined : ready };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}
+const passwords = [
+  process.env.REVIEW_APPLE_PASSWORD_SHA256,
+  process.env.REVIEW_PLAY_PASSWORD_SHA256,
+];
+
 const sandbox = review(
   [process.env.REVIEW_APPLE_SHA256 ?? '', process.env.REVIEW_PLAY_SHA256 ?? ''],
   async () => {
@@ -58,6 +97,10 @@ const sandbox = review(
       throw error;
     }
   },
+  Date.now,
+  passwords.every((p) => p === undefined)
+    ? undefined
+    : { open, passwords: passwords.map((p) => p ?? '') },
 );
 const timer = setInterval(
   () => void sandbox.sweep().catch(() => console.error('Review cleanup failed')),

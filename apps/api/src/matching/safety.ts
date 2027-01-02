@@ -39,29 +39,49 @@ export async function throttle(
   if (!result.rowCount) limited();
 }
 
-export async function exclusions(tx: PoolClient, ids: string[]) {
-  const { rows } = await tx.query<{ a: string; b: string | null }>(
-    `
+export type Exclusion = { a: string; b: string | null };
+
+// Use the same checks for a statement snapshot and a locked roster.
+export function exclusionQuery(ids: '$1' | 'ARRAY(SELECT player FROM tickets)') {
+  return `
     SELECT low_id::text AS a,high_id::text AS b FROM friendships
-    WHERE low_id=ANY($1::uuid[]) AND high_id=ANY($1::uuid[]) AND status IN ('blocked','mutual')
+    WHERE low_id=ANY(${ids}::uuid[]) AND high_id=ANY(${ids}::uuid[]) AND status IN ('blocked','mutual')
     UNION ALL
     SELECT item->>'from',item->>'to' FROM matching_pilot,
       LATERAL jsonb_array_elements(state->'blocks') item
-    WHERE item->>'from'=ANY($1::text[]) AND item->>'to'=ANY($1::text[])
+    WHERE item->>'from'=ANY(${ids}::text[]) AND item->>'to'=ANY(${ids}::text[])
     UNION ALL
-    SELECT DISTINCT i.player::text,NULL FROM identities i WHERE i.player=ANY($1::uuid[])
-      AND NOT EXISTS (SELECT FROM matching_exclusions x WHERE x.player=i.player)`,
-    [ids],
-  );
+    SELECT DISTINCT i.player::text,NULL FROM identities i WHERE i.player=ANY(${ids}::uuid[])
+      AND NOT EXISTS (SELECT FROM matching_exclusions x WHERE x.player=i.player)`;
+}
+
+export async function exclusions(tx: PoolClient, ids: string[]) {
+  const { rows } = await tx.query<Exclusion>(exclusionQuery('$1'), [ids]);
+  return resolveExclusions(ids, rows);
+}
+
+export function resolveExclusions(ids: string[], rows: Exclusion[]) {
   // A ticket can outlive its owner's account link. Recheck the whole roster
   // under the room locks before the engine can fill a waiting blank.
-  const eligible = new Set(rows.filter((row) => row.b === null).map((row) => row.a));
-  const pairs = new Set(
-    rows.filter((row) => row.b !== null).map((r) => [r.a, r.b].sort().join('/')),
-  );
+  const eligible = new Set<string>();
+  // Group search revisits the same pairs. Index both directions once per turn
+  // so each check can use the player IDs directly.
+  const pairs = new Map<string, Set<string>>();
+  function add(a: string, b: string) {
+    const peers = pairs.get(a);
+    if (peers) peers.add(b);
+    else pairs.set(a, new Set([b]));
+  }
+  for (const { a, b } of rows) {
+    if (b === null) eligible.add(a);
+    else {
+      add(a, b);
+      add(b, a);
+    }
+  }
   return {
     invited: ids.filter((id) => eligible.has(id)),
-    blocked: (a: string, b: string) => pairs.has([a, b].sort().join('/')),
+    blocked: (a: string, b: string) => pairs.get(a)?.has(b) ?? false,
   };
 }
 

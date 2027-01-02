@@ -122,7 +122,12 @@ export default function Home() {
   const brand = (
     <Text
       accessibilityRole="header"
-      style={[s.logo, { marginVertical: intro ? 0 : 4, fontSize: split ? 31 : 24 }]}
+      style={[
+        s.logo,
+        { marginVertical: intro ? 0 : 4, fontSize: split ? 31 : 24 },
+        // Reserve the Slab line while the browser is displaying its fallback.
+        Platform.OS === 'web' && { minHeight: split ? 42 : 33 },
+      ]}
     >
       FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
     </Text>
@@ -151,8 +156,8 @@ export default function Home() {
       <SafeAreaView style={s.screen}>
         {session.demo && (
           <View style={s.actionRow}>
-            <Text style={s.light}>Demo · fictional players</Text>
-            <Tool label="Exit demo" color={mint} disabled={busy} act={session.exitDemo} />
+            <Text style={s.light}>Shared review</Text>
+            <Tool label="Sign out" color={mint} disabled={busy} act={session.exitDemo} />
           </View>
         )}
         <StatusBar barStyle="light-content" />
@@ -192,7 +197,7 @@ export default function Home() {
                 }
               >
                 {!header && !setupBar && !box?.practice && !division.margin && !split && brand}
-                {!deleting && pending !== undefined && (
+                {!session.demo && !deleting && pending !== undefined && (
                   <View style={[s.seat, { backgroundColor: paper }]}>
                     <Text accessibilityRole="header" style={s.h2}>
                       {pending ? 'You’re invited!' : 'That invite link didn’t work'}
@@ -265,6 +270,25 @@ export default function Home() {
       </SafeAreaView>
     );
   }
+  // Wait for web session lookup before mounting the welcome. Once a guest is known,
+  // show the usual refresh controls even while Home is still loading.
+  if (Platform.OS === 'web' && intro && !session.initialized) {
+    return frame(
+      <>
+        {split && brand}
+        {busy && (
+          <>
+            <Text style={s.light} accessibilityLiveRegion="polite">
+              {operation === 'identity-finish'
+                ? 'Verifying your account…'
+                : 'Checking your game session…'}
+            </Text>
+            <PrivacyLink compact />
+          </>
+        )}
+      </>,
+    );
+  }
   if (session.admin && !deleting) return frame(<Admin session={session} />);
   if (guest && view && 'games' in view && !deleting) {
     return (
@@ -276,7 +300,7 @@ export default function Home() {
       >
         <Dashboard
           key={view.profile.id}
-          link={link}
+          link={session.demo ? undefined : link}
           consume={consume}
           resumeMatching={matchingGuest === view.profile.id}
           setMatchingGuest={setMatchingGuest}
@@ -309,7 +333,13 @@ export default function Home() {
                 <Sample reduce={reduce} />
               </View>
             )}
-            <View style={{ gap: 12, flex: split ? 1 : undefined }}>
+            <View
+              style={[
+                { gap: 12, flex: split ? 1 : undefined },
+                // Keep the wordmark on one line at the split layout's narrowest width.
+                split && Platform.OS === 'web' && { minWidth: 315 },
+              ]}
+            >
               {intro && (
                 <>
                   <View style={{ gap: 4, marginBottom: 4 }}>
@@ -321,7 +351,7 @@ export default function Home() {
                     </Text>
                   </View>
                   <BotStart
-                    featured
+                    instant={(count) => void soloGame(count, () => setGame(1))}
                     reduce={reduce}
                     practice
                     play={soloGame}

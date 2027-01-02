@@ -1,6 +1,5 @@
 import { serve } from '@hono/node-server';
 import { adsRouter } from './ads/index.ts';
-import { billingRouter } from './billing/index.ts';
 import { adminRouter } from './identity/admin.ts';
 import { connect } from './pool.ts';
 import { api } from './http.ts';
@@ -46,8 +45,10 @@ const app = pool
       local,
     )
   : api(new Memory(), local);
-if (pool && (process.env.BILLING_MODE === 'sandbox' || process.env.BILLING_MODE === 'live'))
+if (pool && (process.env.BILLING_MODE === 'sandbox' || process.env.BILLING_MODE === 'live')) {
+  const { billingRouter } = await import('./billing/index.ts');
   app.route('/', billingRouter(pool, process.env));
+}
 if (pool) {
   app.route('/', adsRouter(pool, process.env));
   app.route('/', adminRouter(pool, process.env.ADMIN_HANDOFF_KEY));

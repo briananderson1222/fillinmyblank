@@ -15,10 +15,36 @@ export async function retentionReport(db: Pool, start: number) {
     inboxes: number;
     groups: number;
     returningGroups: number;
+    visitors: number;
+    playedFirstDay: number;
+    returnedDay1: number;
+    returnedDay7: number;
+    playedDay7: number;
   }>(
     `WITH facts AS (
-      SELECT circle, round_key, kind, happened FROM activity_events
-      WHERE happened >= $1 AND happened < $2 AND mode <> 'daily'
+      SELECT circle, round_key, player, kind, happened FROM activity_events
+      WHERE happened >= $1 AND happened < $2
+    ), visits AS (
+      SELECT player,min(happened) AS first_visit
+      FROM facts WHERE kind IN ('inbox_empty','inbox_busy') AND happened < $3
+      GROUP BY player
+    ), days AS (
+      SELECT player,kind,happened / 86400000 - first_visit / 86400000 AS elapsed
+      FROM facts JOIN visits USING(player)
+      WHERE happened >= first_visit AND kind IN
+        ('inbox_empty','inbox_busy','posted','answered','judged','daily_completed')
+    ), people AS (
+      SELECT player,
+        bool_or(elapsed=0 AND kind NOT IN ('inbox_empty','inbox_busy')) AS activated,
+        bool_or(elapsed=1) AS next_day, bool_or(elapsed=7) AS next_week,
+        bool_or(elapsed=7 AND kind NOT IN ('inbox_empty','inbox_busy')) AS replayed
+      FROM days GROUP BY player
+    ), totals AS (
+      SELECT count(*)::int AS visitors, count(*) FILTER (WHERE activated)::int AS "playedFirstDay",
+        count(*) FILTER (WHERE next_day)::int AS "returnedDay1",
+        count(*) FILTER (WHERE next_week)::int AS "returnedDay7",
+        count(*) FILTER (WHERE replayed)::int AS "playedDay7"
+      FROM people
     ), rounds AS (
       SELECT circle, round_key,
         min(happened) FILTER (WHERE kind='posted') AS posted,
@@ -31,7 +57,7 @@ export async function retentionReport(db: Pool, start: number) {
         count(DISTINCT judged / 86400000) FILTER (WHERE judged >= $3) AS days
       FROM rounds GROUP BY circle HAVING min(posted) < $3
     )
-    SELECT count(posted)::int AS posted,
+    SELECT * FROM (SELECT count(posted)::int AS posted,
       count(judged) FILTER (WHERE posted IS NOT NULL)::int AS completed,
       avg(second - posted)::float8 AS "meanSecondReplyMs",
       (SELECT count(*)::int FROM facts WHERE kind='missed') AS missed,
@@ -39,7 +65,7 @@ export async function retentionReport(db: Pool, start: number) {
       (SELECT count(*)::int FROM facts WHERE kind IN ('inbox_empty','inbox_busy')) AS inboxes,
       (SELECT count(*)::int FROM groups) AS groups,
       (SELECT count(*)::int FROM groups WHERE games>=3 AND days>=2) AS "returningGroups"
-    FROM rounds`,
+    FROM rounds) AS activity CROSS JOIN totals`,
     [start, start + 14 * day, start + 7 * day],
   );
   return rows[0];

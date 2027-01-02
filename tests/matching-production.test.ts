@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { Client } from 'pg';
 import type { Contacts, GroupInfo, HomeFeed, MatchingView, Session } from '@fimb/contracts';
 import { pilot, type PilotSettings } from '../apps/api/src/pilot.ts';
 import { finish } from '../apps/api/src/identity/store.ts';
 import { hash } from '../apps/api/src/social/router.ts';
 import { rollout } from '../apps/api/src/matching/production.ts';
+import { exclusions } from '../apps/api/src/matching/safety.ts';
 import { connect } from '../apps/api/src/pool.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { bundledWorker, pilotDatabase } from './pilot-fixture.ts';
@@ -49,7 +51,7 @@ async function fixture(t: TestContext) {
       assert.ok(Buffer.byteLength(data) <= budgets.inboxBytes);
       assert.doesNotMatch(
         data,
-        /"(ticket|lastAssigned|lastAudience|lastWinner|postedAt|ballotAt|secret)":|Guest[0-9a-f]{8}/,
+        /"(ticket|lastAssigned|lastAudience|lastWinner|postedAt|ballotAt|cleanupAt|secret)":|Guest[0-9a-f]{8}/,
       );
     }
     return (data && status !== 404 ? JSON.parse(data) : undefined) as T;
@@ -294,6 +296,212 @@ test(
 );
 
 test(
+  'one read without a ticket or party preserves private blocks and the bot table',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, tick, request } = await fixture(t);
+    enable(members);
+    const { token, id } = await create();
+    const query = t.mock.method(Client.prototype, 'query');
+    async function visit() {
+      query.mock.resetCalls();
+      const view = await match(token);
+      assert.equal(query.mock.callCount(), 1);
+      return view;
+    }
+    const empty = await visit();
+    assert.equal(empty.queue, 'available');
+    assert.deepEqual(empty.blocked, []);
+    assert.equal(empty.moreBlocks, false);
+    const { rows } = await pool.query<{ block_ref: string }>(
+      `WITH peers AS (
+       INSERT INTO players(id,name) SELECT gen_random_uuid(),'Peer' FROM generate_series(1,6)
+       RETURNING id
+     )
+     INSERT INTO friendships(low_id,high_id,actor,status,anonymous_block,block_ref)
+     SELECT least(id,$1),greatest(id,$1),$1,'blocked',$1,gen_random_uuid() FROM peers
+     RETURNING block_ref`,
+      [id],
+    );
+    const refs = rows.map((row) => row.block_ref).sort();
+    const table = await match(token, { ...start, botCount: 7 });
+    assert.deepEqual(table.blocked, refs.slice(0, 4));
+    assert.equal(table.moreBlocks, true);
+    assert.deepEqual(await visit(), table);
+    const next = await match(token, { kind: 'moreBlocks', after: refs[3] });
+    assert.deepEqual(next.blocked, refs.slice(4));
+    assert.equal(next.moreBlocks, false);
+    await match(token, party);
+    assert.ok((await match(token)).party);
+    tick(7 * day);
+    enable({ ...members, MATCHING_QUEUE: 'paused' });
+    assert.deepEqual(await match(token), { ...table, queue: 'paused' });
+    assert.equal((await pool.query('SELECT FROM matching_parties')).rowCount, 0);
+    assert.deepEqual(await visit(), { ...table, queue: 'paused' });
+    await pool.query('INSERT INTO matching_exclusions(player) VALUES ($1)', [id]);
+    await match(token, undefined, 403);
+    const practice = await request<Session>('', 'sessions', { name: 'Solo', practice: true }, 201);
+    await match(practice.token, undefined, 403);
+    tick(23 * day);
+    await match(token, undefined, 401);
+  },
+);
+
+test(
+  'unchanged waiting games use one statement and keep slot order for tied tickets',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, request, tick } = await fixture(t);
+    enable(members);
+    const players = await Promise.all([create(), create(), create()]);
+    const [reader, first] = players;
+    const games = [];
+    for (const player of players) games.push((await match(player.token, join)).games[0]);
+    for (const [i, { circleId, inbox }] of games.entries()) {
+      await match(players[i].token, move(circleId, inbox.seats[0].id));
+    }
+    for (const { circleId, inbox } of games.slice(1)) {
+      await match(reader.token, move(circleId, inbox.seats[0].id, 'play'));
+    }
+    // Touch the earlier slot last so heap order is not assignment order.
+    await pool.query('UPDATE matching_queue SET expires=expires WHERE player=$1', [first.id]);
+    tick(15000);
+    const query = t.mock.method(Client.prototype, 'query');
+    const view = await request<MatchingView>(reader.token, 'matching?cursor=' + games[0].circleId);
+    assert.equal(query.mock.callCount(), 1);
+    assert.deepEqual(
+      view.games.map((g) => g.circleId),
+      games.map((g) => g.circleId),
+    );
+    assert.equal(view.games[0].inbox.seats[0].turn.kind, 'collect');
+    assert.equal(view.nextQuick, undefined);
+    for (const player of players) assert.ok(!JSON.stringify(view).includes(player.id));
+    tick(2 * day);
+    query.mock.resetCalls();
+    const next = await match(reader.token);
+    assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(games[0].circleId));
+    assert.notEqual(next.games[0].inbox.seats[0].id, games[0].inbox.seats[0].id);
+    query.mock.resetCalls();
+    assert.deepEqual(await match(reader.token), next);
+    assert.equal(query.mock.callCount(), 1);
+  },
+);
+
+test('pending expiry skips the preview and a failed cleanup can be retried', pg, async (t) => {
+  const { pool, create, match, enable, tick } = await fixture(t);
+  enable(members);
+  const { token } = await create();
+  const { circleId, inbox } = (await match(token, join)).games[0];
+  const seat = inbox.seats[0].id;
+  const pending = await match(token, move(circleId, seat));
+  tick(day - 1);
+  const query = t.mock.method(Client.prototype, 'query');
+  assert.deepEqual(await match(token), pending);
+  assert.equal(query.mock.callCount(), 1);
+  tick(1);
+  await pool.query(
+    "ALTER TABLE matching_queue ADD CONSTRAINT keep_pending CHECK (ticket ? 'pending')",
+  );
+  await match(token, undefined, 500);
+  await pool.query('ALTER TABLE matching_queue DROP CONSTRAINT keep_pending');
+  query.mock.resetCalls();
+  const next = await match(token);
+  assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(circleId));
+  assert.notEqual(next.games[0].inbox.seats[0].id, seat);
+  query.mock.resetCalls();
+  assert.deepEqual(await match(token), next);
+  assert.equal(query.mock.callCount(), 1);
+});
+
+test(
+  'missing or stale cleanup hints cannot change the lifetime of a waiting post',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, tick } = await fixture(t);
+    enable(members);
+    const { token, id } = await create();
+    const { circleId, inbox } = (await match(token, join)).games[0];
+    let seat = inbox.seats[0].id;
+    for (const hint of [null, 7 * day]) {
+      const pending = await match(token, move(circleId, seat));
+      const setHint = (at: number | null) =>
+        pool.query(
+          `UPDATE matching_queue SET ticket=CASE WHEN $2::bigint IS NULL THEN ticket - 'cleanupAt'
+        ELSE jsonb_set(ticket,'{cleanupAt}',to_jsonb($2::bigint)) END WHERE player=$1`,
+          [id, at],
+        );
+      await setHint(0);
+      assert.deepEqual(await match(token), pending);
+      await setHint(hint);
+      tick(day);
+      const next = await match(token);
+      assert.notEqual(next.games[0].inbox.seats[0].id, seat);
+      assert.deepEqual(await match(token), next);
+      seat = next.games[0].inbox.seats[0].id;
+    }
+  },
+);
+
+test(
+  'a Quick Play read racing a session rotation rechecks the bearer after commit',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable } = await fixture(t);
+    enable(members);
+    const { id, token } = await create();
+    await match(token, join);
+    const writer = await pool.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('UPDATE sessions SET digest=$1 WHERE player=$2', [
+        await hash(crypto.randomUUID()),
+        id,
+      ]);
+      const query = t.mock.method(Client.prototype, 'query');
+      const read = match(token, undefined, 401);
+      await t.waitFor(() => assert.ok(query.mock.callCount() >= 2));
+      await writer.query('COMMIT');
+      await read;
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+    }
+  },
+);
+
+test('a Quick Play visit observes the outcome of a concurrent ticket removal', pg, async (t) => {
+  const { pool, create, match, enable } = await fixture(t);
+  enable(members);
+  const { id, token } = await create();
+  const joined = await match(token, join);
+  const writer = await pool.connect();
+  const query = t.mock.method(Client.prototype, 'query');
+  try {
+    for (const outcome of ['ROLLBACK', 'COMMIT']) {
+      await writer.query('BEGIN');
+      await writer.query(
+        'UPDATE matching_queue SET player=NULL, ticket=NULL, expires=NULL WHERE player=$1',
+        [id],
+      );
+      query.mock.resetCalls();
+      const read = match(token);
+      // The reader must have discarded its old snapshot before the writer finishes.
+      await t.waitFor(() => assert.ok(query.mock.callCount() >= 2));
+      await writer.query(outcome);
+      const view = await read;
+      if (outcome === 'ROLLBACK') assert.deepEqual(view, joined);
+      else {
+        assert.equal(view.quick, undefined);
+        assert.deepEqual(view.games, []);
+      }
+    }
+  } finally {
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
+
+test(
   'disconnected players lose pending eligibility and active hands in quick play and parties',
   pg,
   async (t) => {
@@ -327,6 +535,33 @@ test(
     await match(late.token, enter, 409);
   },
 );
+
+test('matching exclusions are symmetric and block rows never grant eligibility', pg, async (t) => {
+  const { pool, create, guest } = await fixture(t);
+  const [a, b, c, unlinked] = await Promise.all([create(), create(), create(), guest()]);
+  await pool.query(
+    "INSERT INTO friendships(low_id,high_id,actor,status) VALUES ($1,$2,$1,'blocked')",
+    [a.id, b.id].sort(),
+  );
+  await pool.query("UPDATE matching_pilot SET state=jsonb_set(state,'{blocks}',$1)", [
+    JSON.stringify([
+      { from: c.id, to: b.id },
+      { from: unlinked.id, to: b.id },
+    ]),
+  ]);
+  const tx = await pool.connect();
+  try {
+    const { invited, blocked } = await exclusions(tx, [c.id, unlinked.id, a.id, b.id]);
+    assert.deepEqual(invited, [c.id, a.id, b.id]);
+    for (const peer of [a, c, unlinked]) {
+      assert.equal(blocked(b.id, peer.id), true);
+      assert.equal(blocked(peer.id, b.id), true);
+    }
+    assert.equal(blocked(a.id, c.id), false);
+  } finally {
+    tx.release();
+  }
+});
 
 test('paused quick play still accepts private reports, blocks and exits', pg, async (t) => {
   const { pool, match, enable, create } = await fixture(t);
@@ -542,9 +777,13 @@ test(
     assert.equal(ballot.answers.length, 2);
     await match(c.token, move(circleId, seat, 'play'), 409);
     tick(2 * day - 1);
+    const query = t.mock.method(Client.prototype, 'query');
     assert.equal((await match(a.token)).games[1].inbox.seats[0].turn.kind, 'sent');
+    assert.equal(query.mock.callCount(), 1);
     tick(1);
+    query.mock.resetCalls();
     assert.equal((await match(a.token)).games.length, 1);
+    assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(circleId));
     const replacement = (await match(judge.token)).games[0].inbox.seats[0];
     assert.notEqual(replacement.id, seat);
     assert.equal(replacement.turn.kind, 'choose');
@@ -773,6 +1012,7 @@ test(
     assert.equal(lobby.solo?.circleId, circleId);
     const joined = await call<MatchingView>('matching', linked.token, join);
     assert.equal(joined.quick?.botFill, false);
+    assert.deepEqual(await call<MatchingView>('matching', linked.token), joined);
     await call('matching', linked.token, { kind: 'leave', circleId: joined.quick?.circleId });
   },
 );
@@ -800,7 +1040,11 @@ test(
     );
     await match(b.token, undefined, 403);
     await match(b.token, party, 403);
+    const query = t.mock.method(Client.prototype, 'query');
     const after = await match(a.token);
+    // Only the locked read should transfer the affected bucket for cleanup.
+    const preview = await query.mock.calls[0].result;
+    assert.ok(!JSON.stringify(preview).includes(circleId));
     assert.equal(after.games[0].inbox.seats[0].turn.kind, 'choose');
     assert.notEqual(after.games[0].inbox.seats[0].id, inbox.seats[0].id);
     await erase(b.token);
