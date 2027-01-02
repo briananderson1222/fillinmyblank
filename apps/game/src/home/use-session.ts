@@ -25,6 +25,7 @@ import {
   joinGroup,
   load,
   loadHome,
+  MissingRoute,
   onExpired,
   practice,
   readGuest,
@@ -189,7 +190,7 @@ export function useSession(onInvite: (code: string) => void) {
       }
       const cursor = cursors.at(-1);
       const displayed = previous?.token === token ? previous.view : undefined;
-      const updatedAt = check && cache.updatedAt();
+      const freshness = check && cache.freshness();
       let fetched = false;
       let view = await cache.read(
         token,
@@ -209,7 +210,7 @@ export function useSession(onInvite: (code: string) => void) {
         const latest = current.current?.view;
         if (!latest || !('games' in latest) || !('games' in view)) return;
         view = mergeCheck(latest, view, check.played);
-        cache.patch(token, view, updatedAt);
+        cache.patch(token, view, freshness);
       }
       // A failed query invalidates its snapshot. Clear only its own alert after recovery.
       if (fetched) setError((prior) => (prior?.automatic ? undefined : prior));
@@ -428,7 +429,14 @@ export function useSession(onInvite: (code: string) => void) {
       if (automatic.current) cache.patch(token, view);
       else await cache.accept(token, view, true);
     } catch (error) {
-      if (moves.current === inflight) await fail(error);
+      if (moves.current !== inflight) return;
+      if (!demoToken(token) && error instanceof MissingRoute) {
+        // Membership may have changed. Discard any older check and make the
+        // next read authoritative without replaying the move or polling.
+        cancelAutomatic();
+        cache.clear();
+        await fail(new Error('This game is unavailable. Refresh games to update your groups.'));
+      } else await fail(error);
     } finally {
       inflight.delete(circleId);
       if (moves.current === inflight) setPending(new Map(inflight));

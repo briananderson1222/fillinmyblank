@@ -1277,14 +1277,14 @@ test('a delayed profile save rechecks page, age, player and stored guest before 
   await expect(button(page, /Bea · Group 2/)).toBeVisible();
   await button(page, /Profile & invites/).click();
   await button(page, 'Sunny avatar').click();
-  for (const reason of ['cursor', 'expired', 'wrong player', 'switched']) {
+  for (const reason of ['cursor', 'expired', 'clock rollback', 'wrong player', 'switched']) {
     const last = held;
     await button(page, 'Save avatar').click();
     await expect.poll(() => held !== last).toBe(true);
     await expect(button(page, 'Save avatar')).toBeDisabled();
-    if (reason === 'expired') {
+    if (reason === 'expired' || reason === 'clock rollback') {
       const now = await page.evaluate(() => Date.now());
-      await page.clock.setSystemTime(new Date(now + 16000));
+      await page.clock.setSystemTime(new Date(now + (reason === 'expired' ? 16000 : -60000)));
     }
     if (reason === 'switched')
       await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
@@ -1301,7 +1301,7 @@ test('a delayed profile save rechecks page, age, player and stored guest before 
     }
     await expect(page.getByText('Avatar saved!')).toHaveCount(0);
   }
-  expect(homes).toEqual([null, 'next', null, null, null, null]);
+  expect(homes).toEqual([null, 'next', null, null, null, null, null]);
 });
 
 test('sample is reversible and offline, avatar stays local until an explicit save', async (t) => {

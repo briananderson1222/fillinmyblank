@@ -2,6 +2,34 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createInboxCache } from '../apps/game/src/inbox-cache.ts';
 
+test('a clock rollback cannot extend Home freshness or suppress a forced read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 60_000 });
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
+  const cache = createInboxCache<number>();
+  t.after(() => cache.clear());
+  let reads = 0;
+  const fetcher = async () => ++reads;
+  await cache.read('guest', fetcher);
+  t.mock.timers.setTime(50_000);
+  assert.equal(cache.isFresh('guest', 1), false);
+  assert.equal(await cache.read('guest', fetcher, true), 2);
+  t.mock.timers.setTime(40_000);
+  assert.equal(await cache.read('guest', fetcher, true), 3);
+
+  // A smaller clock correction can leave the timestamp in the past. A
+  // partial merge over an overlapping read must keep both original limits.
+  const original = cache.freshness();
+  elapsed = 14_999;
+  t.mock.timers.tick(5000);
+  assert.ok(cache.isFresh('guest', 3));
+  await cache.read('guest', fetcher, true);
+  cache.patch('guest', 4, original);
+  elapsed++;
+  assert.equal(cache.isFresh('guest', 4), false);
+  assert.equal(await cache.read('guest', fetcher), 5);
+});
+
 test('cache hits return the exact snapshot just shown, even after an identical refresh or move', async () => {
   const cache = createInboxCache();
   const fetcher = async () => ({ name: 'A', invite: 'local', seats: [], stars: 0 });
