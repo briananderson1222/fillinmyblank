@@ -885,6 +885,52 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   expect(calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(2);
 });
 
+test('inbox zoom preserves focus and columns follow the usable width', async (t) => {
+  const feed: HomeFeed = {
+    profile,
+    games: [game('one', 'Book club', true)],
+    pilot: { matching: false },
+    wallet: { balance: 8, pieces: [] },
+  };
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    return reply(route, url.pathname === '/v1/home' ? feed : {});
+  });
+  const refresh = button(page, 'Refresh games');
+  const logo = page.getByRole('heading', { name: /fill in my blank/i });
+  const columns = async () => {
+    const hand = await button(page, /Bea · Book club/).boundingBox();
+    const group = await button(page, /Book club 3 players/).boundingBox();
+    return hand && group && hand.x + hand.width < group.x;
+  };
+  await refresh.focus();
+  await expect(logo).toHaveCSS('font-size', '13px');
+  await page.setViewportSize({ width: 397, height: 740 });
+  await expect(logo).toHaveCSS('font-size', '18px');
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await expect.poll(() => page.evaluate(() => visualViewport?.scale)).toBe(2);
+  await page.setViewportSize({ width: 650, height: 480 });
+  await expect(logo).toHaveCSS('font-size', '23px');
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 1 } });
+  await expect.poll(columns).toBe(false);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 0 } });
+  await expect.poll(columns).toBe(true);
+  await page.setViewportSize({ width: 649, height: 740 });
+  await expect.poll(columns).toBe(false);
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  expect(calls).toEqual(['/v1/home', '/v1/activity/visit']);
+});
+
 test('one-handed navigation preserves drafts and never submits, even across matching seat ids', async (t) => {
   const a = game('one', 'Book club', true);
   const b = game('two', 'Weekend', false);
