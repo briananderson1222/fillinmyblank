@@ -33,22 +33,24 @@ import {
 import { forgetPortrait } from './portrait/store';
 import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
-import { type Snapshot, updateGame } from './feed';
+import { type Snapshot, createHomeChecks, mergeCheck, updateGame } from './feed';
 
 type Guest = { token: string; solo: boolean; view?: Snapshot };
+type HomeCheck = { controller: AbortController; played: Set<string> };
 
-// Membership changes, reads and practice switches are exclusive. Moves in different
+// Membership changes, explicit reads and practice switches are exclusive. Moves in different
 // groups can overlap. Each response belongs to the guest and circle that sent it.
 export function useSession(onInvite: (code: string) => void) {
   const { challenge, resume: resumeAdmin, send: sendAdmin } = useAdmin();
   const [cache] = useState(() => createInboxCache<Snapshot>());
+  const [checks] = useState(createHomeChecks);
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
   const [rulesPlayer, setRulesPlayer] = useState<string>();
   const [initialized, setInitialized] = useState(false);
   const [saveSeat, setSaveSeat] = useState<'offer' | 'dismissed'>();
   const [deleted, setDeleted] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; automatic: boolean }>();
   const [operation, setOperation] = useState<string>();
   const exclusive = useRef(false);
   const authorization = useRef<AbortController | undefined>(undefined);
@@ -56,9 +58,25 @@ export function useSession(onInvite: (code: string) => void) {
   const moves = useRef(new Map<string, string>());
   const [pending, setPending] = useState(new Map<string, string>());
   const pages = useRef<string[]>([]);
+  const automatic = useRef<HomeCheck | undefined>(undefined);
+  const cancelAutomatic = useCallback(() => {
+    if (!automatic.current) return;
+    automatic.current.controller.abort();
+    automatic.current = undefined;
+    void cache.cancel();
+  }, [cache]);
 
   const publish = useCallback((next?: Guest) => {
-    const old = current.current?.view;
+    // Restore still handles visits and cursors when the cache returns the displayed snapshot.
+    const previous = current.current;
+    if (
+      next?.view &&
+      previous?.token === next.token &&
+      previous.solo === next.solo &&
+      previous.view === next.view
+    )
+      return;
+    const old = previous?.view;
     const view = next?.view;
     if (
       Platform.OS === 'web' &&
@@ -78,6 +96,7 @@ export function useSession(onInvite: (code: string) => void) {
 
   const clearGuest = useCallback(
     async (solo: boolean, previous = current.current?.token) => {
+      cancelAutomatic();
       cache.clear();
       publish();
       pages.current = [];
@@ -91,11 +110,11 @@ export function useSession(onInvite: (code: string) => void) {
       }
       if (!solo && !demoToken(previous)) await forgetPush().catch(() => {});
     },
-    [cache, publish],
+    [cache, cancelAutomatic, publish],
   );
 
   const fail = useCallback(
-    async (error: unknown) => {
+    async (error: unknown, fromCheck = false) => {
       if (error instanceof Expired) {
         // Another reviewer signing in invalidates both this profile and its practice seat.
         const solo = !!current.current?.solo && !demoPlayer();
@@ -104,7 +123,12 @@ export function useSession(onInvite: (code: string) => void) {
         const token = solo && (await readGuest());
         if (token) publish({ token, solo: false });
       }
-      setError(error instanceof Error ? error.message : 'Please try again.');
+      const message = error instanceof Error ? error.message : 'Please try again.';
+      const automatic = fromCheck && !(error instanceof Expired);
+      // A background failure must never replace an unconfirmed move warning.
+      setError((prior) =>
+        automatic && prior && !prior.automatic ? prior : { message, automatic },
+      );
     },
     [clearGuest, publish],
   );
@@ -120,9 +144,10 @@ export function useSession(onInvite: (code: string) => void) {
   const run = useCallback(
     async (job: () => Promise<void>, kind = 'refresh') => {
       if (exclusive.current || moves.current.size) return;
+      cancelAutomatic();
       exclusive.current = true;
       setOperation(kind);
-      setError('');
+      setError(undefined);
       try {
         await job();
       } catch (error) {
@@ -132,14 +157,19 @@ export function useSession(onInvite: (code: string) => void) {
         setOperation(undefined);
       }
     },
-    [fail],
+    [cancelAutomatic, fail],
   );
 
   const lastVisit = useRef(0);
   const restore = useCallback(
-    async (force: boolean, cursors: string[]) => {
+    async function restore(force: boolean, cursors: string[], check?: HomeCheck): Promise<void> {
+      const signal = check?.controller.signal;
       const solo = await readGuest(true);
       const token = solo ?? (await readGuest());
+      if (signal?.aborted) return;
+      // Only an existing dashboard can refresh in the background. Restore a changed
+      // account under the same exclusive lock as first launch.
+      if (signal && token !== current.current?.token) return run(() => restore(force, []));
       if (!token) {
         forgetPortrait();
         publish();
@@ -153,18 +183,35 @@ export function useSession(onInvite: (code: string) => void) {
         publish({ token, solo: !!solo });
       }
       const cursor = cursors.at(-1);
-      const legacy = previous?.token === token && previous.view && !('games' in previous.view);
-      const home = previous?.token === token && previous.view && 'games' in previous.view;
-      const view = await cache.read(
+      const displayed = previous?.token === token ? previous.view : undefined;
+      const updatedAt = check && cache.updatedAt();
+      let view = await cache.read(
         token,
-        () => (solo || legacy ? load(token) : home ? homePage(token, cursor) : loadHome(token)),
+        async () => {
+          if (solo || (displayed && !('games' in displayed))) return load(token);
+          if (!displayed) return loadHome(token);
+          const fresh = await homePage(token, cursor, signal);
+          return check ? checks.snapshot(displayed, fresh, check.played) : fresh;
+        },
         force,
       );
+      if (signal?.aborted) return;
+      if (check?.played.size) {
+        // A scoped move can finish before or after this GET. Keep its circle
+        // protected for the entire request, even after it leaves the pending map.
+        const latest = current.current?.view;
+        if (!latest || !('games' in latest) || !('games' in view)) return;
+        view = mergeCheck(latest, view, check.played);
+        cache.patch(token, view, updatedAt);
+      }
+      // A failed query invalidates its snapshot. Clear only its own alert after recovery.
+      if (signal) setError((prior) => (prior?.automatic ? undefined : prior));
       publish({ token, solo: !!solo, view });
+      // Only foreground checks count as return visits. A Daily move can also reuse Home.
       if (
         'games' in view &&
         view.pilot &&
-        (previous?.token !== token || (!force && Date.now() - lastVisit.current >= 900000))
+        (previous?.token !== token || (check && !force && Date.now() - lastVisit.current >= 900000))
       ) {
         lastVisit.current = Date.now();
         void request('activity/visit', token, {}).catch(() => {
@@ -173,12 +220,29 @@ export function useSession(onInvite: (code: string) => void) {
       }
       pages.current = cursors;
     },
-    [cache, publish],
+    [cache, checks, publish, run],
   );
 
   const refresh = useCallback(
     (force = false) => run(() => restore(force, pages.current)),
     [run, restore],
+  );
+  const autoRefresh = useCallback(
+    async (force = false) => {
+      if (automatic.current || exclusive.current || moves.current.size) return;
+      const view = current.current?.view;
+      if (!view || !('games' in view)) return refresh(force);
+      const check = { controller: new AbortController(), played: new Set<string>() };
+      automatic.current = check;
+      try {
+        await restore(force, pages.current, check);
+      } catch (error) {
+        if (!check.controller.signal.aborted && !check.played.size) await fail(error, true);
+      } finally {
+        if (automatic.current === check) automatic.current = undefined;
+      }
+    },
+    [fail, refresh, restore],
   );
   const finish = useCallback(
     async (proof: IdentityFinish, token?: string) => {
@@ -214,11 +278,17 @@ export function useSession(onInvite: (code: string) => void) {
       await restore(false, pages.current);
     }).finally(() => setInitialized(true));
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh();
+      if (state === 'active') void autoRefresh();
     });
     return () => subscription.remove();
-  }, [refresh, run, restore, finish, onInvite, resumeAdmin]);
-  useEffect(() => () => cache.clear(), [cache]);
+  }, [autoRefresh, run, restore, finish, onInvite, resumeAdmin]);
+  useEffect(
+    () => () => {
+      cancelAutomatic();
+      cache.clear();
+    },
+    [cache, cancelAutomatic],
+  );
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -327,9 +397,10 @@ export function useSession(onInvite: (code: string) => void) {
     }
     const inflight = moves.current;
     if (exclusive.current || inflight.has(circleId)) return;
+    automatic.current?.played.add(circleId);
     inflight.set(circleId, move.seat);
     setPending(new Map(inflight));
-    setError('');
+    setError(undefined);
     try {
       const inbox = await submit(token, move, circleId);
       const latest = current.current?.view;
@@ -345,7 +416,8 @@ export function useSession(onInvite: (code: string) => void) {
       ) {
         setSaveSeat((previous) => previous ?? 'offer');
       }
-      await cache.accept(token, view, true);
+      if (automatic.current) cache.patch(token, view);
+      else await cache.accept(token, view, true);
     } catch (error) {
       if (moves.current === inflight) await fail(error);
     } finally {
@@ -356,6 +428,7 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    markOverride: checks.markOverride,
     rulesPlayer,
     setRulesPlayer,
     demo: demoToken(guest?.token),
@@ -420,12 +493,12 @@ export function useSession(onInvite: (code: string) => void) {
       }, 'admin'),
     offerSave: saveSeat === 'offer',
     dismissSave: () => setSaveSeat('dismissed'),
-    error,
+    error: error?.message ?? '',
     operation,
     pending,
     busy: !!operation || pending.size > 0,
     identity,
-    clearError: () => setError(''),
+    clearError: () => setError(undefined),
     sendEmail: (
       email: string,
       intent: IdentityStart['intent'],
@@ -491,6 +564,8 @@ export function useSession(onInvite: (code: string) => void) {
     deleteAccount: () => remove(false),
     exitPractice: () => remove(true),
     refresh,
+    autoRefresh,
+    cancelAutomatic,
     play,
     previous: pages.current.length > 0,
     page: (cursor?: string) =>

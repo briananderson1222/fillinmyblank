@@ -380,8 +380,10 @@ export function Dashboard({
     const visible = new Set(feed.games.flatMap((g) => g.inbox.seats.map((s) => draftKey(g, s))));
     for (const key of drafts.keys()) if (!visible.has(key)) drafts.delete(key);
   }, [drafts, feed]);
-  const { pending, operation, busy, play, refresh } = session;
-  const sync = useCallback(() => refresh(true), [refresh]);
+  const { pending, operation, busy, play, refresh, markOverride } = session;
+  // Daily returns the updated round. Recheck the guest, but reuse fresh games until
+  // the usual expiry. Opening Rewards or Shop settles the entry and reads the wallet.
+  const sync = useCallback(() => refresh(place !== 'daily'), [place, refresh]);
   useActivityPush(feed.pilot && !session.demo ? token : undefined, () => navigate('activity'));
   function openGame(circleId: string, seatId?: string) {
     navigate({ circleId, seatId });
@@ -414,6 +416,7 @@ export function Dashboard({
   const key =
     typeof place === 'string' ? place : JSON.stringify([place.circleId, safety, invites, seat?.id]);
   // One bounded refresh schedule per visit. A new reply must not restart the timers.
+  const { autoRefresh, cancelAutomatic } = session;
   const collecting = waiting.some(
     ({ game, seat }) => game.mode === 'friends' && seat.mine && seat.turn.kind === 'collect',
   );
@@ -431,11 +434,16 @@ export function Dashboard({
     if (!watching) return;
     const timers = [5000, 15000, 35000].map((delay) =>
       setTimeout(() => {
-        if (AppState.currentState === 'active') void refresh(true);
+        if (AppState.currentState === 'active') void autoRefresh(true);
       }, delay),
     );
     return () => timers.forEach(clearTimeout);
-  }, [watching, refresh]);
+  }, [watching, autoRefresh]);
+  // The page-wide check stays useful while moving between hands.
+  const playing = place === 'home' || (!!seat && !safety && !invites);
+  useEffect(() => {
+    if (!playing) cancelAutomatic();
+  }, [playing, cancelAutomatic]);
   const round = seat?.id;
   useEffect(() => {
     if (round) top();
@@ -443,7 +451,7 @@ export function Dashboard({
   const next = nextTurn(ready, pending, game && seat ? { game, seat } : undefined);
   const otherBallots = ballots.filter((target) => target.seat !== seat);
   const advance = next && !operation ? () => openSeat(next.game, next.seat) : undefined;
-  const expand = place === 'home' || (!!seat && !safety && !invites) || place === 'matching';
+  const expand = playing || place === 'matching';
   const extras = feed.pilot && <Extras open={navigate} {...feed.pilot} />;
   const [snapshot, setSnapshot] = useState<{
     profile: HomeFeed['profile'];
@@ -451,6 +459,7 @@ export function Dashboard({
   }>();
   const onWallet = useCallback(
     (shop: import('@fimb/contracts').ShopView) => {
+      markOverride(feed.profile);
       setSnapshot({
         profile: feed.profile,
         wallet: {
@@ -461,14 +470,17 @@ export function Dashboard({
         },
       });
     },
-    [feed.profile],
+    [feed.profile, markOverride],
   );
   const wallet = snapshot?.profile === feed.profile ? snapshot.wallet : feed.wallet;
   const tabs = feed.pilot ? (['daily', 'rewards', 'shop'] as const) : (['social'] as const);
   const [recap, setRecap] = useState<{ profile: HomeFeed['profile']; ready: boolean }>();
   const onRecap = useCallback(
-    (ready: boolean) => setRecap({ profile: feed.profile, ready }),
-    [feed.profile],
+    (ready: boolean) => {
+      markOverride(feed.profile);
+      setRecap({ profile: feed.profile, ready });
+    },
+    [feed.profile, markOverride],
   );
   const earned = recap?.profile === feed.profile ? recap.ready : feed.rewardsReady;
   const atTable = !!(feed.pilot && game && seat && !safety && !invites);
