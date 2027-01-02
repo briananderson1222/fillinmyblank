@@ -33,7 +33,7 @@ import {
 import { forgetPortrait } from './portrait/store';
 import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
-import { type Snapshot, mergeCheck, updateGame } from './feed';
+import { type Snapshot, createHomeChecks, mergeCheck, updateGame } from './feed';
 
 type Guest = { token: string; solo: boolean; view?: Snapshot };
 type HomeCheck = { controller: AbortController; played: Set<string> };
@@ -43,6 +43,7 @@ type HomeCheck = { controller: AbortController; played: Set<string> };
 export function useSession(onInvite: (code: string) => void) {
   const { challenge, resume: resumeAdmin, send: sendAdmin } = useAdmin();
   const [cache] = useState(() => createInboxCache<Snapshot>());
+  const [checks] = useState(createHomeChecks);
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
   const [rulesPlayer, setRulesPlayer] = useState<string>();
@@ -182,13 +183,16 @@ export function useSession(onInvite: (code: string) => void) {
         publish({ token, solo: !!solo });
       }
       const cursor = cursors.at(-1);
-      const legacy = previous?.token === token && previous.view && !('games' in previous.view);
-      const home = previous?.token === token && previous.view && 'games' in previous.view;
+      const displayed = previous?.token === token ? previous.view : undefined;
       const updatedAt = check && cache.updatedAt();
       let view = await cache.read(
         token,
-        () =>
-          solo || legacy ? load(token) : home ? homePage(token, cursor, signal) : loadHome(token),
+        async () => {
+          if (solo || (displayed && !('games' in displayed))) return load(token);
+          if (!displayed) return loadHome(token);
+          const fresh = await homePage(token, cursor, signal);
+          return check ? checks.snapshot(displayed, fresh, check.played) : fresh;
+        },
         force,
       );
       if (signal?.aborted) return;
@@ -215,7 +219,7 @@ export function useSession(onInvite: (code: string) => void) {
       }
       pages.current = cursors;
     },
-    [cache, publish, run],
+    [cache, checks, publish, run],
   );
 
   const refresh = useCallback(
@@ -423,6 +427,7 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    markOverride: checks.markOverride,
     rulesPlayer,
     setRulesPlayer,
     demo: demoToken(guest?.token),

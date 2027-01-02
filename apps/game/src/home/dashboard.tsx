@@ -380,7 +380,7 @@ export function Dashboard({
     const visible = new Set(feed.games.flatMap((g) => g.inbox.seats.map((s) => draftKey(g, s))));
     for (const key of drafts.keys()) if (!visible.has(key)) drafts.delete(key);
   }, [drafts, feed]);
-  const { pending, operation, busy, play, refresh } = session;
+  const { pending, operation, busy, play, refresh, markOverride } = session;
   const sync = useCallback(() => refresh(true), [refresh]);
   useActivityPush(feed.pilot && !session.demo ? token : undefined, () => navigate('activity'));
   function openGame(circleId: string, seatId?: string) {
@@ -457,6 +457,7 @@ export function Dashboard({
   }>();
   const onWallet = useCallback(
     (shop: import('@fimb/contracts').ShopView) => {
+      markOverride(feed.profile);
       setSnapshot({
         profile: feed.profile,
         wallet: {
@@ -467,14 +468,17 @@ export function Dashboard({
         },
       });
     },
-    [feed.profile],
+    [feed.profile, markOverride],
   );
   const wallet = snapshot?.profile === feed.profile ? snapshot.wallet : feed.wallet;
   const tabs = feed.pilot ? (['daily', 'rewards', 'shop'] as const) : (['social'] as const);
   const [recap, setRecap] = useState<{ profile: HomeFeed['profile']; ready: boolean }>();
   const onRecap = useCallback(
-    (ready: boolean) => setRecap({ profile: feed.profile, ready }),
-    [feed.profile],
+    (ready: boolean) => {
+      markOverride(feed.profile);
+      setRecap({ profile: feed.profile, ready });
+    },
+    [feed.profile, markOverride],
   );
   const earned = recap?.profile === feed.profile ? recap.ready : feed.rewardsReady;
   const atTable = !!(feed.pilot && game && seat && !safety && !invites);
