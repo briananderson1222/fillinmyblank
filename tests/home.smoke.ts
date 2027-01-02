@@ -1023,6 +1023,146 @@ test('a cached resume records a due visit without rolling back the Shop balance'
   expect(reads).toBe(4);
 });
 
+async function rewardsWallet(t: TestContext) {
+  const reads: Route[] = [];
+  const page = await browserFixture(
+    t,
+    async (route, { pathname }) => {
+      if (pathname === '/v1/home') {
+        const replacement = route.request().headers().authorization === 'Bearer replacement';
+        return reply(route, {
+          profile: replacement ? { id: 'other', name: 'Ren' } : profile,
+          games: [],
+          pilot: { matching: false },
+        });
+      }
+      if (pathname === '/v1/rewards')
+        return reply(route, {
+          level: 1,
+          xp: 20,
+          nextLevelXp: 100,
+          streak: { days: 1 },
+          challenges: [],
+          achievements: [],
+        });
+      if (pathname === '/v1/shop') {
+        reads.push(route);
+        return;
+      }
+      if (pathname.endsWith('/rankings/friends'))
+        return reply(route, { season: 'May', entries: [] });
+      return reply(route, {});
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await page.clock.setSystemTime(new Date(Date.UTC(2027, 4, 1, 12)));
+  const hold = async (name = 'Goals') => {
+    const index = reads.length;
+    await button(page, name).click();
+    await expect.poll(() => reads.length).toBe(index + 1);
+    return reads[index];
+  };
+  const ranks = async () => {
+    await button(page, 'Ranks').click();
+    await expect(page.getByText(/Friends top 20/)).toBeVisible();
+  };
+  const settle = async (route: Route, balance: number, claimed = true) => {
+    await reply(route, { balance, badges: [], owned: [], gift: { claimed, coins: 2 } });
+    await expect(page.getByText(`${balance} Laugh Coins`, { exact: true })).toBeVisible();
+  };
+  const loading = page.getByText('Loading balance…');
+  return { page, hold, ranks, settle, loading };
+}
+
+test('Goals previews only the last balance and still checks payouts, gifts and revocation', async (t) => {
+  const { page, hold, ranks, settle, loading } = await rewardsWallet(t);
+  await settle(await hold('Rewards & standings'), 5, false);
+  const gift = button(page, 'Open daily gift');
+  await expect(gift).toBeVisible();
+  await ranks();
+  const refresh = await hold();
+  await expect(page.getByText(/Last balance · 5 Laugh Coins/)).toBeVisible();
+  await expect(gift).toHaveCount(0);
+  await settle(refresh, 9);
+  await expect(gift).toHaveCount(0);
+  await ranks();
+  const drop = await hold();
+  await expect(page.getByText(/Last balance · 9 Laugh Coins/)).toBeVisible();
+  await drop.abort('internetdisconnected');
+  await expect(page.getByText(/Couldn’t load your coin balance/)).toBeVisible();
+  await ranks();
+  const retry = await hold();
+  await expect(loading).toBeVisible();
+  await settle(retry, 0);
+  await ranks();
+  const revoked = await hold();
+  await expect(page.getByText(/Last balance · 0 Laugh Coins/)).toBeVisible();
+  await reply(revoked, {}, 401);
+  await expect(page.getByText(/You’ve been signed out/)).toBeVisible();
+  await expect(page.getByText(/Last balance/)).toHaveCount(0);
+});
+
+test('Goals expires a preview from request start and invalidates it on refresh and clock changes', async (t) => {
+  const { page, hold, ranks, settle, loading } = await rewardsWallet(t);
+  const midnight = Date.UTC(2027, 4, 2);
+  const time = (offset: number) => page.clock.setSystemTime(new Date(midnight + offset));
+  await time(-60_000);
+  const first = await hold('Rewards & standings');
+  await time(-50_000);
+  await settle(first, 5);
+  await ranks();
+  await time(-44_000);
+  const expired = await hold();
+  await expect(loading).toBeVisible();
+  await settle(expired, 6);
+  for (const offset of [-50_000, -5_000, 1000]) {
+    await ranks();
+    await time(offset);
+    const read = await hold();
+    await expect(loading).toBeVisible();
+    await settle(read, 7);
+  }
+  await ranks();
+  await button(page, 'Refresh rewards').click();
+  await expect(button(page, 'Refresh rewards')).toBeEnabled();
+  const manual = await hold();
+  await expect(loading).toBeVisible();
+  await settle(manual, 8);
+  await ranks();
+  await time(12_000);
+  const slow = await hold();
+  await expect(page.getByText(/Last balance · 8 Laugh Coins/)).toBeVisible();
+  await page.clock.fastForward(5000);
+  await expect(loading).toBeVisible();
+  await settle(slow, 9);
+});
+
+test('a stalled Goals read cannot block a second read or follow a replacement guest', async (t) => {
+  const { page, hold, ranks, settle, loading } = await rewardsWallet(t);
+  const old = await hold('Rewards & standings');
+  await ranks();
+  const next = await hold();
+  await expect(loading).toBeVisible();
+  await settle(next, 9);
+  await reply(old, { balance: 3, badges: [], owned: [] });
+  await ranks();
+  const pending = await hold();
+  await expect(page.getByText(/Last balance · 9 Laugh Coins/)).toBeVisible();
+  await page.goBack();
+  await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Ren Profile/)).toBeVisible();
+  const current = await hold('Rewards & standings');
+  await expect(loading).toBeVisible();
+  await settle(current, 2);
+  await reply(pending, {}, 401);
+  await ranks();
+  await hold();
+  await expect(page.getByText(/Last balance · 2 Laugh Coins/)).toBeVisible();
+});
+
 test('an unchanged home check restores the server reward indicator without a wallet update', async (t) => {
   const feed: HomeFeed = {
     profile,

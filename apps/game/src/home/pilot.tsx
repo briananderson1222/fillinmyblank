@@ -10,7 +10,16 @@ import type {
   HighlightAction,
   HighlightResponse,
 } from '@fimb/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createRef,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { request } from '../client';
 import { demoToken } from '../review';
@@ -158,6 +167,10 @@ export function History({ feed, token, initialCircle }: Props) {
 export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit }: Props) {
   const daily = () => visit?.('daily');
   const [revision, refreshed] = useState(0);
+  const wallet = useMemo(
+    () => ({ token, onWallet, revision, last: createRef<BalanceRead>() }),
+    [token, onWallet, revision],
+  );
   const [profile, setProfile] = useState<ProfileRewards>();
   const hasRecap = profile && !!profile.recap;
   useEffect(() => {
@@ -245,7 +258,7 @@ export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit
           save={run}
           error={error}
           pending={pending}
-          wallet={<Wallet onWallet={onWallet} key={revision} token={token} visit={visit} />}
+          wallet={<Wallet wallet={wallet} visit={visit} />}
           play={play}
         >
           <Standings token={token} games={games} revision={revision} />
@@ -268,25 +281,56 @@ export function Awards({ token, onRecap, onWallet, feed, reduce, openGame, visit
   );
 }
 
+type BalanceRead = { balance: number; started: number; tick: number };
+type WalletVisit = Pick<Props, 'token' | 'onWallet'> & {
+  revision: number;
+  last: RefObject<BalanceRead | null>;
+};
+
+function coins(balance: number) {
+  return `${balance} Laugh Coin${balance === 1 ? '' : 's'}`;
+}
+
 // The profile read settles challenge payouts first. A wallet outage shouldn't hide ribbons.
-function Wallet({ token, visit, onWallet }: Pick<Props, 'token' | 'visit' | 'onWallet'>) {
+function Wallet({ wallet, visit }: Pick<Props, 'visit'> & { wallet: WalletVisit }) {
   const [shop, setShop] = useState<ShopView | null>();
-  useEffect(() => {
+  const [preview, setPreview] = useState<number>();
+  useLayoutEffect(() => {
     let active = true;
+    const { token, onWallet, last } = wallet;
+    const started = Date.now();
+    const tick = performance.now();
+    const prior = last.current;
+    // Each return still checks the session and settles another reward batch.
+    // Consume the preview so a failed or interrupted read cannot pass it on.
+    last.current = null;
+    const remaining =
+      prior && started >= prior.started
+        ? Math.min(
+            15_000 - Math.max(started - prior.started, tick - prior.tick),
+            (Math.floor(prior.started / 86_400_000) + 1) * 86_400_000 - started,
+          )
+        : 0;
+    setShop(undefined);
+    setPreview(remaining > 0 ? prior?.balance : undefined);
+    const expiry = remaining > 0 ? setTimeout(() => setPreview(undefined), remaining) : undefined;
     request<ShopView>('shop', token)
       .then((result) => {
         if (active) {
+          last.current = { balance: result.balance, started, tick };
           setShop(result);
           onWallet?.(result);
         }
       })
       .catch(() => {
         if (active) setShop(null);
-      });
+      })
+      .finally(() => clearTimeout(expiry));
     return () => {
+      clearTimeout(expiry);
       active = false;
     };
-  }, [token, onWallet]);
+  }, [wallet]);
   const badge = shop?.badges.find((b) => b.id === shop.equipped);
   const next = shop?.badges
     .filter((b) => !shop.owned.includes(b.id))
@@ -300,9 +344,7 @@ function Wallet({ token, visit, onWallet }: Pick<Props, 'token' | 'visit' | 'onW
         </View>
       )}
       {badge && <ProfileBadge badge={badge} />}
-      <Text style={s.label}>
-        {shop.balance} Laugh Coin{shop.balance === 1 ? '' : 's'}
-      </Text>
+      <Text style={s.label}>{coins(shop.balance)}</Text>
       <Text style={s.body}>
         {next
           ? shop.balance >= next.price
@@ -322,9 +364,11 @@ function Wallet({ token, visit, onWallet }: Pick<Props, 'token' | 'visit' | 'onW
     </>
   ) : (
     <Text style={s.body}>
-      {shop === null
-        ? 'Couldn’t load your coin balance. Refresh to try again.'
-        : 'Loading balance…'}
+      {shop === undefined && preview !== undefined
+        ? `Last balance · ${coins(preview)} · Checking…`
+        : shop === null
+          ? 'Couldn’t load your coin balance. Refresh to try again.'
+          : 'Loading balance…'}
     </Text>
   );
 }
