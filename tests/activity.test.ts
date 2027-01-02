@@ -196,6 +196,42 @@ test(
 );
 
 test(
+  'a returning player sees the newest 20 visible events with ties broken at the 14-day boundary',
+  { skip: !connectionString },
+  async (t) => {
+    let now = start + 14 * day;
+    const { db, add, read } = await fixture(t, () => now);
+    await db.query(
+      `INSERT INTO activity_events(event_key,round_key,player,circle,mode,kind,happened)
+       VALUES ('a','a',$1,$2,'friends','won',$3), ('b','b',$1,$2,'friends','prompt_ready',$3)`,
+      [player, circle, start],
+    );
+    const replies = Array.from({ length: 18 }, (_, i) => event('answered', start + i + 1));
+    const peer = uid();
+    await add(
+      ...replies,
+      ...Array.from({ length: 30 }, (_, i) => ({ ...event('won', now - i), playerId: peer })),
+      { ...event('won', now), circleId: uid() },
+      { ...event('daily_completed', now), mode: 'daily' },
+      event('posted', now),
+      event('verdict', now + 2),
+    );
+    const latest = [
+      { kind: 'daily_completed', occurredAt: now },
+      ...replies.reverse().map(({ kind, occurredAt }) => ({ kind, occurredAt, circleId: circle })),
+    ];
+    const query = t.mock.method(db, 'query');
+    assert.deepEqual((await read()).items, [
+      ...latest,
+      { kind: 'turn_ready', occurredAt: start, circleId: circle },
+    ]);
+    assert.equal(query.mock.callCount(), 2); // Preferences and feed after authorization.
+    now++;
+    assert.deepEqual((await read()).items, latest);
+  },
+);
+
+test(
   'older turns stay in the feed without crowding earned rewards out of the first claim',
   { skip: !connectionString },
   async (t) => {
