@@ -63,13 +63,25 @@ export async function exclusions(tx: PoolClient, ids: string[]) {
 export function resolveExclusions(ids: string[], rows: Exclusion[]) {
   // A ticket can outlive its owner's account link. Recheck the whole roster
   // under the room locks before the engine can fill a waiting blank.
-  const eligible = new Set(rows.filter((row) => row.b === null).map((row) => row.a));
-  const pairs = new Set(
-    rows.filter((row) => row.b !== null).map((r) => [r.a, r.b].sort().join('/')),
-  );
+  const eligible = new Set<string>();
+  // Group search revisits the same pairs. Index both directions once per turn
+  // so each check can use the player IDs directly.
+  const pairs = new Map<string, Set<string>>();
+  function add(a: string, b: string) {
+    const peers = pairs.get(a);
+    if (peers) peers.add(b);
+    else pairs.set(a, new Set([b]));
+  }
+  for (const { a, b } of rows) {
+    if (b === null) eligible.add(a);
+    else {
+      add(a, b);
+      add(b, a);
+    }
+  }
   return {
     invited: ids.filter((id) => eligible.has(id)),
-    blocked: (a: string, b: string) => pairs.has([a, b].sort().join('/')),
+    blocked: (a: string, b: string) => pairs.get(a)?.has(b) ?? false,
   };
 }
 

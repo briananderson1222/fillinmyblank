@@ -86,6 +86,32 @@ const button = (page: Page, name: string | RegExp) => page.getByRole('button', {
 const choices = (page: Page) => page.locator('[aria-pressed]');
 const refresh = (page: Page) => button(page, 'Refresh games').click();
 
+test('Play now goes straight to an unranked four-card hand and never submits a pick', async (t) => {
+  const { context } = await circle(t);
+  const page = await context.newPage();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let moves = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('/v1/moves')) moves++;
+  });
+  await page.goto('https://game.fillinmyblank.com/');
+  const play = button(page, 'Play now with bots');
+  await expect(play).toBeInViewport();
+  await play.click();
+  await expect(page.getByText('PIP · BOT JUDGE')).toBeVisible();
+  await expect(choices(page)).toHaveCount(4);
+  await choices(page).first().click();
+  await expect(button(page, 'Send my card')).toBeEnabled();
+  expect(moves).toBe(0);
+  await button(page, 'Send my card').click();
+  await expect(page.getByText(/won!/)).toBeVisible();
+  expect(moves).toBe(1);
+  await button(page, 'Exit practice').click();
+  await expect(play).toBeEnabled();
+  await button(page, 'Practice with 4 bots').click();
+  await expect(choices(page)).toHaveCount(3);
+});
+
 test('practice controls work while Slab loads and stay in place when it arrives', async (t) => {
   const { context } = await circle(t);
   const page = await context.newPage();

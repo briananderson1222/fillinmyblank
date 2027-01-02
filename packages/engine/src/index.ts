@@ -85,19 +85,38 @@ const day = 86_400_000;
 export function roundDeadline(start: number) {
   return start + 2 * day;
 }
-function phase(seat: Seat, now: number) {
+// A visit needs only the presence of a prompt, submitted answers and the
+// viewer’s outstanding hand. Use the same clock and ballot rules as a move.
+export type VisitSeat = {
+  mine: boolean;
+  prompt: boolean;
+  postedAt: number | null;
+  ballotAt: number | null;
+  entries: { passed?: true; answer?: true; pending?: true }[];
+};
+
+function phase(seat: Seat | VisitSeat, now: number) {
   if (!seat.prompt) return 'new';
   if (seat.entries.filter((entry) => !entry.passed).length < 2) return 'expired';
-  if (seat.ballotAt !== undefined && now >= seat.ballotAt)
+  if (seat.ballotAt != null && now >= seat.ballotAt)
     return now >= roundDeadline(seat.ballotAt) ? 'expired' : 'judge';
   // A completed ballot from an older snapshot remains playable.
   if (seat.entries.every((entry) => entry.answer || entry.passed)) return 'judge';
-  if (seat.postedAt !== undefined && now >= roundDeadline(seat.postedAt)) return 'expired';
+  if (seat.postedAt != null && now >= roundDeadline(seat.postedAt)) return 'expired';
   return 'collect';
 }
 
-function enoughToClose(seat: Seat) {
+function enoughToClose(seat: Seat | VisitSeat) {
   return seat.entries.filter((entry) => entry.answer).length >= 3;
+}
+
+export function busyInbox(seats: VisitSeat[], now: number) {
+  return seats.some((seat) => {
+    const stage = phase(seat, now);
+    if (!seat.mine) return stage === 'collect' && seat.entries.some((entry) => entry.pending);
+    if (stage === 'new') return seats.length >= 3;
+    return stage === 'judge' || stage === 'expired' || enoughToClose(seat);
+  });
 }
 
 function scheduleBallot(seat: Seat, now: number) {
@@ -177,12 +196,15 @@ export function advance(
     lastAudience,
   };
 }
+function ballotAnswers(seat: Seat) {
+  return seat.entries.flatMap((e) => (e.answer ? [e.answer] : []));
+}
 function turn(seat: Seat, actor: string, now: number, timed = false): Turn {
   const stage = phase(seat, now);
   if (stage === 'expired') return { kind: seat.owner === actor ? 'expired' : 'idle' };
   if (seat.owner === actor) {
     if (!seat.prompt) return { kind: 'choose', prompts: seat.prompts };
-    const answers = seat.entries.flatMap((e) => (e.answer ? [e.answer] : []));
+    const answers = ballotAnswers(seat);
     if (stage === 'judge')
       return {
         kind: 'judge',
@@ -300,21 +322,16 @@ function playBots(state: Circle, random: Random) {
   for (const [persona, bot] of bots.entries()) {
     const seat = state.seats.find((s) => s.owner === bot);
     if (!seat) throw new RuleError('Missing practice seat');
-    const view = turn(seat, bot, 0);
-    if (view.kind === 'judge') {
+    const stage = phase(seat, 0);
+    if (stage === 'judge') {
+      const answers = ballotAnswers(seat);
       const index = favorite(
-        view.answers.map((a) => a.card),
+        answers.map((a) => a.card),
         persona,
         random,
       );
-      advance(
-        state,
-        bot,
-        { kind: 'crown', seat: seat.id, answer: view.answers[index].id },
-        random,
-        0,
-      );
-    } else if (view.kind === 'expired') {
+      advance(state, bot, { kind: 'crown', seat: seat.id, answer: answers[index].id }, random, 0);
+    } else if (stage === 'expired') {
       advance(state, bot, { kind: 'renew', seat: seat.id }, random, 0);
     }
   }
@@ -329,8 +346,12 @@ function playBots(state: Circle, random: Random) {
         0,
       );
   }
+  // Only submissions remain. Keep bot and seat order for random draws.
+  const pending = state.seats.filter((seat) =>
+    seat.entries.some((entry) => !entry.answer && !entry.passed && bots.includes(entry.player)),
+  );
   for (const [persona, bot] of bots.entries()) {
-    for (const seat of state.seats) {
+    for (const seat of pending) {
       const view = turn(seat, bot, 0);
       if (view.kind === 'answer')
         advance(
