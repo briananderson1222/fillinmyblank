@@ -8,6 +8,8 @@
   "visitQueries": 2,
   "inviteGuestDatabaseBytes": 4096,
   "inviteGuestQueries": 5,
+  "botResumeQueries": 3,
+  "botResumeBytesSent": 1100,
   "homePageBytes": 24576,
   "cappedRewardVisitQueries": 4,
   "rewardProfileBytes": 3072,

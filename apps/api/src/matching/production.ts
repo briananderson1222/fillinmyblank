@@ -31,6 +31,12 @@ export function rollout(players?: string, queue?: string): Gate | undefined {
     return { access: 'members', paused: queue === 'paused' };
 }
 
+function botView(actor: string, career?: BotCareer | null) {
+  const view: MatchingView = { access: 'bots', queue: 'closed', games: [] };
+  botTable(career ?? { rounds: 0, wins: 0 }, actor, undefined, random, view);
+  return view;
+}
+
 const memberSession = `SELECT p.id,p.practice,EXISTS(SELECT FROM identities WHERE player=p.id) AS linked
   FROM sessions s JOIN players p ON p.id=s.player WHERE s.digest=$1`;
 
@@ -152,15 +158,18 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
     const tx = await pool.connect();
     try {
       const soloRead = gate.access === 'bots' && !command;
+      const soloStart = gate.access === 'bots' && command?.kind === 'startBots';
       const { rows } = await tx.query<{
         id: string;
         practice: boolean;
-        career?: BotCareer;
+        career?: BotCareer | null;
+        saved?: boolean | null;
         linked?: boolean;
         visit?: Visit | null;
       }>(
-        soloRead
-          ? `SELECT p.id,p.practice,b.career FROM sessions s JOIN players p ON p.id=s.player
+        soloRead || soloStart
+          ? `SELECT p.id,p.practice,${soloRead ? 'b.career' : "b.career ? 'table' AS saved"}
+          FROM sessions s JOIN players p ON p.id=s.player
           LEFT JOIN matching_bots b ON b.player=p.id WHERE s.digest=$1`
           : gate.access === 'members'
             ? command
@@ -181,12 +190,19 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
         const view = unchangedVisit(visit, actor, queue, clock());
         if (view) return view;
       }
-      if (soloRead) {
-        const view: MatchingView = { access: 'bots', queue: 'closed', games: [] };
-        botTable(rows[0].career ?? { rounds: 0, wins: 0 }, actor, undefined, random, view);
-        return view;
-      }
+      if (soloRead) return botView(actor, rows[0].career);
       if (command) await throttle(tx, actor, command, clock());
+      if (soloStart && rows[0].saved) {
+        // The first lookup is only a hint. Recheck the same authorized player,
+        // session and deal after admission. A busy or missing row falls through.
+        const { rows } = await tx.query<{ career: BotCareer }>(
+          `SELECT b.career FROM sessions s JOIN players p ON p.id=s.player
+           JOIN matching_bots b ON b.player=p.id
+           WHERE s.digest=$1 AND p.id=$2 AND NOT p.practice FOR SHARE SKIP LOCKED`,
+          [digest, actor],
+        );
+        if (rows[0]?.career.table) return botView(actor, rows[0].career);
+      }
       await tx.query('BEGIN');
       try {
         const block = await lockPlayers(tx, actor, gate.access === 'members' ? command : undefined);
@@ -214,8 +230,9 @@ export function productionMatches(pool: Pool, gate: Gate, clock: () => number) {
           command?.kind === 'startBots'
             ? { ...command, botCount: command.botCount ?? legacyBotCount }
             : command;
+        const resumed = soloStart && career.table;
         botTable(career, actor, solo ? action : undefined, random, view);
-        if (solo)
+        if (solo && !resumed)
           await tx.query(
             `INSERT INTO matching_bots(player,career) VALUES($1,$2)
           ON CONFLICT(player) DO UPDATE SET career=excluded.career`,
