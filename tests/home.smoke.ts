@@ -1164,6 +1164,86 @@ test('linked photo is cropped locally, reversible, absent from ballots and remov
   expect(requests.join(' ')).not.toMatch(/private-file|private-comment|data:image|\/9j\//);
 });
 
+test('web crops keep the rotated photo framing and release every bitmap on cancel', async (t) => {
+  const feed: HomeFeed = {
+    profile: { ...profile, provider: 'email' },
+    pilot: { matching: false },
+    games: [],
+  };
+  const page = await browserFixture(t, async (route, url) =>
+    reply(route, url.pathname === '/v1/home' ? feed : { providers: [] }),
+  );
+  await button(page, /Profile & invites/).click();
+  const jpg = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3601;
+    canvas.height = 1800;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Expected a canvas');
+    ctx.fillStyle = 'blue';
+    ctx.fillRect(0, 0, 1800, 1800);
+    ctx.fillStyle = 'red';
+    ctx.fillRect(1800, 0, 1801, 1800);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  const pixels = Buffer.from(jpg, 'base64');
+  // EXIF orientation 6 turns the blue left half into the top half.
+  const buffer = Buffer.concat([
+    pixels.subarray(0, 2),
+    Buffer.from('ffe1002245786966000049492a0008000000010012010300010000000600000000000000', 'hex'),
+    pixels.subarray(2),
+  ]);
+  const crop = page.getByLabel('Photo crop preview').locator('img');
+  const colors = () =>
+    crop.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const ctx = document.createElement('canvas').getContext('2d');
+      if (!ctx) throw new Error('Expected a canvas');
+      ctx.drawImage(img, 0, 0, 2, 2);
+      return [0, 1].map((y) => {
+        const [red, , blue] = ctx.getImageData(0, y, 1, 1).data;
+        return red > blue ? 'red' : 'blue';
+      });
+    });
+  const decoder = await page.evaluateHandle(() => window.createImageBitmap);
+  for (const mode of ['resize', 'ignore', 'reject']) {
+    const bitmaps = await page.evaluateHandle(
+      ({ decoder, mode }) => {
+        const images: ImageBitmap[] = [];
+        window.createImageBitmap = new Proxy(decoder, {
+          async apply(target, receiver, args) {
+            if (args[0] instanceof ImageBitmap) {
+              if (mode === 'reject') throw new Error('Resize unsupported');
+              if (mode === 'ignore') args.length = 1;
+            }
+            const image = await Reflect.apply(target, receiver, args);
+            images.push(image);
+            return image;
+          },
+        });
+        return images;
+      },
+      { decoder, mode },
+    );
+    const chooser = page.waitForEvent('filechooser');
+    await button(page, 'Choose photo').click();
+    await (await chooser).setFiles({ name: 'rotated.jpg', mimeType: 'image/jpeg', buffer });
+    await expect(crop).toBeVisible();
+    const live = () =>
+      bitmaps.evaluate((images) => images.filter((b) => b.width).map((b) => [b.width, b.height]));
+    expect(await bitmaps.evaluate((images) => images.length)).toBe(mode === 'reject' ? 1 : 2);
+    expect(await live()).toEqual(mode === 'resize' ? [[576, 1152]] : [[1800, 3601]]);
+    expect(await colors()).toEqual(['blue', 'red']);
+    const zoom = button(page, 'Zoom in');
+    for (let i = 0; i < 4; i++) await zoom.click();
+    await expect(zoom).toBeDisabled();
+    await button(page, 'Move crop up').click();
+    await expect.poll(colors).toEqual(['blue', 'blue']);
+    await button(page, 'Cancel crop').click();
+    expect(await live()).toEqual([]);
+  }
+});
+
 test('portrait cache rejects a different owner or external URL and clears on verified deletion', async (t) => {
   const feed: HomeFeed = {
     profile: { ...profile, provider: 'email' },
