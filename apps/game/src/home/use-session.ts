@@ -328,10 +328,11 @@ export function useSession(onInvite: (code: string) => void) {
       joined();
       await restore(true, []);
     }, 'join');
-  const soloGame = (botCount: number) =>
+  const soloGame = (botCount: number, dealt?: () => void) =>
     run(async () => {
       const session = await practice(botCount);
       await saveGuest(session.token, true);
+      dealt?.();
       await restore(true, []);
     }, 'practice');
   const remove = (practice: boolean) =>

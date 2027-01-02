@@ -1042,7 +1042,12 @@ async function rewardsWallet(t: TestContext) {
           xp: 20,
           nextLevelXp: 100,
           streak: { days: 1 },
-          challenges: [],
+          dailyBlank: { completed: false, coins: 2, xp: 100, resetsAt: Date.UTC(2027, 4, 2) },
+          challenges: [
+            { period: 'daily', goal: 'Answer three blanks', coins: 2, progress: 1, target: 3 },
+            { period: 'weekly', goal: 'Crown three winners', coins: 4, progress: 2, target: 3 },
+          ],
+          cup: { score: 2, title: 'Bench duty', criterion: 'Judge' },
           achievements: [],
         });
       if (pathname === '/v1/shop') {
@@ -1069,7 +1074,12 @@ async function rewardsWallet(t: TestContext) {
     await expect(page.getByText(/Friends top 20/)).toBeVisible();
   };
   const settle = async (route: Route, balance: number, claimed = true) => {
-    await reply(route, { balance, badges: [], owned: [], gift: { claimed, coins: 2 } });
+    await reply(route, {
+      balance,
+      badges: [],
+      owned: [],
+      gift: { claimed, coins: 2, resetsAt: Date.UTC(2027, 4, 2) },
+    });
     await expect(page.getByText(`${balance} Laugh Coins`, { exact: true })).toBeVisible();
   };
   const loading = page.getByText('Loading balance…');
@@ -1083,7 +1093,8 @@ test('Goals previews only the last balance and still checks payouts, gifts and r
   await expect(gift).toBeVisible();
   await ranks();
   const refresh = await hold();
-  await expect(page.getByText(/Last balance · 5 Laugh Coins/)).toBeVisible();
+  await expect(page.getByText(/Last balance · 5 Laugh Coins/)).toBeInViewport();
+  await expect(button(page, 'Open Daily Blank →')).toBeVisible();
   await expect(gift).toHaveCount(0);
   await settle(refresh, 9);
   await expect(gift).toHaveCount(0);

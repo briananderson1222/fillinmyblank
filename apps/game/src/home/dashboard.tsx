@@ -416,6 +416,16 @@ export function Dashboard({
     consume,
   );
   const needsLink = place === 'matching' && feed.quickPlayRequiresLink;
+  // Only a deliberate tap can deal. A deep link, back or reload just opens the lobby.
+  const instant = useRef(false);
+  const consumeInstant = useCallback(() => {
+    const requested = instant.current;
+    instant.current = false;
+    return requested;
+  }, []);
+  useEffect(() => {
+    if (place !== 'matching' || needsLink) instant.current = false;
+  }, [place, needsLink]);
   useEffect(() => {
     setMatchingGuest(needsLink ? feed.profile.id : undefined);
   }, [needsLink, feed.profile.id, setMatchingGuest]);
@@ -713,6 +723,7 @@ export function Dashboard({
           equipDisabled={busy}
           onRecap={onRecap}
           initialCircle={historyGroup}
+          consumeInstant={consumeInstant}
           visit={navigate}
           portrait={place === 'shop' ? { id: avatar.value, photo } : undefined}
           feed={feed}
@@ -979,15 +990,39 @@ export function Dashboard({
                         ? `${short.title} needs ${short.inbox.seats.length === 1 ? 'two more players' : 'one more player'}.`
                         : setup
                           ? 'Ask the host to invite friends. Play starts with 3 people.'
-                          : 'You’re free to go. The tiny lawyer got you out early. Refresh when you come back.'}
+                          : 'No turns waiting. Your next round can start right here.'}
                   </Text>
+                  {feed.pilot?.matching && (
+                    <View style={{ gap: 4 }}>
+                      <Button
+                        title={feed.pilot.bots ? 'Play now with bots →' : 'Find players →'}
+                        color={gold}
+                        disabled={busy}
+                        act={() => {
+                          instant.current = !!feed.pilot?.bots;
+                          navigate('matching');
+                        }}
+                      />
+                      <Text style={s.body}>
+                        {feed.pilot.bots
+                          ? 'Your bot table saves its own score. No waiting or invites.'
+                          : feed.quickPlayRequiresLink
+                            ? 'Connect to play with people, or practice with bots below.'
+                            : 'Choose Quick Play or a private party. Bots are always labeled.'}
+                      </Text>
+                    </View>
+                  )}
                   {!feed.games.length && (
-                    <Button title="Create or join →" act={() => navigate('profile')} color={gold} />
+                    <Button
+                      title="Create or join →"
+                      act={() => navigate('profile')}
+                      color={feed.pilot?.matching ? paper : gold}
+                    />
                   )}
                   {short && (
                     <Button
                       title="Invite friends →"
-                      color={gold}
+                      color={feed.pilot?.matching ? paper : gold}
                       act={() => navigate({ circleId: short.circleId, invites: true })}
                     />
                   )}
