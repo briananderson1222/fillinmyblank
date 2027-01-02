@@ -98,6 +98,12 @@ test('fresh guests and practice each commit in one statement or leave no rows', 
   assert.equal(group.expiresAt, 604801000);
   assert.ok(group.invite);
   assert.deepEqual(await store.group(session, group.circleId, 'read', clock), group);
+  const before = await store.get(session);
+  await assert.rejects(
+    store.enter({ session, guest: { name: 'Newcomer' }, invite: group.invite }, clock),
+    { code: '23505' },
+  );
+  assert.deepEqual(await store.get(session), before);
 
   const practice = await hash(secret());
   queries = 0;
