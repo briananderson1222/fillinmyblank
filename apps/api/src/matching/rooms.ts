@@ -1,5 +1,11 @@
 import type { MatchingCommand } from '@fimb/contracts';
-import { emptyMatching, eraseMatching, type MatchingState, RuleError } from '@fimb/engine';
+import {
+  emptyMatching,
+  eraseMatching,
+  type MatchingState,
+  quickCleanupAt,
+  RuleError,
+} from '@fimb/engine';
 import type { PoolClient } from 'pg';
 import { random } from '../social/model.ts';
 
@@ -43,12 +49,19 @@ export async function loadRooms(
   return loaded(slots, parties);
 }
 
-function loaded(slots: Slot[], parties: Row[]) {
+// Both reads start in slot order. Keep that tie-break for equal expiries.
+export function roomState(quick: Ticket[], parties: Party[]) {
   const state = emptyMatching();
-  state.quick = slots
-    .flatMap((x) => (x.ticket ? [x.ticket] : []))
-    .sort((a, b) => a.expiresAt - b.expiresAt);
-  state.parties = parties.map((x) => x.party);
+  state.quick = quick.sort((a, b) => a.expiresAt - b.expiresAt);
+  state.parties = parties;
+  return state;
+}
+
+function loaded(slots: Slot[], parties: Row[]) {
+  const state = roomState(
+    slots.flatMap((x) => (x.ticket ? [x.ticket] : [])),
+    parties.map((x) => x.party),
+  );
   const before = new Map([...state.quick, ...state.parties].map((x) => [x.id, JSON.stringify(x)]));
   const changed = (x: Party | Ticket) => before.get(x.id) !== JSON.stringify(x);
   async function save(tx: PoolClient) {
@@ -60,7 +73,11 @@ function loaded(slots: Slot[], parties: Row[]) {
       const row =
         slots.find((x) => x.ticket?.id === ticket.id) ?? free.splice(Math.max(0, prior), 1)[0];
       if (!row) throw new RuleError('This queue is full. Try again later.');
-      return { bucket: row.bucket, slot: row.slot, ticket };
+      return {
+        bucket: row.bucket,
+        slot: row.slot,
+        ticket: { ...ticket, cleanupAt: quickCleanupAt(ticket) },
+      };
     });
     const edits = [
       ...updates,

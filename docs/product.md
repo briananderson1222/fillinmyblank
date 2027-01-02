@@ -14,6 +14,8 @@ A free pass is final once confirmed. If fewer than two replies remain possible, 
 
 Practice starts with four bots. Players can choose two to seven. Each bot has a portrait, a favorite theme and a few lines of its own. The judge gives a hint before players send a card. Winning a bot’s vote earns a practice star, and every three stars earns a hat trick. These are table scores only. After crowning a bot, a player can answer that bot’s blank in one tap. Both roles are available immediately. Practice time is frozen. The next deal is computed in the same transaction as the human action. The bot evaluates only anonymous answer text. No fabricated activity belongs in friend groups, matchmaking counts or retention metrics.
 
+Rewards shows today's Daily Blank, free gift and answer goal with their actual coin values. Open a task for the matching screen or an available hand. A three-point title in the Friends’ cup lasts until the weekly reset. It decorates the personal Goals view only. The daily and weekly tasks use the existing reward ledger and a refresh cannot issue an extra payout.
+
 ## Focused feature threads
 
 1. **Return visits.** Add recoverable identities and bounded invite lifetime, mute and quiet hours, opt-in digest and deep links. Failing to deliver a notification must never roll back a turn.

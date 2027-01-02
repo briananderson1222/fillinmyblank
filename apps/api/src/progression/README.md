@@ -1,6 +1,6 @@
 # Progression integration
 
-Open **Rewards & standings** on a persistent human profile. Goals links to a waiting verdict, an answerable blank or Daily Blank. A first Daily entry unlocks Hot Off the Press without waiting on friends. Entry pays 100 XP and 2 Laugh Coins once per UTC day, separately from the three-answer daily challenge. The recap celebrates earned XP, level changes and new ribbons until dismissed. The player can wear or remove a ribbon privately. Shop pins and Laugh Coins remain separate. No purchase changes a score, reward or ballot.
+Open **Rewards & standings** on a persistent human profile. Goals combines the existing three-answer challenge, settled Daily Blank entry and the gift stamp from Shop. Claiming a gift stays in Shop. The private cup score uses this week’s settled counters, including when the viewer is outside the friends’ top 20. The 20-coin weekly reward for crowning three winners is independent of rank. No additional payouts, queries or identifiers are introduced. A first Daily entry unlocks Hot Off the Press without waiting on friends. Entry pays 100 XP and 2 Laugh Coins once per UTC day, separately from the three-answer daily challenge. The recap celebrates earned XP, level changes and new ribbons until dismissed. The player can wear or remove a ribbon privately. Shop pins and Laugh Coins remain separate. No purchase changes a score, reward or ballot.
 
 ## Upgrade and permissions
 

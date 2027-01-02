@@ -466,6 +466,9 @@ noscript {
   --color: var(--coral);
 }
 @keyframes tumble {
+  from {
+    transform: rotate(0deg);
+  }
   to {
     transform: rotate(390deg);
   }

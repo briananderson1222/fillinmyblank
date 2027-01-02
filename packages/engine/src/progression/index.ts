@@ -53,13 +53,15 @@ function extendRun(day: number, before?: PlayRun, after?: PlayRun) {
   };
 }
 
+function weeklyCount(days: RewardWeek, kind: RewardKind) {
+  return Object.values(days).reduce((total, counts) => total + (counts[kind] ?? 0), 0);
+}
+
 function challenges(day: number, week: number, days: RewardWeek): RewardChallenge[] {
   return (['daily', 'weekly'] as const).map((period) => {
     const { kind, goal, target, coins } = rewardRules.challenges[period];
     const daily = period === 'daily';
-    const progress = daily
-      ? (days[day]?.[kind] ?? 0)
-      : Object.values(days).reduce((n, counts) => n + (counts[kind] ?? 0), 0);
+    const progress = daily ? (days[day]?.[kind] ?? 0) : weeklyCount(days, kind);
     return {
       period,
       goal,
@@ -149,6 +151,7 @@ export function profileRewards(
 ): ProfileRewards {
   const { day, week } = rewardPeriod(ms);
   const level = levelAt(xp);
+  const { kind, title: cupTitle, criterion, endsAt } = weeklyRace(week);
   const gap = latest ? day - latest.end : Infinity;
   const achievements: ProfileRewards['achievements'] = [];
   const upcoming: ProfileRewards['upcoming'] = [];
@@ -179,6 +182,14 @@ export function profileRewards(
     nextLevelXp: level * rewardRules.levelSize,
     streak: { days: latest && gap <= 2 ? latest.days : 0, inGrace: gap === 2 },
     challenges: challenges(day, week, days),
+    // Read-only views of settled facts. Payouts still come only from earnReward.
+    dailyBlank: {
+      completed: !!days[day]?.daily_completed,
+      xp: rewardRules.xp.daily_completed,
+      coins: rewardRules.dailyBlankCoins,
+      resetsAt: (day + 1) * dayMs,
+    },
+    cup: { title: cupTitle, criterion, score: weeklyCount(days, kind), endsAt },
     stats: {
       answers: counts.answered ?? 0,
       wins: counts.won ?? 0,
