@@ -1,4 +1,6 @@
 import { useDismissOnBack } from '../feedback/back';
+import { useBrowserPreview } from './browser-motion';
+import { preview } from './timeline';
 import { sets } from './sets';
 import type { ShopBadge, ShopView } from '@fimb/contracts';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -9,7 +11,9 @@ import { Swatch } from './skins';
 export function Balance({ view, reduce }: { view: ShopView; reduce: boolean }) {
   const credit = view.gift?.credited && view.gift.claimed ? view.gift.coins : 0;
   const [pending, setPending] = useState(credit);
+  const counting = pending > 0;
   useEffect(() => {
+    if (!counting) return;
     if (reduce || !credit) {
       setPending(0);
       return;
@@ -18,7 +22,7 @@ export function Balance({ view, reduce }: { view: ShopView; reduce: boolean }) {
       setTimeout(() => setPending(credit - i - 1), 550 + i * 90),
     );
     return () => timers.forEach(clearTimeout);
-  }, [credit, reduce]);
+  }, [counting, credit, reduce]);
   const total = view.balance - (reduce ? 0 : pending);
   return (
     <Text style={s.balance}>
@@ -38,9 +42,10 @@ export function Showcase({
   small: boolean;
   reduce: boolean;
 }) {
-  const t = useEntrance(!reduce, 310);
   const scale = small ? 1.4 : 1.93;
-  const inputRange = [0, 0.65, 1];
+  const parts = useBrowserPreview(reduce, scale);
+  const t = useEntrance(!reduce && !parts, preview.duration);
+  const { inputRange } = preview;
   return (
     <View
       aria-hidden
@@ -58,15 +63,16 @@ export function Showcase({
         ✦
       </Text>
       <Animated.View
+        ref={parts?.[0].ref}
         style={{
           transform: [
             {
               scale: t.interpolate({
                 inputRange,
-                outputRange: [scale * 0.77, scale * 1.07, scale],
+                outputRange: preview.zoom(scale),
               }),
             },
-            { rotate: t.interpolate({ inputRange, outputRange: ['-14deg', '4deg', '0deg'] }) },
+            { rotate: t.interpolate({ inputRange, outputRange: preview.tilt }) },
           ],
         }}
       >
@@ -74,12 +80,13 @@ export function Showcase({
       </Animated.View>
       {children && (
         <Animated.View
+          ref={parts?.[1].ref}
           style={[
             s.fit,
             !reduce && {
               transform: [
-                { translateX: t.interpolate({ inputRange, outputRange: [36, -3, 0] }) },
-                { rotate: t.interpolate({ inputRange, outputRange: ['19deg', '-5deg', '0deg'] }) },
+                { translateX: t.interpolate({ inputRange, outputRange: preview.slide }) },
+                { rotate: t.interpolate({ inputRange, outputRange: preview.turn }) },
               ],
             },
           ]}
