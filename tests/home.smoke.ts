@@ -1395,6 +1395,120 @@ test('repeated sends keep other games moving without making old hands fresh', as
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+async function setOffline(page: Page, offline: boolean) {
+  await page.context().setOffline(offline);
+  await page.waitForFunction((value) => navigator.onLine === !value, offline);
+}
+
+test('a visible offline check recovers a judging turn without refreshing or replaying a request', async (t) => {
+  let reads = 0;
+  let held!: Route;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect([route.request().method(), url.pathname]).toEqual(['GET', '/v1/home']);
+      if (++reads === 2) return route.abort('internetdisconnected');
+      if (reads === 3) {
+        held = route;
+        return;
+      }
+      return reply(route, { profile, games: [game('one', 'Evening', false)] });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await setOffline(page, true);
+  await setOffline(page, false);
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  expect(reads).toBe(2);
+  await setOffline(page, false);
+  await expect.poll(() => reads).toBe(3);
+  await setOffline(page, true);
+  await setOffline(page, false);
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await reply(held, { profile, games: [game('one', 'Evening', true)] });
+  await expect(button(page, /Pick a winner/)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.clock.fastForward(60000);
+  expect(reads).toBe(3);
+});
+
+test('a reconnect to waiting games spends the next check and cannot renew an exhausted schedule', async (t) => {
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      reads++;
+      if (reads === 2 || reads === 4) return route.abort('internetdisconnected');
+      return reply(route, {
+        profile,
+        games: [game('one', reads === 1 ? 'Evening' : 'Restored', false)],
+      });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  const warning = page.getByRole('alert');
+  await expect(warning).toContainText('Can’t reach the game');
+  await page.clock.fastForward(60000);
+  expect(reads).toBe(2);
+  await setOffline(page, false);
+  await expect(button(page, /Bea · Restored/)).toBeVisible();
+  await expect(warning).toHaveCount(0);
+  expect(reads).toBe(3);
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  await expect(warning).toContainText('Can’t reach the game');
+  await setOffline(page, false);
+  await page.clock.fastForward(60000);
+  await expect(warning).toBeVisible();
+  expect(reads).toBe(4);
+  await button(page, 'Refresh games').click();
+  await expect(warning).toHaveCount(0);
+  await page.clock.fastForward(60000);
+  expect(reads).toBe(5);
+});
+
+test('a hidden reconnect waits for the existing foreground restore', async (t) => {
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      if (++reads === 2) return route.abort('internetdisconnected');
+      return reply(route, { profile, games: [game('one', 'Evening', reads > 2)] });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, 'Play next')).toBeEnabled();
+  await setOffline(page, true);
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await setOffline(page, false);
+  await page.clock.fastForward(60000);
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(reads).toBe(2);
+  await page.evaluate(() => Reflect.deleteProperty(document, 'visibilityState'));
+  await resumeDashboard(page);
+  await expect(button(page, /Pick a winner/)).toBeVisible();
+  expect(reads).toBe(3);
+});
+
 test('a successful resume clears a dropped check and restarts the schedule until expiry', async (t) => {
   let reads = 0;
   const page = await browserFixture(

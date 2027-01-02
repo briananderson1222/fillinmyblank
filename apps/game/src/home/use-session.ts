@@ -50,7 +50,7 @@ export function useSession(onInvite: (code: string) => void) {
   const [initialized, setInitialized] = useState(false);
   const [saveSeat, setSaveSeat] = useState<'offer' | 'dismissed'>();
   const [deleted, setDeleted] = useState(false);
-  const [error, setError] = useState<{ message: string; automatic: boolean }>();
+  const [error, setError] = useState<{ message: string; automatic: boolean; offline: boolean }>();
   const [operation, setOperation] = useState<string>();
   const exclusive = useRef(false);
   const authorization = useRef<AbortController | undefined>(undefined);
@@ -125,9 +125,10 @@ export function useSession(onInvite: (code: string) => void) {
       }
       const message = error instanceof Error ? error.message : 'Please try again.';
       const automatic = fromCheck && !(error instanceof Expired);
+      const offline = automatic && Platform.OS === 'web' && !navigator.onLine;
       // A background failure must never replace an unconfirmed move warning.
       setError((prior) =>
-        automatic && prior && !prior.automatic ? prior : { message, automatic },
+        automatic && prior && !prior.automatic ? prior : { message, automatic, offline },
       );
     },
     [clearGuest, publish],
@@ -494,6 +495,7 @@ export function useSession(onInvite: (code: string) => void) {
     offerSave: saveSeat === 'offer',
     dismissSave: () => setSaveSeat('dismissed'),
     error: error?.message ?? '',
+    offlineCheck: error?.offline ? error : undefined,
     operation,
     pending,
     busy: !!operation || pending.size > 0,
