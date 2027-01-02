@@ -179,6 +179,8 @@ async function journey(dispatch: Dispatch, persistent = false) {
   await call('', 'shop?view=products', undefined, 401);
   for (const path of ['rewards', 'activity', 'daily', 'shop', 'shop?view=products'])
     await call(solo, path, undefined, 401);
+  await call(owner, 'activity/visit', {}, 204);
+  await call(solo, 'activity/visit', {}, 403);
   await call(solo, 'rewards/display', { kind: 'dismiss', xp: 10 }, 401);
   await call(solo, 'rewards/rankings/friends', undefined, 401);
   await call(solo, history, undefined, 404);

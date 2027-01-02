@@ -1,7 +1,9 @@
+import type { Hono } from 'hono';
 import { ratings } from './ratings.ts';
 import { identifier } from '@fimb/contracts';
 import type { Pool } from 'pg';
-import { activityBatch, recordActivity, type Observation } from './activity/events.ts';
+import { recordActivity } from './activity/events.ts';
+import { recordVisit } from './activity/visit.ts';
 import type { PushSettings } from './activity/push.ts';
 import { activityRouter } from './activity/router.ts';
 import { socialViewer } from './activity/social.ts';
@@ -74,7 +76,13 @@ export function pilotServices(pool: Pool, clock = Date.now) {
 
 // Only advertise capabilities backed by this runtime. The temporary memory
 // server retains social groups and practice without pretending to persist rewards.
-export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, clock = Date.now) {
+export function pilot(
+  pool: Pool,
+  settings: PilotSettings = {},
+  local = false,
+  clock = Date.now,
+  App?: typeof Hono,
+) {
   const ids = settings.MATCHING_PLAYERS?.split(',').map((s) => s.trim().toLowerCase()) ?? [];
   const invited =
     ['available', 'paused', 'closed', ''].includes(settings.MATCHING_QUEUE ?? '') &&
@@ -97,42 +105,14 @@ export function pilot(pool: Pool, settings: PilotSettings = {}, local = false, c
     gate ? [gate.owner ?? '*'] : invited,
     httpsOrigin(settings.IDENTITY_WEB_ORIGIN),
     gate?.access === 'bots',
+    App,
   );
   ratings(app, pool, clock);
   app.route('/v1/game-services', gameServices(pool, settings, clock));
   app.route('/v1/identity', identityRouter(pool, settings, clock));
-  // The client signals a genuine foreground visit. Recompute availability
-  // from the authorized page. Ignore ambiguous empty pages and all client text.
   app.post('/v1/activity/visit', async (c) => {
     const now = clock();
-    const { games, nextCursor, profile } = await store.home(
-      await sessionDigest(c),
-      { limit: 8 },
-      () => now,
-    );
-    const busy = games.some(({ inbox }) =>
-      inbox.seats.some(
-        ({ turn }) =>
-          turn.kind === 'judge' ||
-          (turn.kind === 'collect' && turn.canJudge) ||
-          turn.kind === 'answer' ||
-          turn.kind === 'expired' ||
-          (turn.kind === 'choose' && inbox.seats.length >= 3),
-      ),
-    );
-    if (busy || !nextCursor) {
-      const id = `visit/${profile.id}/${Math.floor(now / 900000)}`;
-      const visit: Observation = {
-        id,
-        roundId: id,
-        playerId: profile.id,
-        kind: busy ? 'inbox_busy' : 'inbox_empty',
-        occurredAt: now,
-        mode: 'friends',
-        automated: false,
-      };
-      await pool.query('SELECT activity_append($1::jsonb)', [activityBatch([visit])]);
-    }
+    await recordVisit(pool, await sessionDigest(c), now);
     return c.body(null, 204);
   });
   const { members, shop, rewards, consume } = pilotServices(pool, clock);
