@@ -41,6 +41,9 @@ export function onExpired(listener: (token: string) => void) {
     expiredListeners.delete(listener);
   };
 }
+// A rejected fetch cannot distinguish a blocked preflight from network loss.
+// Stop signing later checks for this page load. Never retry the failed read.
+let allowHomeDigest = true;
 export async function request<T>(
   path: string,
   token?: string,
@@ -84,6 +87,7 @@ export async function request<T>(
       },
       body: payload ? JSON.stringify(payload) : undefined,
     }).catch(() => {
+      if (digest && !controller.signal.aborted) allowHomeDigest = false;
       if (!signal?.aborted && !route.path.startsWith('review/')) report('unreachable');
       throw unavailable();
     });
@@ -147,9 +151,11 @@ export async function homePage(
   signal?: AbortSignal,
   previous?: HomeFeed,
 ) {
-  // Keep the header names identical on initial and repeat GETs for preflight reuse.
-  const web = Platform.OS === 'web' && !demoToken(token);
-  const json = web && previous ? JSON.stringify(previous) : undefined;
+  // Initial and manual reads must work even behind a fixed CORS allowlist.
+  const json =
+    previous && allowHomeDigest && Platform.OS === 'web' && !demoToken(token)
+      ? JSON.stringify(previous)
+      : undefined;
   // On small pages the extra upload and signing cost bought no time in Chrome.
   const digest =
     json && json.length >= 1024
@@ -161,7 +167,7 @@ export async function homePage(
     undefined,
     'GET',
     signal,
-    web ? (digest ?? '-') : undefined,
+    digest,
   );
   if (fresh) return fresh;
   // Recreate the confirmed bytes so a move or local override during the GET

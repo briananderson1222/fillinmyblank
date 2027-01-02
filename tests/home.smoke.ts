@@ -118,7 +118,7 @@ const unchanged = (
     },
   });
 
-test('only an exact Home check can use a bodyless reply, even after a dropped connection', async (t) => {
+test('an unexpected initial 204 fails and a dropped signed check leaves subsequent reads unsigned', async (t) => {
   const games = ['Evening', 'Weekend', 'Book club'].map((title, i) =>
     game(String(i), title, false),
   );
@@ -129,14 +129,14 @@ test('only an exact Home check can use a bodyless reply, even after a dropped co
       expect(url.pathname).toBe('/v1/home');
       const digest = route.request().headers()['x-home-digest'];
       reads++;
-      if (reads <= 2 || reads === 5) expect(digest).toBe('-');
+      if (reads !== 3) expect(digest).toBeUndefined();
       else {
         const nonce = digest.split('.')[0];
         expect(digest).toBe(
           await homeDigest('local', undefined, JSON.stringify({ profile, games }), nonce),
         );
       }
-      if (reads === 1 || reads === 4) return unchanged(route);
+      if (reads === 1) return unchanged(route, '');
       if (reads === 3) return route.abort('connectionreset');
       if (reads === 5) games[0].title = 'Updated';
       return reply(route, { profile, games });
@@ -150,6 +150,8 @@ test('only an exact Home check can use a bodyless reply, even after a dropped co
   await expect(button(page, /Bea · Evening/)).toBeVisible();
   await page.clock.fastForward(5100);
   await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(3);
   await resumeDashboard(page);
   await expect.poll(() => reads).toBe(4);
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -157,6 +159,36 @@ test('only an exact Home check can use a bodyless reply, even after a dropped co
   await button(page, 'Refresh games').click();
   await expect(button(page, /Bea · Updated/)).toBeVisible();
   expect(reads).toBe(5);
+});
+
+test('a signed Home timeout does not retry or disable the next deliberate check', async (t) => {
+  const games = ['Evening', 'Weekend', 'Book club'].map((title, i) =>
+    game(String(i), title, false),
+  );
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      if (++reads === 1) return reply(route, { profile, games });
+      expect(route.request().headers()['x-home-digest']).toBeTruthy();
+      if (reads === 2) return;
+      return unchanged(route);
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect.poll(() => reads).toBe(2);
+  await page.clock.fastForward(15100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(2);
+  await resumeDashboard(page);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(reads).toBe(3);
 });
 
 test('generic and stale 204s cannot renew Home even when the browser sent a valid digest', async (t) => {
@@ -172,7 +204,7 @@ test('generic and stale 204s cannot renew Home even when the browser sent a vali
       const digest = route.request().headers()['x-home-digest'];
       reads++;
       if (reads === 1) return reply(route, { profile, games });
-      expect(digest).not.toBe('-');
+      expect(digest).toBeTruthy();
       if (reads === 2) {
         previous = digest.split('.')[0];
         return unchanged(route, '');
@@ -1080,7 +1112,7 @@ test('a cached resume records a due visit without rolling back the Shop balance'
     t,
     async (route, url) => {
       if (url.pathname === '/v1/home') {
-        expect(route.request().headers()['x-home-digest']).toBe('-');
+        expect(route.request().headers()['x-home-digest']).toBeUndefined();
         reads++;
         return reply(route, feed);
       }
@@ -1134,7 +1166,7 @@ test('an unchanged home check restores the server reward indicator without a wal
     t,
     async (route, url) => {
       if (url.pathname === '/v1/home') {
-        expect(route.request().headers()['x-home-digest']).toBe('-');
+        expect(route.request().headers()['x-home-digest']).toBeUndefined();
         reads++;
         return reply(route, feed);
       }
@@ -1812,7 +1844,7 @@ for (const status of [200, 204])
     await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
     await button(page, 'Send my card').click();
     await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
-    expect(held.request().headers()['x-home-digest']).not.toBe('-');
+    expect(held.request().headers()['x-home-digest']).toBeTruthy();
     if (status === 204) await unchanged(held);
     else await reply(held, { profile, games });
     await button(page, 'All games').click();
@@ -1859,7 +1891,7 @@ for (const status of [401, 204])
     await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
     await button(page, 'Refresh games').click();
     await expect(button(page, /Bea · Weekend/)).toBeVisible();
-    expect(held.request().headers()['x-home-digest']).not.toBe('-');
+    expect(held.request().headers()['x-home-digest']).toBeTruthy();
     if (status === 204) await unchanged(held);
     else await reply(held, {}, 401);
     await button(page, 'Play next').click();

@@ -44,7 +44,10 @@ test('the game can reuse preflight permission but an expired session still fails
     });
     assert.equal(response.status, 204);
     assert.equal(response.headers.get('access-control-allow-origin'), origin);
-    assert.equal(response.headers.get('access-control-allow-headers'), headers);
+    assert.equal(
+      response.headers.get('access-control-allow-headers'),
+      headers === 'authorization' ? 'authorization,x-home-digest' : headers,
+    );
     assert.equal(response.headers.get('access-control-max-age'), '600');
   }
   const expired = await app.request('/v1/home', {
