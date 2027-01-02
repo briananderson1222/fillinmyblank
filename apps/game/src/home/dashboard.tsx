@@ -4,7 +4,7 @@ import { UsageNotice } from '../UsageNotice';
 import { actionTarget } from '../action-target';
 import { QuickPlayLink, SaveSeat } from '../identity';
 import { GroupControls } from '../safety';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   AppState,
@@ -16,7 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { HomeFeed, HomeGame } from '@fimb/contracts';
+import type { HomeFeed, HomeGame, TableStyle } from '@fimb/contracts';
 import { gold, ink, mint, paper, useEntrance, JudgeCue } from '../card-motion';
 import { DeleteAccount } from '../social/Privacy';
 import { useActivityPush } from '../activity/push';
@@ -112,6 +112,51 @@ function Row({
     </Pressable>
   );
 }
+
+// Feed reads replace the seat objects. Keep only what the row shows and where it opens.
+const HomeRow = memo(function HomeRow({
+  circleId,
+  seatId,
+  openGame,
+  title,
+  detail,
+  reduce,
+  companion,
+  frame,
+  crown,
+  face,
+  quiet,
+}: TableStyle & {
+  circleId: string;
+  seatId?: string;
+  openGame: (circleId: string, seatId?: string) => void;
+  title: string;
+  detail: string;
+  reduce: boolean;
+  crown?: boolean;
+  face?: 'giggle' | 'peek';
+  quiet?: boolean;
+}) {
+  return (
+    <Row
+      title={title}
+      detail={detail}
+      quiet={quiet}
+      act={() => openGame(circleId, seatId)}
+      art={
+        crown ? (
+          <Crown width={36} />
+        ) : face ? (
+          <CardFace laughing={face === 'giggle'} width={36} />
+        ) : (
+          <TableLook look={{ companion, frame }} reduce={reduce} />
+        )
+      }
+    />
+  );
+});
+
+const seatIdFor = (seat: Seat) => (seat.mine ? undefined : seat.id);
 
 const draftKey = (game: HomeGame, seat: Seat) =>
   JSON.stringify([game.circleId, seat.id, seat.turn.kind]);
@@ -385,11 +430,26 @@ export function Dashboard({
   // the usual expiry. Opening Rewards or Shop settles the entry and reads the wallet.
   const sync = useCallback(() => refresh(place !== 'daily'), [place, refresh]);
   useActivityPush(feed.pilot && !session.demo ? token : undefined, () => navigate('activity'));
-  function openGame(circleId: string, seatId?: string) {
-    navigate({ circleId, seatId });
-  }
+  const openGame = useCallback(
+    (circleId: string, seatId?: string) => {
+      navigate({ circleId, seatId });
+    },
+    [navigate],
+  );
   function openSeat(game: HomeGame, seat: Seat) {
-    openGame(game.circleId, seat.mine ? undefined : seat.id);
+    openGame(game.circleId, seatIdFor(seat));
+  }
+  function rowProps(game: HomeGame, seat: Seat, look?: TableStyle, fallback?: 'giggle' | 'peek') {
+    return {
+      circleId: game.circleId,
+      seatId: seatIdFor(seat),
+      openGame,
+      reduce,
+      // A shared but empty look intentionally has no card face.
+      face: look ? undefined : fallback,
+      companion: look?.companion,
+      frame: look?.frame,
+    };
   }
   const { judging, hands, results } = turns(feed.games);
   const waiting = waitingOn(feed.games);
@@ -886,20 +946,12 @@ export function Dashboard({
               {remaining.length > 0 && <Section title={`UP NEXT · ${remaining.length}`} />}
               <Stack items={remaining} limit={3} label="turns">
                 {({ game, seat }) => (
-                  <Row
+                  <HomeRow
                     key={draftKey(game, seat)}
-                    art={
-                      seat.look && !canJudge(seat) ? (
-                        <TableLook look={seat.look} reduce={reduce} />
-                      ) : canJudge(seat) ? (
-                        <Crown width={36} />
-                      ) : (
-                        <CardFace laughing={seat.mine} width={36} />
-                      )
-                    }
+                    {...rowProps(game, seat, seat.look, seat.mine ? 'giggle' : 'peek')}
+                    crown={canJudge(seat)}
                     title={seat.mine ? summary(seat, game) : `${seat.owner} · ${game.title}`}
                     detail={seat.mine ? game.title : summary(seat, game)}
-                    act={() => openSeat(game, seat)}
                   />
                 )}
               </Stack>
@@ -946,18 +998,11 @@ export function Dashboard({
               <Stack items={results} limit={1} label="wins">
                 {({ game, seat }) =>
                   seat.last && (
-                    <Row
+                    <HomeRow
                       key={JSON.stringify([game.circleId, seat.id])}
-                      art={
-                        seat.last.look ? (
-                          <TableLook look={seat.last.look} reduce={reduce} />
-                        ) : (
-                          <CardFace laughing width={36} />
-                        )
-                      }
+                      {...rowProps(game, seat, seat.last.look, 'giggle')}
                       title={`★ ${seat.last.winner} won · ${game.title}`}
                       detail={seat.last.prompt.replace('____', seat.last.card)}
-                      act={() => openSeat(game, seat)}
                     />
                   )
                 }
@@ -965,13 +1010,12 @@ export function Dashboard({
               {waiting.length > 0 && <Section title="WAITING ON FRIENDS" />}
               <Stack items={waiting} limit={2} label="updates">
                 {({ game, seat }) => (
-                  <Row
+                  <HomeRow
                     key={draftKey(game, seat)}
+                    {...rowProps(game, seat, seat.look)}
                     quiet
-                    art={<TableLook look={seat.look} reduce={reduce} />}
                     title={`${seat.mine ? 'Your blank' : `${seat.owner}’s blank`} · ${game.title}`}
                     detail={summary(seat, game)}
-                    act={() => openSeat(game, seat)}
                   />
                 )}
               </Stack>

@@ -1412,6 +1412,68 @@ test('a busy inbox opens more turns without another request', async (t) => {
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
 });
 
+test('changed home checks update row art and open the current round in the right circle', async (t) => {
+  const a = game('one', 'Book club', false);
+  const b = game('two', 'Weekend', false);
+  const seat = b.inbox.seats[1];
+  seat.last = { winner: 'Cal', prompt, card: 'rain', look: { companion: 'miso' } };
+  const moves: [string, Move][] = [];
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      if (url.pathname === '/v1/home') return reply(route, { profile, games: [a, b] });
+      moves.push([url.pathname, route.request().postDataJSON()]);
+      seat.turn = { kind: 'sent', card: 'confetti' };
+      return reply(route, b.inbox);
+    },
+    'local',
+    undefined,
+    true,
+  );
+  const hand = button(page, /Bea · Weekend/);
+  const win = button(page, /Cal won · Weekend/);
+  await expect(hand.locator('img')).toHaveCount(1);
+  await expect(win.getByLabel('miso')).toHaveCount(1);
+  await hand.click();
+  await button(page, card).click();
+  await page.goBack();
+  await expect(hand).toBeVisible();
+
+  // Same labels, different art. An explicit empty look suppresses the default face.
+  seat.look = {};
+  seat.last.look = { companion: 'sunny', frame: 'eclipse' };
+  await page.clock.fastForward(5100);
+  await expect(win.getByLabel('sunny')).toHaveCount(1);
+  await expect(win.getByLabel('Midnight sun')).toHaveCount(1);
+  await expect(hand.locator('img')).toHaveCount(0);
+  seat.owner = 'Bee';
+  seat.look = { companion: 'pipkin' };
+  seat.last.look = { companion: 'sunny', frame: 'sundae' };
+  await page.clock.fastForward(10100);
+  const renamed = button(page, /Bee · Weekend/);
+  await expect(renamed.getByLabel('pipkin')).toHaveCount(1);
+  await expect(win.getByLabel('Cherry on top')).toHaveCount(1);
+  await win.click();
+  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
+  await page.goBack();
+  await expect(renamed).toBeVisible();
+
+  const old = await renamed.evaluateHandle((node) => node);
+  seat.id = 'fresh';
+  seat.prompt = 'The secret ingredient is ____.';
+  seat.last = { winner: 'Ari', prompt, card };
+  seat.turn = { kind: 'answer', cards: ['snow', 'confetti', 'clouds', 'kites'] };
+  await page.clock.fastForward(5100);
+  await expect(renamed).toContainText('secret ingredient');
+  await old.evaluate((node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await button(page, /Ari won · Weekend/).click();
+  await expect(button(page, 'snow')).toHaveAttribute('aria-pressed', 'false');
+  await button(page, 'confetti').click();
+  await button(page, 'Send my card').click();
+  await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
+  expect(moves).toEqual([['/v1/games/two/moves', { kind: 'play', seat: 'fresh', index: 1 }]]);
+});
+
 test('private game shares and copies just the invite code without its host', async (t) => {
   const group = game('one', 'Book club', false);
   const code = '9188c2ba-79ae-4cf2-8a45-d0dede59f035';
