@@ -1,3 +1,4 @@
+import { rewardCapped, rewardPeriod } from '@fimb/engine';
 import type { Pool } from 'pg';
 import type { GameEvent } from '../events.ts';
 import { activityKey } from './events.ts';
@@ -13,6 +14,7 @@ export interface Candidate {
   items: { kind: Recap; circle: string | null }[];
 }
 interface Claim extends Candidate {
+  happened: number;
   scheduled: number;
   lease: number;
   attempts: number;
@@ -35,6 +37,7 @@ export class TestSink {
 }
 
 const minute = 60_000;
+const noticeLifetime = 48 * 60 * minute;
 const maxAttempts = 4;
 
 // Resolve once per batch using live membership, blocks and pending turn state.
@@ -88,13 +91,30 @@ export function activityCheck(
   };
 }
 
-interface Fact extends Omit<Claim, 'channel'> {
+interface Fact extends Omit<Claim, 'channel' | 'items'> {
   channel: 'event';
   source: string;
+  earnedToday?: number | null;
   kind: GameEvent['kind'];
   mode: GameEvent['mode'];
-  happened: number;
 }
+
+// Only a scoped reward visit can skip a fresh, already capped fact.
+// A receipt can still owe coins, even on a newly recreated outbox job.
+// Use a scalar primary-key probe per claimed job, never a hashed anti-join.
+const rewardCount = `CASE WHEN q.attempts=1 AND
+         (SELECT 1 FROM progression_receipts WHERE event_id=q.source) IS NULL
+       THEN (SELECT days -> $6::text FROM progression_weeks
+             WHERE player_id=$4::uuid::text AND week_start=$5) -> e.kind
+       END AS "earnedToday"`;
+
+const digestItems = `CASE WHEN q.channel='digest' THEN (
+         SELECT coalesce(jsonb_agg(d),'[]'::jsonb) FROM (
+           SELECT kind, circle FROM activity_events
+           WHERE player=e.player AND digest_day=e.digest_day AND digest_generation=q.epoch
+           ORDER BY happened DESC, event_key DESC LIMIT 20
+         ) d
+       ) ELSE '[]'::jsonb END AS items`;
 
 async function claim(
   db: Pool,
@@ -102,6 +122,7 @@ async function claim(
   limit: number,
   events: true,
   player?: string,
+  period?: ReturnType<typeof rewardPeriod>,
 ): Promise<Fact[]>;
 async function claim(
   db: Pool,
@@ -110,31 +131,42 @@ async function claim(
   events: false,
   player?: string,
 ): Promise<Claim[]>;
-async function claim(db: Pool, now: number, limit: number, events: boolean, player?: string) {
+async function claim(
+  db: Pool,
+  now: number,
+  limit: number,
+  events: boolean,
+  player?: string,
+  period?: ReturnType<typeof rewardPeriod>,
+) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 32)
     throw new RangeError('Invalid batch size');
+  const scope = events
+    ? 'AND event_player=$4'
+    : 'AND source IN (SELECT event_key FROM activity_events WHERE player=$4)';
   // Committing the claim releases row locks before any callback. A crashed
   // claimant loses its lease and cannot overwrite a newer worker's outcome.
   const { rows } = await db.query<Claim | Fact>(
     `WITH picked AS (
        SELECT job_key,due FROM activity_outbox WHERE due <= $1 AND channel ${events ? '=' : '<>'} 'event'
-       ${player ? 'AND source IN (SELECT event_key FROM activity_events WHERE player=$4)' : ''}
+       ${player ? scope : ''}
        ORDER BY due, job_key
        LIMIT $2 FOR UPDATE SKIP LOCKED
      )
      UPDATE activity_outbox q SET lease=q.lease+1, attempts=q.attempts+1, due=$3
      FROM picked, activity_events e
      WHERE q.job_key=picked.job_key AND e.event_key=q.source
+       ${events && player ? 'AND e.player=$4' : ''}
      RETURNING picked.due::float8 AS scheduled, q.job_key AS key, q.channel, q.lease, q.attempts, e.player, e.circle, e.round_key AS round,
        q.source, e.kind, e.mode, e.happened::float8 AS happened,
-       CASE WHEN q.channel='digest' THEN (
-         SELECT coalesce(jsonb_agg(d),'[]'::jsonb) FROM (
-           SELECT kind, circle FROM activity_events
-           WHERE player=e.player AND digest_day=e.digest_day AND digest_generation=q.epoch
-           ORDER BY happened DESC, event_key DESC LIMIT 20
-         ) d
-       ) ELSE '[]'::jsonb END AS items`,
-    [now, limit, now + minute, ...(player ? [player] : [])],
+       ${period ? rewardCount : digestItems}`,
+    [
+      now,
+      limit,
+      now + minute,
+      ...(player ? [player] : []),
+      ...(period ? [period.week, period.day] : []),
+    ],
   );
   return rows.sort((a, b) => a.scheduled - b.scheduled || a.key.localeCompare(b.key));
 }
@@ -167,10 +199,34 @@ export async function dispatchEvents(
 ) {
   const now = clock();
   const rows = await claim(db, now, limit, true, player);
+  return deliverEvents(db, rows, consume, clock, now);
+}
+
+export async function dispatchPlayerRewards(
+  db: Pool,
+  player: string,
+  consume: (event: GameEvent) => Promise<void>,
+  clock: () => number,
+) {
+  const now = clock();
+  const period = rewardPeriod(now);
+  const rows = await claim(db, now, 8, true, player, period);
+  return deliverEvents(db, rows, consume, clock, now, period.day);
+}
+
+async function deliverEvents(
+  db: Pool,
+  rows: Fact[],
+  consume: (event: GameEvent) => Promise<void>,
+  clock: () => number,
+  now: number,
+  day?: number,
+) {
   if (!rows.length) return 0;
   const outcomes: Outcome[] = [];
   for (const {
     source,
+    earnedToday,
     key,
     lease,
     attempts,
@@ -186,6 +242,13 @@ export async function dispatchEvents(
     outcomes.push(outcome);
     if (attempts <= maxAttempts) {
       try {
+        if (
+          typeof earnedToday === 'number' &&
+          kind !== 'turn_ready' &&
+          rewardCapped(kind, earnedToday) &&
+          rewardPeriod(happened).day === day
+        )
+          continue;
         await consume({
           id: source,
           kind,
@@ -227,6 +290,19 @@ export async function drainActivity(
   const now = clock();
   const rows = await claim(db, now, limit, false, player);
   if (!rows.length) return 0;
+  // activity_append can only move an event earlier. Unless the clock went
+  // backwards, policy would reject every notice in an already expired batch.
+  if (rows.every((job) => job.happened <= now - noticeLifetime)) {
+    const at = clock();
+    if (at >= now + minute) return rows.length;
+    if (at >= now) {
+      await settle(
+        db,
+        rows.map(({ key, lease }) => ({ key, lease, due: null })),
+      );
+      return rows.length;
+    }
+  }
   const allowed = await Promise.resolve()
     .then(() => check(rows))
     .catch(() => undefined);
@@ -243,7 +319,7 @@ export async function drainActivity(
        JOIN jsonb_to_recordset($1::jsonb) AS claimed(key text, lease integer)
          ON q.job_key=claimed.key AND q.lease=claimed.lease
        WHERE q.due > $2 AND NOT p.muted
-         AND e.happened > $2::bigint - 172800000
+         AND e.happened > $2::bigint - ${noticeLifetime}
          AND ${channelEnabled}
      ), hours AS (
        SELECT *, extract(hour FROM local_now) AS h FROM eligible

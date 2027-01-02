@@ -17,6 +17,17 @@ test('activity and notification settings on a narrow screen', async (t) => {
     JSON.stringify({ private: true, main: 'index.tsx' }),
   );
   await writeFile(
+    resolve(cwd, 'src/activity/push.ts'),
+    `
+    export const supportsPush=()=>true;
+    export const forgetPush=async()=>{};
+    export const enablePush=async(_offer,_token,revision)=>{
+      document.body.dataset.enabled=String(revision);
+      return true;
+    };
+  `,
+  );
+  await writeFile(
     resolve(cwd, 'index.tsx'),
     `
     import {registerRootComponent} from 'expo';
@@ -28,7 +39,7 @@ test('activity and notification settings on a narrow screen', async (t) => {
     let fail=true;
     let preferences={revision:0,turns:false,verdicts:false,reminders:false,digest:false,muted:false,quietStart:22,quietEnd:8,timeZone:'UTC'};
     async function request(path,token,data) {
-      if(!data)return {preferences,recap:preferences.digest?{wins:2,reactions:1,challenges:0}:undefined,items:[{kind:'won',circleId:'group',occurredAt:Date.now()}]};
+      if(!data)return {preferences,push:location.search==='?mobile'?{registered:false}:undefined,recap:preferences.digest?{wins:2,reactions:1,challenges:0}:undefined,items:[{kind:'won',circleId:'group',occurredAt:Date.now()}]};
       if(fail){fail=false;throw new Error('stale revision')}
       preferences={...(path.endsWith('unsubscribe')?{...preferences,turns:false,verdicts:false,digest:false,reminders:false}:data),revision:preferences.revision+1};
       return preferences;
@@ -119,4 +130,23 @@ test('activity and notification settings on a narrow screen', async (t) => {
   await page.getByText('Back to activity').click();
   await expect(page.getByText('Wins · 2')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBe(320);
+  await page.goto('https://local.test/?mobile');
+  await expect(page.getByText('Catch your next turn')).toBeVisible();
+  await page.getByText('Notification settings').click();
+  const combined = page.getByText('Save & enable on this device');
+  await expect(combined).toHaveCount(0);
+  await turns.click();
+  const mute = page.getByRole('switch', { name: 'Mute all notifications' });
+  await mute.click();
+  await expect(combined).toHaveCount(0);
+  await mute.click();
+  await combined.click();
+  await expect(page.getByText(/Couldn’t save your changes/)).toBeVisible();
+  await expect(body).not.toHaveAttribute('data-enabled');
+  await combined.click();
+  await expect(body).toHaveAttribute('data-enabled', '1');
+  await expect(combined).toHaveCount(0);
+  await page.getByText('Back to activity').click();
+  await expect(page.getByText('Alerts active on one device')).toBeVisible();
+  await expect(page.getByText('Turns', { exact: true })).toBeVisible();
 });
