@@ -47,17 +47,25 @@ interface Access {
   pendingRounds: readonly string[];
 }
 
+type Target = Pick<Candidate, 'player' | 'circle'> & { needsHand: boolean };
+
+function needsHand(channel: Channel) {
+  return channel !== 'verdict' && channel !== 'digest';
+}
+
 // Resolve active, unblocked human memberships in one lookup. A null circle
 // means the active player's own daily challenge. Never include a practice seat.
 export function activityCheck(
-  lookup: (targets: readonly Pick<Candidate, 'player' | 'circle'>[]) => Promise<readonly Access[]>,
+  lookup: (targets: readonly Target[]) => Promise<readonly Access[]>,
 ): CheckActivity {
   return async (jobs) => {
     const scopes = jobs.map((job) =>
       job.channel !== 'digest' ? [job.circle] : [...new Set(job.items.map((i) => i.circle))],
     );
     const access = await lookup(
-      jobs.flatMap(({ player }, index) => scopes[index].map((circle) => ({ player, circle }))),
+      jobs.flatMap(({ player, channel }, index) =>
+        scopes[index].map((circle) => ({ player, circle, needsHand: needsHand(channel) })),
+      ),
     );
     const byPlayer = new Map(
       access.map((a) => [JSON.stringify([a.player, a.circle]), a.pendingRounds]),
@@ -70,9 +78,7 @@ export function activityCheck(
           const rounds = byPlayer.get(JSON.stringify([job.player, circle]));
           return (
             rounds &&
-            (job.channel === 'digest' ||
-              job.channel === 'verdict' ||
-              rounds.some((id) => activityKey(id) === job.round))
+            (!needsHand(job.channel) || rounds.some((id) => activityKey(id) === job.round))
           );
         })
       )

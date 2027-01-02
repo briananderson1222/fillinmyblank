@@ -605,6 +605,7 @@ test(
     await expect(page.getByText(/You’re in!/)).toBeVisible();
     await button(page, 'Back to rewards').click();
     await expect(page.getByText(/Unlocked Hot Off the Press/)).toBeVisible();
+    await expect(button(page, '2 Laugh Coins, see collectibles')).toBeVisible();
     await button(page, 'Ribbons').click();
     await page.route('**/v1/rewards/display', async (route) => {
       if (route.request().method() === 'POST') return route.abort();

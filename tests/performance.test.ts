@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import { Socket } from 'node:net';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api } from '../apps/api/src/http.ts';
+import { pilot } from '../apps/api/src/pilot.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { connect } from '../apps/api/src/pool.ts';
@@ -181,5 +183,28 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   const linkedBytes = Buffer.byteLength(JSON.stringify(linked));
   assert.ok(linkedBytes <= budget.homePageBytes);
   t.diagnostic(`Three sign-ins, same groups: ${linkedBytes} bytes, ${queries} statement`);
+  // Count both database replies for this 204, including protocol overhead.
+  const visits = pilot(pool);
+  const client = await pool.connect();
+  client.release();
+  const query = t.mock.method(pool, 'query');
+  const stream = client.connection.stream;
+  assert.ok(stream instanceof Socket);
+  for (let i = 0; i < 2; i++) {
+    const before = stream.bytesRead;
+    query.mock.resetCalls();
+    const result = await visits.request('/v1/activity/visit', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(result.status, 204);
+    assert.equal(query.mock.callCount(), budget.visitQueries);
+    const received = stream.bytesRead - before;
+    assert.ok(
+      received > 0 && received <= budget.visitDatabaseBytes,
+      `Visit read ${received} bytes`,
+    );
+    t.diagnostic(`Visit read ${received} bytes in ${query.mock.callCount()} statements`);
+  }
   assert.equal(pool.waitingCount, 0);
 });

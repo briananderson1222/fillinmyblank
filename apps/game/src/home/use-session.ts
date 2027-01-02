@@ -33,7 +33,7 @@ import {
 import { forgetPortrait } from './portrait/store';
 import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
-import { type Snapshot, mergeCheck, updateGame } from './feed';
+import { type Snapshot, createHomeChecks, mergeCheck, updateGame } from './feed';
 
 type Guest = { token: string; solo: boolean; view?: Snapshot };
 type HomeCheck = { controller: AbortController; played: Set<string> };
@@ -43,13 +43,14 @@ type HomeCheck = { controller: AbortController; played: Set<string> };
 export function useSession(onInvite: (code: string) => void) {
   const { challenge, resume: resumeAdmin, send: sendAdmin } = useAdmin();
   const [cache] = useState(() => createInboxCache<Snapshot>());
+  const [checks] = useState(createHomeChecks);
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
   const [rulesPlayer, setRulesPlayer] = useState<string>();
   const [initialized, setInitialized] = useState(false);
   const [saveSeat, setSaveSeat] = useState<'offer' | 'dismissed'>();
   const [deleted, setDeleted] = useState(false);
-  const [error, setError] = useState<{ message: string; automatic: boolean }>();
+  const [error, setError] = useState<{ message: string; automatic: boolean; offline: boolean }>();
   const [operation, setOperation] = useState<string>();
   const exclusive = useRef(false);
   const authorization = useRef<AbortController | undefined>(undefined);
@@ -124,9 +125,10 @@ export function useSession(onInvite: (code: string) => void) {
       }
       const message = error instanceof Error ? error.message : 'Please try again.';
       const automatic = fromCheck && !(error instanceof Expired);
+      const offline = automatic && Platform.OS === 'web' && !navigator.onLine;
       // A background failure must never replace an unconfirmed move warning.
       setError((prior) =>
-        automatic && prior && !prior.automatic ? prior : { message, automatic },
+        automatic && prior && !prior.automatic ? prior : { message, automatic, offline },
       );
     },
     [clearGuest, publish],
@@ -146,11 +148,12 @@ export function useSession(onInvite: (code: string) => void) {
       cancelAutomatic();
       exclusive.current = true;
       setOperation(kind);
-      setError(undefined);
+      // An incidental Shop check cannot resolve an unconfirmed move.
+      if (kind !== 'equip') setError(undefined);
       try {
         await job();
       } catch (error) {
-        await fail(error);
+        await fail(error, kind === 'equip');
       } finally {
         exclusive.current = false;
         setOperation(undefined);
@@ -169,6 +172,7 @@ export function useSession(onInvite: (code: string) => void) {
       // Only an existing dashboard can refresh in the background. Restore a changed
       // account under the same exclusive lock as first launch.
       if (signal && token !== current.current?.token) return run(() => restore(force, []));
+      if (token !== current.current?.token) setError(undefined);
       if (!token) {
         forgetPortrait();
         publish();
@@ -182,13 +186,18 @@ export function useSession(onInvite: (code: string) => void) {
         publish({ token, solo: !!solo });
       }
       const cursor = cursors.at(-1);
-      const legacy = previous?.token === token && previous.view && !('games' in previous.view);
-      const home = previous?.token === token && previous.view && 'games' in previous.view;
+      const displayed = previous?.token === token ? previous.view : undefined;
       const updatedAt = check && cache.updatedAt();
+      let fetched = false;
       let view = await cache.read(
         token,
-        () =>
-          solo || legacy ? load(token) : home ? homePage(token, cursor, signal) : loadHome(token),
+        async () => {
+          fetched = true;
+          if (solo || (displayed && !('games' in displayed))) return load(token);
+          if (!displayed) return loadHome(token);
+          const fresh = await homePage(token, cursor, signal);
+          return check ? checks.snapshot(displayed, fresh, check.played) : fresh;
+        },
         force,
       );
       if (signal?.aborted) return;
@@ -201,12 +210,13 @@ export function useSession(onInvite: (code: string) => void) {
         cache.patch(token, view, updatedAt);
       }
       // A failed query invalidates its snapshot. Clear only its own alert after recovery.
-      if (signal) setError((prior) => (prior?.automatic ? undefined : prior));
+      if (fetched) setError((prior) => (prior?.automatic ? undefined : prior));
       publish({ token, solo: !!solo, view });
+      // Only foreground checks count as return visits. A Daily move can also reuse Home.
       if (
         'games' in view &&
         view.pilot &&
-        (previous?.token !== token || (!force && Date.now() - lastVisit.current >= 900000))
+        (previous?.token !== token || (check && !force && Date.now() - lastVisit.current >= 900000))
       ) {
         lastVisit.current = Date.now();
         void request('activity/visit', token, {}).catch(() => {
@@ -215,11 +225,12 @@ export function useSession(onInvite: (code: string) => void) {
       }
       pages.current = cursors;
     },
-    [cache, publish, run],
+    [cache, checks, publish, run],
   );
 
   const refresh = useCallback(
-    (force = false) => run(() => restore(force, pages.current)),
+    (force = false, kind: 'refresh' | 'equip' = 'refresh') =>
+      run(() => restore(force, pages.current), kind),
     [run, restore],
   );
   const autoRefresh = useCallback(
@@ -423,6 +434,7 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    markOverride: checks.markOverride,
     rulesPlayer,
     setRulesPlayer,
     demo: demoToken(guest?.token),
@@ -488,6 +500,7 @@ export function useSession(onInvite: (code: string) => void) {
     offerSave: saveSeat === 'offer',
     dismissSave: () => setSaveSeat('dismissed'),
     error: error?.message ?? '',
+    offlineCheck: error?.offline ? error : undefined,
     operation,
     pending,
     busy: !!operation || pending.size > 0,
