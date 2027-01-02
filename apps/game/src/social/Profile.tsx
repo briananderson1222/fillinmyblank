@@ -237,7 +237,7 @@ function Account({
               <Button
                 title="Save profile name"
                 disabled={session.busy || !agreed || !nickname.trim()}
-                act={() => session.edit('profile', { name: nickname.trim() }, 'PATCH')}
+                act={() => session.saveProfile({ name: nickname.trim() })}
               />
             )}
           </CommunityRules>

@@ -255,6 +255,73 @@ test(
   },
 );
 
+for (const refresh of ['manual refresh', 'foreground resume']) {
+  test(
+    `a blocked player cannot send a cached hand after saving a profile and ${refresh} drops the group`,
+    { skip: !process.env.TEST_DATABASE_URL },
+    async (t) => {
+      const app = pilot(await pilotDatabase(t));
+      const { context, button } = await pilotBrowser(t, () => app);
+      async function request<T>(path: string, token: string, body?: object): Promise<T> {
+        const response = await app.request(`/v1/${path}`, {
+          method: body ? 'POST' : 'GET',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        expect(response.ok).toBe(true);
+        return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
+      }
+      const owner = await request<Session>('sessions', '', { name: 'Ari', title: 'Weekend' });
+      const [group] = (await request<HomeFeed>('home', owner.token)).games;
+      const { invite, seats } = group.inbox;
+      const guest = await request<Session>('sessions', '', { name: 'Bea', invite });
+      await request('sessions', '', { name: 'Cal', invite });
+      const moves = `games/${group.circleId}/moves`;
+      await request(moves, owner.token, { kind: 'post', seat: seats[0].id, index: 0 });
+      const page = await context.newPage();
+      await page.addInitScript(
+        (token) => sessionStorage.setItem('fimb.guest.v1', token),
+        guest.token,
+      );
+      const calls: string[] = [];
+      page.on('request', (r) => {
+        const path = new URL(r.url()).pathname;
+        if (r.method() !== 'OPTIONS' && ['/v1/home', '/v1/profile', `/v1/${moves}`].includes(path))
+          calls.push(path);
+      });
+      await page.goto('https://game.fillinmyblank.com/');
+      await button(page, /Profile & invites/).click();
+      const [current] = (await request<HomeFeed>('home', owner.token)).games;
+      await request(`groups/${group.circleId}/safety`, owner.token, {
+        action: 'block',
+        seat: current.inbox.seats[1].id,
+      });
+      await button(page, 'Sunny avatar').click();
+      await button(page, 'Save avatar').click();
+      await expect(page.getByText('Avatar saved!')).toBeVisible();
+      await expect(button(page, 'Manage Weekend')).toBeVisible();
+      await button(page, 'All games').click();
+      await button(page, /Ari · Weekend/).click();
+      const cards = page.locator('[aria-pressed]');
+      await expect(cards).toHaveCount(4);
+      await cards.first().click();
+      const denied = page.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.url().endsWith(moves),
+      );
+      await button(page, 'Send my card').click();
+      expect((await denied).status()).toBe(404);
+      await expect(page.getByRole('alert')).toContainText('Refresh games');
+      expect(calls).toEqual(['/v1/home', '/v1/profile', `/v1/${moves}`]);
+      if (refresh === 'manual refresh') await button(page, 'Refresh games').click();
+      else await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await expect(page.getByText(/This round wrapped up/)).toBeVisible();
+      await button(page, 'All games').click();
+      await expect(page.getByText('No groups yet')).toBeVisible();
+      expect(calls).toEqual(['/v1/home', '/v1/profile', `/v1/${moves}`, '/v1/home']);
+    },
+  );
+}
+
 test(
   'Expo private pilot with independent guests, invitations, recovery, rewards and gated games',
   { skip: !process.env.TEST_DATABASE_URL },
@@ -325,9 +392,12 @@ test(
     ).toHaveCount(0);
     await button(guest, 'Save profile name').click();
     await expect(guest.getByText('Cloud', { exact: true })).toBeVisible();
-    await button(guest, /^Manage /)
-      .first()
-      .click();
+    // A rename can reuse Home. Refresh to pick up the other player's block
+    // before managing the one remaining group, regardless of page order.
+    await button(guest, 'Refresh games').click();
+    await expect(button(guest, 'Manage Rematch')).toHaveCount(0);
+    await expect(button(guest, /^Manage /)).toHaveCount(1);
+    await button(guest, /^Manage /).click();
     await button(guest, 'Revoke invite').click();
     await button(guest, 'Create invite').click();
     await expect(button(guest, 'Replace invite')).toBeVisible();

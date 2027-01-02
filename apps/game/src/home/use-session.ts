@@ -6,6 +6,7 @@ import { resumeRedirect } from '../identity/redirect';
 import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
 import type {
+  AvatarId,
   Challenge,
   ReviewerLogin,
   ReviewerErase,
@@ -13,6 +14,7 @@ import type {
   IdentityStart,
   DeleteProfile,
   Move,
+  Profile,
   Session,
 } from '@fimb/contracts';
 import {
@@ -23,6 +25,7 @@ import {
   joinGroup,
   load,
   loadHome,
+  MissingRoute,
   onExpired,
   practice,
   readGuest,
@@ -187,7 +190,7 @@ export function useSession(onInvite: (code: string) => void) {
       }
       const cursor = cursors.at(-1);
       const displayed = previous?.token === token ? previous.view : undefined;
-      const updatedAt = check && cache.updatedAt();
+      const freshness = check && cache.freshness();
       let fetched = false;
       let view = await cache.read(
         token,
@@ -211,7 +214,7 @@ export function useSession(onInvite: (code: string) => void) {
         const latest = current.current?.view;
         if (!latest || !('games' in latest) || !('games' in view)) return;
         view = mergeCheck(latest, view, check.played);
-        cache.patch(token, view, updatedAt);
+        cache.patch(token, view, freshness);
       }
       // A failed query invalidates its snapshot. Clear only its own alert after recovery.
       if (fetched) setError((prior) => (prior?.automatic ? undefined : prior));
@@ -430,7 +433,14 @@ export function useSession(onInvite: (code: string) => void) {
       if (automatic.current) cache.patch(token, view);
       else await cache.accept(token, view, true);
     } catch (error) {
-      if (moves.current === inflight) await fail(error);
+      if (moves.current !== inflight) return;
+      if (!demoToken(token) && error instanceof MissingRoute) {
+        // Membership may have changed. Discard any older check and make the
+        // next read authoritative without replaying the move or polling.
+        cancelAutomatic();
+        cache.clear();
+        await fail(new Error('This game is unavailable. Refresh games to update your groups.'));
+      } else await fail(error);
     } finally {
       inflight.delete(circleId);
       if (moves.current === inflight) setPending(new Map(inflight));
@@ -557,6 +567,33 @@ export function useSession(onInvite: (code: string) => void) {
         await saveGuest(token);
         await restore(true, []);
       }, 'recover'),
+    saveProfile: (change: { name: string } | { avatar: AvatarId }) =>
+      run(async () => {
+        if (!guest || guest.solo || guest.token !== current.current?.token) return;
+        const { token, view } = guest;
+        const saved = await request<Profile>('profile', token, change, 'PATCH');
+        // Keep the full restore after an unconfirmed move. Otherwise, recheck storage
+        // and freshness under the edit lock, then patch and publish synchronously.
+        if (
+          view &&
+          'games' in view &&
+          !demoToken(token) &&
+          !pages.current.length &&
+          !error &&
+          !(await readGuest(true)) &&
+          (await readGuest()) === token &&
+          current.current === guest &&
+          cache.isFresh(token, view)
+        ) {
+          const next = checks.withProfile(view, saved);
+          if (next) {
+            cache.patch(token, next);
+            publish({ ...guest, view: next });
+            return;
+          }
+        }
+        await restore(true, []);
+      }, 'edit'),
     edit: (
       path: string,
       body?: unknown,

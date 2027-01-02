@@ -885,7 +885,7 @@ export function Dashboard({
               act={async () => {
                 setSavingAvatar(true);
                 try {
-                  await session.edit('profile', { avatar: avatar.value }, 'PATCH');
+                  await session.saveProfile({ avatar: avatar.value });
                 } finally {
                   setSavingAvatar(false);
                 }
