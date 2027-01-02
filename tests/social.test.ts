@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Miniflare } from 'miniflare';
+import { homeDigest } from '@fimb/contracts';
 import type { Contacts, GroupInfo, HomeFeed, Inbox, Profile, Session } from '@fimb/contracts';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
@@ -53,6 +54,39 @@ async function journey(dispatch: Dispatch) {
   assert.equal((await send('home?cursor=oops', a)).status, 400);
   const first = await home(a);
   assert.equal(first.games[0].title, 'Long Distance');
+  const check = async (token: string, digest: string, suffix = '') => {
+    const result = await dispatch(`/v1/home${suffix}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'X-Home-Digest': digest },
+    });
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.equal(result.headers.get('etag'), null);
+    assert.equal(result.headers.get('x-home-digest'), null);
+    assert.equal(
+      result.headers.get('x-home-unchanged'),
+      result.status === 204 ? digest.split('.')[0] : null,
+    );
+    if (result.status === 204)
+      assert.equal(result.headers.get('access-control-expose-headers'), 'X-Home-Unchanged');
+    return result;
+  };
+  const json = JSON.stringify(first);
+  const digest = await homeDigest(a, undefined, json);
+  assert.notEqual(digest, await homeDigest(a, undefined, json));
+  const unchanged = await check(a, digest);
+  assert.equal(unchanged.status, 204);
+  assert.equal(await unchanged.text(), '');
+  for (const miss of [
+    '-',
+    'invalid',
+    await homeDigest(a, undefined, `${json} `),
+    await homeDigest(b, undefined, json),
+  ]) {
+    const result = await check(a, miss);
+    assert.equal(result.status, 200);
+    assert.equal(await result.text(), json);
+  }
+  assert.deepEqual(await (await check(b, digest)).json(), await home(b));
   assert.equal(
     (
       await send('sessions', '', {
@@ -77,6 +111,12 @@ async function journey(dispatch: Dispatch) {
   assert.equal(page1.nextCursor, page1.games[0].circleId);
   const page2 = await home(a, `?limit=1&cursor=${page1.nextCursor}`);
   assert.equal(page2.nextCursor, undefined);
+  assert.equal((await check(a, digest)).status, 200);
+  const cursor = page1.nextCursor;
+  const suffix = `?limit=1&cursor=${cursor}`;
+  const body = JSON.stringify(page2);
+  assert.equal((await check(a, await homeDigest(a, cursor, body), suffix)).status, 204);
+  assert.equal((await check(a, await homeDigest(a, undefined, body), suffix)).status, 200);
   assert.deepEqual(
     [page1.games[0].circleId, page2.games[0].circleId],
     [circleId, second.circleId].sort(),
@@ -149,6 +189,7 @@ async function journey(dispatch: Dispatch) {
   assert.equal((await read<Profile>('profile', a)).avatar, 'miso');
   assert.equal((await home(a)).profile.avatar, 'miso');
   assert.equal(JSON.stringify(await home(b)).includes('"avatar"'), false);
+  const beforeRecovery = await homeDigest(a, undefined, JSON.stringify(await home(a)));
   const code = await read<{ code: string }>('profile/recovery', a, {}, 201);
   const attempts = await Promise.all([
     send('sessions/recover', '', code),
@@ -157,12 +198,18 @@ async function journey(dispatch: Dispatch) {
   assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 401]);
   const recovered = (await attempts.find((r) => r.ok)?.json()) as Session;
   assert.equal((await send('home', a)).status, 401);
+  assert.equal((await check(a, beforeRecovery)).status, 401);
+  assert.equal((await check(recovered.token, beforeRecovery)).status, 200);
   assert.deepEqual((await home(recovered.token)).profile, { ...first.profile, avatar: 'miso' });
   assert.equal((await home(recovered.token)).games[0].circleId, second.circleId);
-  assert.equal(
-    (await send(`groups/${second.circleId}`, recovered.token, undefined, 'DELETE')).status,
-    204,
-  );
+  // A rotation can commit before the host leaves, or miss the departed member.
+  // Neither order should leave the successor with an active invite.
+  const [departure, rotation] = await Promise.all([
+    send(`groups/${second.circleId}`, recovered.token, undefined, 'DELETE'),
+    send(`groups/${second.circleId}/invite`, recovered.token, {}),
+  ]);
+  assert.equal(departure.status, 204);
+  assert.ok(rotation.status === 200 || rotation.status === 404);
   assert.deepEqual((await home(recovered.token)).games, []);
   const successor = await read<GroupInfo>(`groups/${second.circleId}`, b);
   assert.equal(successor.owner, true);

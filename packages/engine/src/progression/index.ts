@@ -73,6 +73,12 @@ function challenges(day: number, week: number, days: RewardWeek): RewardChalleng
   });
 }
 
+// Counts only increase within a UTC day. Once capped, a fresh fact of
+// this kind cannot change any projection or generate a payout.
+export function rewardCapped(kind: RewardKind, count: number) {
+  return count >= rewardRules.dailyLimit[kind];
+}
+
 export function earnReward(
   kind: RewardKind,
   { day, week }: ReturnType<typeof rewardPeriod>,
@@ -82,7 +88,7 @@ export function earnReward(
   after?: PlayRun,
 ) {
   const count = days[day]?.[kind] ?? 0;
-  if (count >= rewardRules.dailyLimit[kind]) return;
+  if (rewardCapped(kind, count)) return;
   const xp = rewardRules.xp[kind];
   const next = { ...days, [day]: { ...days[day], [kind]: count + 1 } };
   const previous = challenges(day, week, days);

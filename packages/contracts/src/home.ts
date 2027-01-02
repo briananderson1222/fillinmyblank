@@ -26,3 +26,27 @@ export interface HomeFeed {
   games: HomeGame[];
   nextCursor?: string;
 }
+
+// A fresh nonce keeps repeat requests unlinkable by this header. Bind the
+// comparison to this session and cursor, including every byte of the private view.
+export async function homeDigest(
+  token: string,
+  cursor: string | undefined,
+  json: string,
+  nonce: string = crypto.randomUUID(),
+) {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(token),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const bytes = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    encoder.encode(`home\n${nonce}\n${cursor ?? ''}\n${json}`),
+  );
+  return `${nonce}.${btoa(String.fromCharCode(...new Uint8Array(bytes)))}`;
+}

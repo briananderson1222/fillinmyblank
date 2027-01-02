@@ -3,7 +3,16 @@ import { test } from 'node:test';
 import { Pool } from 'pg';
 import { bundledWorker, type Dispatch } from './pilot-fixture.ts';
 import { botNames, defaultBotCount, type Inbox, type Session } from '@fimb/contracts';
-import { empty, favorite, inbox, join, playTurn, RuleError, startPractice } from '@fimb/engine';
+import {
+  advance,
+  empty,
+  favorite,
+  inbox,
+  join,
+  playTurn,
+  RuleError,
+  startPractice,
+} from '@fimb/engine';
 import budgets from '../scripts/budgets.json' with { type: 'json' };
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
@@ -29,7 +38,11 @@ test('production API allows browser access from the game and excludes the landin
 test('the game can reuse preflight permission but an expired session still fails', async () => {
   const app = api(new Memory(), false, () => 1000);
   const origin = 'https://game.fillinmyblank.com';
-  for (const headers of ['authorization', 'authorization,content-type']) {
+  for (const headers of [
+    'authorization',
+    'authorization,content-type',
+    'authorization,x-home-digest',
+  ]) {
     const response = await app.request('/v1/home', {
       method: 'OPTIONS',
       headers: {
@@ -40,7 +53,10 @@ test('the game can reuse preflight permission but an expired session still fails
     });
     assert.equal(response.status, 204);
     assert.equal(response.headers.get('access-control-allow-origin'), origin);
-    assert.equal(response.headers.get('access-control-allow-headers'), headers);
+    assert.equal(
+      response.headers.get('access-control-allow-headers'),
+      headers === 'authorization' ? 'authorization,x-home-digest' : headers,
+    );
     assert.equal(response.headers.get('access-control-max-age'), '600');
   }
   const expired = await app.request('/v1/home', {
@@ -271,6 +287,61 @@ test('practice sizes keep anonymous hands frozen through other verdicts and long
       count,
     );
   }
+});
+
+test('a practice crown bounds work on waiting seats and only draws the next prompts', () => {
+  const random = { id: () => crypto.randomUUID(), index: () => 0 };
+  const circle = empty();
+  const player = random.id();
+  join(circle, player, 'Player', random);
+  startPractice(circle, random, 7);
+  const seat = circle.seats[0];
+  playTurn(circle, player, { kind: 'post', seat: seat.id, index: 0 }, random, 0);
+  const answer = seat.entries[0].answer;
+  assert.ok(answer);
+  const crown = { kind: 'crown' as const, seat: seat.id, answer: answer.id };
+  const expected = structuredClone(circle);
+  const draws: (string | number)[] = [];
+  const next = {
+    id: () => String(draws.push('id')),
+    index: (max: number) => draws.push(max) % max,
+  };
+  advance(expected, player, crown, next, 0);
+  const expectedDraws = draws.splice(0);
+
+  let reads = 0;
+  for (const bot of circle.seats.slice(1)) {
+    const entries = bot.entries;
+    Object.defineProperty(bot, 'entries', {
+      get() {
+        reads++;
+        return entries;
+      },
+    });
+  }
+  playTurn(circle, player, crown, next, 1e12);
+  assert.ok(reads <= 4 * botNames.length, `waiting seat reads: ${reads}`);
+  assert.deepEqual(draws, expectedDraws);
+  assert.deepEqual(circle, expected);
+});
+
+test('a practice crown still plays a pending bot hand on an older untimed seat', () => {
+  const random = { id: () => crypto.randomUUID(), index: () => 0 };
+  const circle = empty();
+  const player = random.id();
+  join(circle, player, 'Player', random);
+  startPractice(circle, random, 2);
+  const [own, other] = circle.seats;
+  playTurn(circle, player, { kind: 'post', seat: own.id, index: 0 }, random, 0);
+  const answer = own.entries[0].answer;
+  const pending = other.entries.find((entry) => entry.player !== player);
+  assert.ok(answer && pending?.answer);
+  delete other.postedAt;
+  delete pending.answer;
+  playTurn(circle, player, { kind: 'crown', seat: own.id, answer: answer.id }, random, 1e12);
+  assert.ok(pending.answer);
+  assert.equal(other.postedAt, 0);
+  assert.equal(inbox(circle, player, '', 1e12).seats[1].turn.kind, 'answer');
 });
 
 test('guest round, privacy, parallel games and retries in memory', async () => {

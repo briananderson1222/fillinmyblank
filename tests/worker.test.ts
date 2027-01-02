@@ -20,7 +20,7 @@ test('Worker preflight skips pilot setup and follows the same CORS policy', asyn
         headers: {
           origin,
           'access-control-request-method': 'GET',
-          'access-control-request-headers': 'authorization, content-type',
+          'access-control-request-headers': 'authorization',
         },
       });
       const response = await worker.fetch(request, {
@@ -31,6 +31,11 @@ test('Worker preflight skips pilot setup and follows the same CORS policy', asyn
         },
       });
       assert.equal(response.status, 204);
+      assert.equal(response.headers.get('X-Home-Unchanged'), null);
+      assert.equal(
+        response.headers.get('access-control-allow-headers'),
+        'authorization,x-home-digest',
+      );
       assert.deepEqual([...response.headers], [...(await app.fetch(request)).headers]);
     }
   }

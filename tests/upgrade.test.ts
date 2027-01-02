@@ -16,7 +16,11 @@ test(
   async (t) => {
     if (!connectionString) throw new Error('Test database required');
     const schema = `old_${randomUUID().replaceAll('-', '')}`;
-    const pool = new Pool({ connectionString, options: `-c search_path=${schema}`, max: 2 });
+    const pool = new Pool({
+      connectionString,
+      options: `-c search_path=${schema} -c statement_timeout=5000`,
+      max: 2,
+    });
     t.after(async () => {
       try {
         await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -66,14 +70,100 @@ test(
     const practice = await seed(true);
     const migrations = new URL('../apps/api/migrations/', import.meta.url);
     for (const file of (await readdir(migrations)).sort()) {
-      if (!file.endsWith('.sql') || file <= name || file >= '210') continue;
+      if (!file.endsWith('.sql') || file <= name || file >= '240') continue;
+      if (file === '210_identities.sql')
+        await pool.query("INSERT INTO identities VALUES ($1,'email','synthetic')", [
+          friends.guest.id,
+        ]);
       const source = await readFile(new URL(file, migrations), 'utf8');
       await pool.query(source);
       await pool.query('INSERT INTO schema_migrations VALUES ($1,$2)', [file, digest(source)]);
     }
-    await pool.query("INSERT INTO identities VALUES ($1,'email','synthetic')", [friends.guest.id]);
+    await pool.query(
+      `INSERT INTO activity_events(event_key,round_key,player,mode,kind,happened)
+       SELECT k,k,$1,'daily','daily_completed',0 FROM unnest(ARRAY['retry','settled']) k`,
+      [friends.guest.id],
+    );
+    await pool.query(`INSERT INTO activity_outbox(job_key,source,channel,epoch,due,lease,attempts)
+      VALUES ('event:retry','retry','event',0,60000,2,2),
+             ('event:settled','settled','event',0,2000,1,1),
+             ('notice','retry','digest',0,90000,0,0)`);
+    const prepare = await readFile(
+      new URL('../ops/prepare-activity-dispatch.sql', migrations),
+      'utf8',
+    );
+    await pool.query(prepare);
+    await pool.query(prepare);
+    const staged = await pool.query(
+      'SELECT count(*)::int AS n FROM activity_outbox WHERE event_player=$1',
+      [friends.guest.id],
+    );
+    assert.equal(staged.rows[0].n, 2);
+    const build = await readFile(new URL('../ops/index-activity-dispatch.sql', migrations), 'utf8');
+    const index = async () =>
+      (await pool.query("SELECT 'activity_player_dispatch'::regclass::oid AS id")).rows[0].id;
+    // Leave a gap and make any attempt to fill it fail. A bad index must
+    // abort before doing the backfill, even if the transaction rolls back.
+    await pool.query("UPDATE activity_outbox SET event_player=NULL WHERE source='retry'");
+    await pool.query(
+      'ALTER TABLE activity_outbox ADD CONSTRAINT no_backfill CHECK (event_player IS NULL) NOT VALID',
+    );
+    await pool.query(build.replace("channel='event'", "channel<>'event'"));
+    const wrong = await index();
+    await assert.rejects(migrate(pool), /Invalid or unexpected activity_player_dispatch/);
+    assert.equal(await index(), wrong);
+    await pool.query('DROP INDEX CONCURRENTLY activity_player_dispatch');
+    await pool.query(build);
+    const prepared = await index();
+    await assert.rejects(migrate(pool), { code: '23514', constraint: 'no_backfill' });
+    await pool.query('ALTER TABLE activity_outbox DROP CONSTRAINT no_backfill');
+    // The old drain can settle a job and the old writer can add another between phases.
+    await pool.query("UPDATE activity_outbox SET due=NULL WHERE source='settled'");
+    await pool.query('SELECT activity_append($1)', [
+      JSON.stringify([
+        {
+          event_key: 'late',
+          round_key: 'late',
+          player: friends.guest.id,
+          mode: 'daily',
+          kind: 'daily_completed',
+          happened: 10000,
+        },
+      ]),
+    ]);
+    const reader = await pool.connect();
+    try {
+      // A schema change on the backfill source must fail fast too.
+      await reader.query('BEGIN');
+      await reader.query('LOCK TABLE activity_events IN ACCESS EXCLUSIVE MODE');
+      await assert.rejects(migrate(pool), { code: '55P03' });
+      await reader.query('ROLLBACK');
+      await reader.query('BEGIN');
+      await reader.query('SELECT FROM activity_outbox LIMIT 1 FOR UPDATE');
+      await assert.rejects(migrate(pool), { code: '55P03' });
+      await reader.query('ROLLBACK');
+      await reader.query('BEGIN');
+      await reader.query('SELECT FROM activity_outbox LIMIT 1');
+      await migrate(pool);
+    } finally {
+      await reader.query('ROLLBACK');
+      reader.release();
+    }
     await migrate(pool);
-    await migrate(pool);
+    assert.equal(await index(), prepared);
+    const jobs = await pool.query(
+      'SELECT job_key,event_player,due::int,lease,attempts FROM activity_outbox ORDER BY job_key',
+    );
+    assert.deepEqual(jobs.rows, [
+      { job_key: 'event:late', event_player: friends.guest.id, due: 10000, lease: 0, attempts: 0 },
+      { job_key: 'event:retry', event_player: friends.guest.id, due: 60000, lease: 2, attempts: 2 },
+      { job_key: 'event:settled', event_player: null, due: null, lease: 1, attempts: 1 },
+      { job_key: 'notice', event_player: null, due: 90000, lease: 0, attempts: 0 },
+    ]);
+    const replay = await pool.query(
+      "UPDATE activity_outbox SET due=0 WHERE source='settled' RETURNING event_player",
+    );
+    assert.equal(replay.rows[0].event_player, friends.guest.id);
     assert.deepEqual(
       (
         await pool.query('SELECT provider, verified_until FROM sessions WHERE player=$1', [
