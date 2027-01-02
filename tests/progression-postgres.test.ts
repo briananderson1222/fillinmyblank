@@ -443,6 +443,11 @@ test(
       assert.equal(fresh.endsAt, now + 7 * day);
       assert.ok(fresh.race);
       themes.add(fresh.race.title);
+      assert.deepEqual((await rewards.profile(a, now)).cup, {
+        ...fresh.race,
+        score: 0,
+        endsAt: fresh.endsAt,
+      });
       for (const playerId of [a, b, c]) {
         await rewards.consume(fact('answered', { playerId, occurredAt: now }));
         await rewards.consume(fact('daily_completed', { playerId, occurredAt: now }));
@@ -456,6 +461,9 @@ test(
         }
       }
       const scores = (await board()).entries;
+      const mine = await rewards.profile(a, now);
+      assert.equal(mine.cup?.score, scores.find((row) => row.mine)?.score);
+      assert.equal(mine.dailyBlank?.completed, true);
       assert.deepEqual(scores, [
         { rank: 1, mine: true, score: 1, name: 'Player' },
         { rank: 1, mine: false, score: 1, name: 'Player' },
