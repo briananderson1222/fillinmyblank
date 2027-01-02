@@ -103,6 +103,70 @@ const reply = (route: Route, json: unknown, status = 200) =>
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
 
+test('a returning guest skips welcome on reload and can retry an offline Home', async (t) => {
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    if (calls.length === 2) return route.abort('internetdisconnected');
+    return reply(route, { profile, games: [] });
+  });
+  await expect(button(page, /Profile & invites/)).toBeVisible();
+  await page.addInitScript(() => {
+    // A check after navigation alone would miss controls that mounted for one frame.
+    new MutationObserver(() => {
+      if (document.querySelector('[aria-label="Play with friends. Host a game"]'))
+        performance.mark('welcome');
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('Check your connection');
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Profile & invites/)).toBeVisible();
+  expect(await page.evaluate(() => performance.getEntriesByName('welcome').length)).toBe(0);
+  expect(calls).toEqual(['/v1/home', '/v1/home', '/v1/home']);
+});
+
+test('slow or blocked account storage keeps one wordmark and returns to a usable welcome', async (t) => {
+  const calls: string[] = [];
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      calls.push(url.pathname);
+      return reply(route, { providers: ['email'] });
+    },
+    '',
+  );
+  await expect(button(page, 'Sign in with email')).toBeVisible();
+  calls.length = 0;
+  await page.addInitScript(() => {
+    localStorage.setItem('fimb.linked.v1', 'sealed.fixture');
+    // Hold the browser's key store open request, then simulate access being denied.
+    indexedDB.open = () => {
+      const request = {} as IDBOpenDBRequest;
+      window.addEventListener('deny-storage', () =>
+        request.onerror?.call(request, new Event('error')),
+      );
+      return request;
+    };
+  });
+  await page.reload();
+  await expect(page.getByText('Checking your game session…')).toBeVisible();
+  for (const width of [320, 900]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expect(page.getByRole('heading', { name: /FILL in my BLANK/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Privacy policy' })).toBeVisible();
+    await expect(button(page, /Play with friends|Practice with|Sign in/)).toHaveCount(0);
+  }
+  expect(calls).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event('deny-storage')));
+  await expect(page.getByRole('alert')).toContainText('Enable browser storage');
+  await expect(button(page, 'Sign in with email')).toBeEnabled();
+  expect(calls).toEqual(['/v1/identity']);
+  expect(await page.evaluate(() => localStorage.getItem('fimb.linked.v1'))).toBe('sealed.fixture');
+  await button(page, /Play with friends/).press('Enter');
+  await expect(page.getByPlaceholder('Your nickname')).toBeEditable();
+});
+
 test('the support reference stays inside the private account panel', async (t) => {
   const supportRef = '1234567890abcdef';
   const feed: HomeFeed = { profile, supportRef, games: [game('one', 'Book club', true)] };
@@ -147,7 +211,6 @@ test('actions fit their labels and keep a full tap target on a narrow phone', as
     expect(bounds.right).toBeLessThanOrEqual(320);
     expect(bounds.overflow).toBeLessThanOrEqual(1);
   }
-  // The welcome screen also offers Practice while the saved session loads.
   await expect(button(page, /Pick a winner/)).toBeVisible();
   await compact('Practice with 4 bots');
   await compact('Create or join a group');
