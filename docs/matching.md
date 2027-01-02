@@ -61,9 +61,9 @@ Use a bearer on GET or POST `/v1/matching`. Responses are private and uncached. 
 
 ## Bounds and verification
 
-A member GET with no private party can return an unchanged lobby in one statement. For a Quick Play ticket, that statement reads a single bucket, eligibility and blocks together. It takes shared locks on the caller’s profile, session and slot. Contention on those rows, expired tickets or any party membership send the request through the normal transaction. A change committed after the statement snapshot can appear on the next read.
+A member GET with no private party can return an unchanged lobby in one statement. For a Quick Play ticket, that statement reads a single bucket, eligibility and blocks together. It takes shared locks on the caller’s profile, session and slot. Contention on those rows, expired tickets, ineligible ticket holders or any party membership send the request through the normal transaction without transferring a speculative bucket. A change committed after the statement snapshot can appear on the next read.
 
-The engine still checks every deal. If it changes anything, discard the preview and repeat authorization and matching under lock. This can transfer the bucket twice, for example when a ballot expires or someone loses eligibility. No speculative result or event is saved.
+The engine still checks every deal. If it changes anything, discard the preview and repeat authorization and matching under lock. This can transfer the bucket twice, for example when a ballot expires or a new block cancels a deal. No speculative result or event is saved.
 
 A queue operation that can write locks one indexed bucket of 24 slots, in slot order. Allocation uses the first vacancy or, at capacity, an expired ticket. There are 32 independent buckets. Matchmaking stays within the assigned bucket. Sparse buckets may wait even with players elsewhere. If contenders race for the last vacancy, refresh and opt in again. Parties use separate indexed membership and code lookups. Only changed snapshots are written. Expiry cleanup runs under lock. Creating a party also prunes up to eight expired parties. Inactive rows can remain until touched or pruned. Ended bot tables keep only two counters. There is at most one career, three match counters and one active party membership per profile.
 

@@ -411,6 +411,38 @@ test(
   },
 );
 
+test('a Quick Play visit observes the outcome of a concurrent ticket removal', pg, async (t) => {
+  const { pool, create, match, enable } = await fixture(t);
+  enable(members);
+  const { id, token } = await create();
+  const joined = await match(token, join);
+  const writer = await pool.connect();
+  const query = t.mock.method(Client.prototype, 'query');
+  try {
+    for (const outcome of ['ROLLBACK', 'COMMIT']) {
+      await writer.query('BEGIN');
+      await writer.query(
+        'UPDATE matching_queue SET player=NULL, ticket=NULL, expires=NULL WHERE player=$1',
+        [id],
+      );
+      query.mock.resetCalls();
+      const read = match(token);
+      // The reader must have discarded its old snapshot before the writer finishes.
+      await t.waitFor(() => assert.ok(query.mock.callCount() >= 2));
+      await writer.query(outcome);
+      const view = await read;
+      if (outcome === 'ROLLBACK') assert.deepEqual(view, joined);
+      else {
+        assert.equal(view.quick, undefined);
+        assert.deepEqual(view.games, []);
+      }
+    }
+  } finally {
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
+
 test(
   'disconnected players lose pending eligibility and active hands in quick play and parties',
   pg,
@@ -919,7 +951,11 @@ test(
     );
     await match(b.token, undefined, 403);
     await match(b.token, party, 403);
+    const query = t.mock.method(Client.prototype, 'query');
     const after = await match(a.token);
+    // Only the locked read should transfer the affected bucket for cleanup.
+    const preview = await query.mock.calls[0].result;
+    assert.ok(!JSON.stringify(preview).includes(circleId));
     assert.equal(after.games[0].inbox.seats[0].turn.kind, 'choose');
     assert.notEqual(after.games[0].inbox.seats[0].id, inbox.seats[0].id);
     await erase(b.token);
