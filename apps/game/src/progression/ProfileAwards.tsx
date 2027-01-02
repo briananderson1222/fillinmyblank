@@ -88,32 +88,21 @@ export function ProfileAwards({
   save,
   pending,
   error,
-  wallet,
-  children,
-  play,
+  goals,
+  standings,
 }: {
   rewards: ProfileRewards;
   reduce: boolean;
   save: (change: RewardDisplay) => void;
   pending: boolean;
   error: string;
-  wallet: ReactNode;
-  children: ReactNode;
-  play: { label: string; act: () => void };
+  goals: (openCup: () => void) => ReactNode;
+  standings: (weekly: boolean) => ReactNode;
 }) {
   const [tab, setTab] = useState('Goals');
-  const {
-    xp,
-    level,
-    nextLevelXp,
-    levelTitle,
-    streak,
-    challenges,
-    achievements,
-    featured,
-    recap,
-    stats,
-  } = rewards;
+  const [weekly, setWeekly] = useState(false);
+  const { xp, level, nextLevelXp, levelTitle, streak, achievements, featured, recap, stats } =
+    rewards;
   const remaining = nextLevelXp - xp;
   const size = nextLevelXp / level;
   const worn = achievements.find((r) => r.id === featured);
@@ -189,7 +178,10 @@ export function ProfileAwards({
             key={name}
             accessibilityRole="button"
             accessibilityState={{ selected: tab === name }}
-            onPress={() => setTab(name)}
+            onPress={() => {
+              if (tab !== name) setWeekly(false);
+              setTab(name);
+            }}
             style={({ pressed }) => [s.tab, tab === name && s.active, pressed && s.pressed]}
           >
             <Text style={s.tabText}>{name}</Text>
@@ -197,67 +189,16 @@ export function ProfileAwards({
         ))}
       </View>
       <View style={s.body}>
-        {tab === 'Goals' && (
-          <>
-            {wallet}
-            {xp === 0 && (
-              <Text style={s.bold}>
-                Ready for your first ribbon? Answer a friend’s blank, crown a winner, or jump into
-                the Daily Blank.
-              </Text>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              onPress={play.act}
-              style={({ pressed }) => [s.action, s.active, pressed && s.pressed]}
-            >
-              <Text style={s.bold}>{play.label}</Text>
-            </Pressable>
-            <Text accessibilityRole="header" style={s.label}>
-              Challenges
-            </Text>
-            {challenges.map(({ period, goal, progress, target, coins }) => (
-              <View key={period} style={s.row}>
-                <View style={s.details}>
-                  <Text style={s.bold}>{goal}</Text>
-                  <View
-                    style={{
-                      height: 6,
-                      backgroundColor: '#d1dcd4',
-                      borderRadius: 4,
-                      overflow: 'hidden',
-                    }}
-                    aria-hidden
-                  >
-                    <View
-                      style={{
-                        height: 6,
-                        backgroundColor: '#167865',
-                        width: `${Math.min(100, (100 * progress) / target)}%`,
-                      }}
-                    />
-                  </View>
-                  <Text style={s.note}>
-                    {period === 'daily' ? 'Today' : 'This week'} · {coins} coins
-                  </Text>
-                </View>
-                <Text style={[s.badge, progress === target && s.done]}>
-                  {progress === target ? 'Done' : `${progress} / ${target}`}
-                </Text>
-              </View>
-            ))}
-            <Text style={s.note}>
-              Daily goals reset at midnight UTC and weekly goals on Monday. Spend Laugh Coins in the
-              Shop.
-            </Text>
-            <Text style={s.note}>
-              Answer a blank, judge a round, or play the Daily Blank to keep your streak going. Miss
-              a day? We give you one free pass.
-            </Text>
-          </>
-        )}
+        {tab === 'Goals' &&
+          goals(() => {
+            setWeekly(true);
+            setTab('Ranks');
+          })}
         {tab === 'Stats' && stats && (
           <>
+            <Text style={s.note}>
+              Answer, judge or enter the Daily Blank to grow your streak. One missed day is free.
+            </Text>
             <Text accessibilityRole="header" style={s.label}>
               Recent form
             </Text>
@@ -381,7 +322,7 @@ export function ProfileAwards({
             ))}
           </>
         )}
-        {tab === 'Ranks' && children}
+        {tab === 'Ranks' && standings(weekly)}
       </View>
     </View>
   );

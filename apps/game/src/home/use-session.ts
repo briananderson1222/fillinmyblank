@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { demoToken, demoPlayer } from '../review';
+import { demoToken, demoPlayer, reviewUsername } from '../review';
 import { linkedSlot } from '../identity/web-session';
 import { useAdmin } from '../identity/use-admin';
 import { resumeRedirect } from '../identity/redirect';
@@ -7,7 +7,8 @@ import { authorize } from '../identity/authorize';
 import { AppState, Platform } from 'react-native';
 import type {
   Challenge,
-  DemoProof,
+  ReviewerLogin,
+  ReviewerErase,
   IdentityFinish,
   IdentityStart,
   DeleteProfile,
@@ -17,6 +18,7 @@ import type {
 import {
   enter,
   Expired,
+  expiredMessage,
   homePage,
   joinGroup,
   load,
@@ -31,22 +33,24 @@ import {
 import { forgetPortrait } from './portrait/store';
 import { forgetPush } from '../activity/push';
 import { createInboxCache } from '../inbox-cache';
-import { type Snapshot, updateGame } from './feed';
+import { type Snapshot, createHomeChecks, mergeCheck, updateGame } from './feed';
 
 type Guest = { token: string; solo: boolean; view?: Snapshot };
+type HomeCheck = { controller: AbortController; played: Set<string> };
 
-// Membership changes, reads and practice switches are exclusive. Moves in different
+// Membership changes, explicit reads and practice switches are exclusive. Moves in different
 // groups can overlap. Each response belongs to the guest and circle that sent it.
 export function useSession(onInvite: (code: string) => void) {
   const { challenge, resume: resumeAdmin, send: sendAdmin } = useAdmin();
   const [cache] = useState(() => createInboxCache<Snapshot>());
+  const [checks] = useState(createHomeChecks);
   const current = useRef<Guest | undefined>(undefined);
   const [guest, setGuest] = useState<Guest>();
   const [rulesPlayer, setRulesPlayer] = useState<string>();
   const [initialized, setInitialized] = useState(false);
   const [saveSeat, setSaveSeat] = useState<'offer' | 'dismissed'>();
   const [deleted, setDeleted] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; automatic: boolean; offline: boolean }>();
   const [operation, setOperation] = useState<string>();
   const exclusive = useRef(false);
   const authorization = useRef<AbortController | undefined>(undefined);
@@ -54,9 +58,25 @@ export function useSession(onInvite: (code: string) => void) {
   const moves = useRef(new Map<string, string>());
   const [pending, setPending] = useState(new Map<string, string>());
   const pages = useRef<string[]>([]);
+  const automatic = useRef<HomeCheck | undefined>(undefined);
+  const cancelAutomatic = useCallback(() => {
+    if (!automatic.current) return;
+    automatic.current.controller.abort();
+    automatic.current = undefined;
+    void cache.cancel();
+  }, [cache]);
 
   const publish = useCallback((next?: Guest) => {
-    const old = current.current?.view;
+    // Restore still handles visits and cursors when the cache returns the displayed snapshot.
+    const previous = current.current;
+    if (
+      next?.view &&
+      previous?.token === next.token &&
+      previous.solo === next.solo &&
+      previous.view === next.view
+    )
+      return;
+    const old = previous?.view;
     const view = next?.view;
     if (
       Platform.OS === 'web' &&
@@ -76,6 +96,7 @@ export function useSession(onInvite: (code: string) => void) {
 
   const clearGuest = useCallback(
     async (solo: boolean, previous = current.current?.token) => {
+      cancelAutomatic();
       cache.clear();
       publish();
       pages.current = [];
@@ -89,19 +110,26 @@ export function useSession(onInvite: (code: string) => void) {
       }
       if (!solo && !demoToken(previous)) await forgetPush().catch(() => {});
     },
-    [cache, publish],
+    [cache, cancelAutomatic, publish],
   );
 
   const fail = useCallback(
-    async (error: unknown) => {
+    async (error: unknown, fromCheck = false) => {
       if (error instanceof Expired) {
-        const solo = !!current.current?.solo;
+        // Another reviewer signing in invalidates both this profile and its practice seat.
+        const solo = !!current.current?.solo && !demoPlayer();
         await clearGuest(solo);
         // An expired practice session must not strand the underlying guest.
         const token = solo && (await readGuest());
         if (token) publish({ token, solo: false });
       }
-      setError(error instanceof Error ? error.message : 'Please try again.');
+      const message = error instanceof Error ? error.message : 'Please try again.';
+      const automatic = fromCheck && !(error instanceof Expired);
+      const offline = automatic && Platform.OS === 'web' && !navigator.onLine;
+      // A background failure must never replace an unconfirmed move warning.
+      setError((prior) =>
+        automatic && prior && !prior.automatic ? prior : { message, automatic, offline },
+      );
     },
     [clearGuest, publish],
   );
@@ -110,35 +138,41 @@ export function useSession(onInvite: (code: string) => void) {
     () =>
       onExpired((token) => {
         if (current.current?.token === token && !exclusive.current && !moves.current.size)
-          void fail(
-            new Expired('You’ve been signed out. Sign in or use a recovery code to continue.'),
-          );
+          void fail(new Expired(expiredMessage(token)));
       }),
     [fail],
   );
   const run = useCallback(
     async (job: () => Promise<void>, kind = 'refresh') => {
       if (exclusive.current || moves.current.size) return;
+      cancelAutomatic();
       exclusive.current = true;
       setOperation(kind);
-      setError('');
+      // An incidental Shop check cannot resolve an unconfirmed move.
+      if (kind !== 'equip') setError(undefined);
       try {
         await job();
       } catch (error) {
-        await fail(error);
+        await fail(error, kind === 'equip');
       } finally {
         exclusive.current = false;
         setOperation(undefined);
       }
     },
-    [fail],
+    [cancelAutomatic, fail],
   );
 
   const lastVisit = useRef(0);
   const restore = useCallback(
-    async (force: boolean, cursors: string[]) => {
+    async function restore(force: boolean, cursors: string[], check?: HomeCheck): Promise<void> {
+      const signal = check?.controller.signal;
       const solo = await readGuest(true);
       const token = solo ?? (await readGuest());
+      if (signal?.aborted) return;
+      // Only an existing dashboard can refresh in the background. Restore a changed
+      // account under the same exclusive lock as first launch.
+      if (signal && token !== current.current?.token) return run(() => restore(force, []));
+      if (token !== current.current?.token) setError(undefined);
       if (!token) {
         forgetPortrait();
         publish();
@@ -152,18 +186,37 @@ export function useSession(onInvite: (code: string) => void) {
         publish({ token, solo: !!solo });
       }
       const cursor = cursors.at(-1);
-      const legacy = previous?.token === token && previous.view && !('games' in previous.view);
-      const home = previous?.token === token && previous.view && 'games' in previous.view;
-      const view = await cache.read(
+      const displayed = previous?.token === token ? previous.view : undefined;
+      const updatedAt = check && cache.updatedAt();
+      let fetched = false;
+      let view = await cache.read(
         token,
-        () => (solo || legacy ? load(token) : home ? homePage(token, cursor) : loadHome(token)),
+        async () => {
+          fetched = true;
+          if (solo || (displayed && !('games' in displayed))) return load(token);
+          if (!displayed) return loadHome(token);
+          const fresh = await homePage(token, cursor, signal);
+          return check ? checks.snapshot(displayed, fresh, check.played) : fresh;
+        },
         force,
       );
+      if (signal?.aborted) return;
+      if (check?.played.size) {
+        // A scoped move can finish before or after this GET. Keep its circle
+        // protected for the entire request, even after it leaves the pending map.
+        const latest = current.current?.view;
+        if (!latest || !('games' in latest) || !('games' in view)) return;
+        view = mergeCheck(latest, view, check.played);
+        cache.patch(token, view, updatedAt);
+      }
+      // A failed query invalidates its snapshot. Clear only its own alert after recovery.
+      if (fetched) setError((prior) => (prior?.automatic ? undefined : prior));
       publish({ token, solo: !!solo, view });
+      // Only foreground checks count as return visits. A Daily move can also reuse Home.
       if (
         'games' in view &&
         view.pilot &&
-        (previous?.token !== token || (!force && Date.now() - lastVisit.current >= 900000))
+        (previous?.token !== token || (check && !force && Date.now() - lastVisit.current >= 900000))
       ) {
         lastVisit.current = Date.now();
         void request('activity/visit', token, {}).catch(() => {
@@ -172,12 +225,30 @@ export function useSession(onInvite: (code: string) => void) {
       }
       pages.current = cursors;
     },
-    [cache, publish],
+    [cache, checks, publish, run],
   );
 
   const refresh = useCallback(
-    (force = false) => run(() => restore(force, pages.current)),
+    (force = false, kind: 'refresh' | 'equip' = 'refresh') =>
+      run(() => restore(force, pages.current), kind),
     [run, restore],
+  );
+  const autoRefresh = useCallback(
+    async (force = false) => {
+      if (automatic.current || exclusive.current || moves.current.size) return;
+      const view = current.current?.view;
+      if (!view || !('games' in view)) return refresh(force);
+      const check = { controller: new AbortController(), played: new Set<string>() };
+      automatic.current = check;
+      try {
+        await restore(force, pages.current, check);
+      } catch (error) {
+        if (!check.controller.signal.aborted && !check.played.size) await fail(error, true);
+      } finally {
+        if (automatic.current === check) automatic.current = undefined;
+      }
+    },
+    [fail, refresh, restore],
   );
   const finish = useCallback(
     async (proof: IdentityFinish, token?: string) => {
@@ -213,11 +284,17 @@ export function useSession(onInvite: (code: string) => void) {
       await restore(false, pages.current);
     }).finally(() => setInitialized(true));
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh();
+      if (state === 'active') void autoRefresh();
     });
     return () => subscription.remove();
-  }, [refresh, run, restore, finish, onInvite, resumeAdmin]);
-  useEffect(() => () => cache.clear(), [cache]);
+  }, [autoRefresh, run, restore, finish, onInvite, resumeAdmin]);
+  useEffect(
+    () => () => {
+      cancelAutomatic();
+      cache.clear();
+    },
+    [cache, cancelAutomatic],
+  );
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -251,15 +328,22 @@ export function useSession(onInvite: (code: string) => void) {
       joined();
       await restore(true, []);
     }, 'join');
-  const soloGame = (botCount: number) =>
+  const soloGame = (botCount: number, dealt?: () => void) =>
     run(async () => {
       const session = await practice(botCount);
       await saveGuest(session.token, true);
+      dealt?.();
       await restore(true, []);
     }, 'practice');
   const remove = (practice: boolean) =>
     run(async () => {
-      if (!guest || guest.solo !== practice || guest.token !== current.current?.token) return;
+      if (
+        !guest ||
+        guest.solo !== practice ||
+        guest.token !== current.current?.token ||
+        (!practice && demoToken(guest.token))
+      )
+        return;
       const body: DeleteProfile = { confirm: practice ? 'DELETE PRACTICE' : 'DELETE' };
       try {
         await request('profile', guest.token, body, 'DELETE');
@@ -277,7 +361,7 @@ export function useSession(onInvite: (code: string) => void) {
     signup?: { createIfMissing: true; invite?: string },
   ) =>
     run(async () => {
-      if (guest?.solo || guest?.token !== current.current?.token) return;
+      if (demoPlayer() || guest?.solo || guest?.token !== current.current?.token) return;
       const controller = new AbortController();
       authorization.current = controller;
       const timer = setTimeout(() => controller.abort(), 300000);
@@ -320,9 +404,10 @@ export function useSession(onInvite: (code: string) => void) {
     }
     const inflight = moves.current;
     if (exclusive.current || inflight.has(circleId)) return;
+    automatic.current?.played.add(circleId);
     inflight.set(circleId, move.seat);
     setPending(new Map(inflight));
-    setError('');
+    setError(undefined);
     try {
       const inbox = await submit(token, move, circleId);
       const latest = current.current?.view;
@@ -338,7 +423,8 @@ export function useSession(onInvite: (code: string) => void) {
       ) {
         setSaveSeat((previous) => previous ?? 'offer');
       }
-      await cache.accept(token, view, true);
+      if (automatic.current) cache.patch(token, view);
+      else await cache.accept(token, view, true);
     } catch (error) {
       if (moves.current === inflight) await fail(error);
     } finally {
@@ -349,24 +435,27 @@ export function useSession(onInvite: (code: string) => void) {
 
   return {
     guest,
+    markOverride: checks.markOverride,
     rulesPlayer,
     setRulesPlayer,
     demo: demoToken(guest?.token),
-    startDemo: (key: string) =>
+    startDemo: (password: string) =>
       run(async () => {
+        const username = reviewUsername(Platform.OS);
         if (
           current.current ||
-          Platform.OS === 'web' ||
+          !username ||
           !initialized ||
           (await readGuest()) ||
           (await readGuest(true))
         )
           return;
-        const result = await request<Session>('review/start', undefined, { key });
+        const login: ReviewerLogin = { username, password };
+        const result = await request<Session>('review/start', undefined, login);
         await saveGuest(result.token);
         await restore(true, []);
       }, 'demo'),
-    demoAccount: (proof: DemoProof) =>
+    eraseReview: (password: string) =>
       run(async () => {
         if (
           !guest ||
@@ -375,22 +464,20 @@ export function useSession(onInvite: (code: string) => void) {
           guest.token !== current.current?.token
         )
           return;
-        const result = await request<Session | undefined>('account', guest.token, proof);
-        if (!result) {
-          await clearGuest(false);
-          setDeleted(true);
-          return;
-        }
-        await saveGuest(result.token, false, guest.token);
-        await restore(true, []);
-      }, 'demo-account'),
+        const proof: ReviewerErase = { password, confirm: 'DELETE' };
+        await request<void>('account', guest.token, proof);
+        await clearGuest(false);
+        setDeleted(true);
+      }, 'delete'),
     exitDemo: () =>
       run(async () => {
-        if (!guest || !demoToken(guest.token) || guest.token !== current.current?.token) return;
+        const player = demoPlayer();
+        if (!player || !guest || !demoToken(guest.token) || guest.token !== current.current?.token)
+          return;
         try {
-          await request('exit', guest.token, {});
+          await request('exit', player, {});
         } catch {
-          /* A disconnected demo still leaves this device. */
+          /* Even when offline, discard both review sessions on this device. */
         }
         await clearGuest(false);
       }, 'exit-demo'),
@@ -413,19 +500,20 @@ export function useSession(onInvite: (code: string) => void) {
       }, 'admin'),
     offerSave: saveSeat === 'offer',
     dismissSave: () => setSaveSeat('dismissed'),
-    error,
+    error: error?.message ?? '',
+    offlineCheck: error?.offline ? error : undefined,
     operation,
     pending,
     busy: !!operation || pending.size > 0,
     identity,
-    clearError: () => setError(''),
+    clearError: () => setError(undefined),
     sendEmail: (
       email: string,
       intent: IdentityStart['intent'],
       sent: (challenge: Challenge) => void,
     ) =>
       run(async () => {
-        if (guest?.solo || guest?.token !== current.current?.token) return;
+        if (demoPlayer() || guest?.solo || guest?.token !== current.current?.token) return;
         const platform =
           Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
         const start: IdentityStart = { provider: 'email', email, intent, platform };
@@ -438,7 +526,7 @@ export function useSession(onInvite: (code: string) => void) {
       returnOnly?: boolean,
     ) =>
       run(async () => {
-        if (guest?.solo || guest?.token !== current.current?.token) return;
+        if (demoPlayer() || guest?.solo || guest?.token !== current.current?.token) return;
         const { state, verifier } = challenge;
         await finish(
           {
@@ -484,6 +572,8 @@ export function useSession(onInvite: (code: string) => void) {
     deleteAccount: () => remove(false),
     exitPractice: () => remove(true),
     refresh,
+    autoRefresh,
+    cancelAutomatic,
     play,
     previous: pages.current.length > 0,
     page: (cursor?: string) =>

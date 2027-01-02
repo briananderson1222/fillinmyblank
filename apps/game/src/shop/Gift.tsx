@@ -1,3 +1,5 @@
+import { useBrowserGift } from './browser-motion';
+import { gift as opening, flight } from './timeline';
 import { giftMark } from './sets';
 import type { ShopView } from '@fimb/contracts';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -7,19 +9,18 @@ import { gold, ink, mint, paper, useEntrance, useReducedMotion } from '../card-m
 type Gift = NonNullable<ShopView['gift']>;
 // Mount only for a confirmed claim made while this gift was on screen.
 function OpenGift({ coins, color, reduce }: { coins: number; color: string; reduce: boolean }) {
-  const t = useEntrance(!reduce, 820);
+  const parts = useBrowserGift(reduce, coins);
+  const t = useEntrance(!reduce && !parts, opening.duration);
   if (reduce) return <View style={[s.lid, { backgroundColor: color }, s.open]} />;
-  const inputRange = [0, 0.14, 0.42, 0.67, 1];
-  const lift = t.interpolate({ inputRange, outputRange: [0, 3, -22, -9, -11] });
-  const tilt = t.interpolate({
-    inputRange,
-    outputRange: ['0deg', '5deg', '-30deg', '-10deg', '-16deg'],
-  });
-  const slide = t.interpolate({ inputRange, outputRange: [0, 0, -9, -5, -6] });
-  const opacity = t.interpolate({ inputRange, outputRange: [0, 0, 1, 1, 0] });
+  const { inputRange } = opening;
+  const lift = t.interpolate({ inputRange, outputRange: opening.lift });
+  const tilt = t.interpolate({ inputRange, outputRange: opening.tilt });
+  const slide = t.interpolate({ inputRange, outputRange: opening.slide });
+  const opacity = t.interpolate({ inputRange, outputRange: opening.opacity });
   return (
     <>
       <Animated.View
+        ref={parts?.[0].ref}
         style={[
           s.lid,
           {
@@ -29,17 +30,15 @@ function OpenGift({ coins, color, reduce }: { coins: number; color: string; redu
         ]}
       />
       {Array.from({ length: coins }, (_, n) => {
-        const dx = (n - (coins - 1) / 2) * 19;
-        const x = t.interpolate({ inputRange, outputRange: [0, 0, dx * 0.65, dx, -10] });
-        const y = t.interpolate({
-          inputRange,
-          outputRange: [0, 0, -17, -47 + Math.abs(dx) * 0.36, -74],
-        });
-        const scale = t.interpolate({ inputRange, outputRange: [0.35, 0.35, 1.2, 1, 0.6] });
+        const path = flight(n, coins);
+        const x = t.interpolate({ inputRange, outputRange: path.x });
+        const y = t.interpolate({ inputRange, outputRange: path.y });
+        const scale = t.interpolate({ inputRange, outputRange: opening.scale });
         return (
           <Animated.View
             testID="gift-coin"
-            key={dx}
+            ref={parts?.[n + 1]?.ref}
+            key={path.dx}
             style={[
               s.coin,
               { opacity, transform: [{ translateX: x }, { translateY: y }, { scale }] },

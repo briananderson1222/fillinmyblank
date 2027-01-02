@@ -28,13 +28,16 @@ import { Portrait, parseAvatar, type AvatarId } from '../home/avatar';
 export { CardBack, ShopAvatar } from './skins';
 export { ProfileBadge };
 
+export type ReportWallet = (shop: ShopView, command?: ShopCommand) => void;
+
 interface Props {
   playerId: string;
   visit?: (target: 'daily' | 'rewards') => void;
   portrait?: { id: AvatarId; photo?: string; profile: HomeFeed['profile'] };
   token?: string;
   request: (command?: ShopCommand) => Promise<ShopView>;
-  onWallet?: (shop: ShopView) => void;
+  onWallet?: ReportWallet;
+  equipDisabled?: boolean;
   onClose?: () => void;
 }
 
@@ -63,7 +66,7 @@ export function ShopScreen(props: Props) {
   return <Counter key={props.playerId} {...props} />;
 }
 
-function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) {
+function Counter({ request, onWallet, equipDisabled, onClose, token, portrait, visit }: Props) {
   const { height, fontScale, width: screenWidth } = useWindowDimensions();
   const [view, setView] = useState<ShopView>();
   const [tab, setTab] = useState<'equipped' | 'avatar' | 'cardBack'>('equipped');
@@ -107,7 +110,7 @@ function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) 
         });
         if (current !== generation.current) return;
         setView(next);
-        report.current?.(next);
+        report.current?.(next, command);
         if (feedback) setMessage(feedback);
         if (command?.kind === 'gift') {
           if (next.gift?.credited) cue('confirmed');
@@ -363,7 +366,7 @@ function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) 
                 {wearing?.id === preview.id ? (
                   <Action
                     label="Remove"
-                    disabled={busy}
+                    disabled={busy || equipDisabled}
                     act={() => send({ kind: 'equip', slot: tab, itemId: null })}
                   />
                 ) : owned ? (
@@ -375,7 +378,7 @@ function Counter({ request, onWallet, onClose, token, portrait, visit }: Props) 
                           ? 'Equip card back'
                           : 'Equip badge'
                     }
-                    disabled={busy}
+                    disabled={busy || equipDisabled}
                     act={() => send({ kind: 'equip', itemId: preview.id })}
                   />
                 ) : short > 0 ? (

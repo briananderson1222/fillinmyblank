@@ -74,6 +74,7 @@ export {
   shopCircle,
   type ShopCommand,
   type ShopBadge,
+  type ShopProducts,
   type ShopView,
   type GroupPacks,
 } from './shop.ts';

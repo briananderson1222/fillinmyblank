@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { enablePush, forgetPush, supportsPush } from './push';
 import { Crown } from '../crown';
+import { demoToken } from '../review';
 import { Button } from '../home/play';
 import { InlineAction } from '../social/InlineAction';
 import { gold, ink, mint, paper } from '../card-motion';
@@ -99,7 +100,7 @@ function Panel({ token, request, onOpen }: Props) {
   const [draft, setDraft] = useState<NotificationPreferences>();
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(true);
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const zone = demoToken(token) ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   useEffect(() => {
     let active = true;
     setBusy(true);
@@ -107,7 +108,7 @@ function Panel({ token, request, onOpen }: Props) {
     request<ActivityFeed>('activity', token)
       .then((data) => {
         if (!active) return;
-        setFeed(data);
+        setFeed(demoToken(token) ? { ...data, push: undefined } : data);
         setDraft(
           data.preferences.revision ? data.preferences : { ...data.preferences, timeZone: zone },
         );
@@ -138,24 +139,42 @@ function Panel({ token, request, onOpen }: Props) {
   const offer = feed?.push && supportsPush(feed.push) ? feed.push : undefined;
   const canEnable =
     !!draft?.revision && alertsOn(draft) && !draft.muted && draft === feed?.preferences;
-  async function register() {
-    if (!draft || !offer || busy || !canEnable) return;
+  const enrolling = useRef(false);
+  async function register(preferences = draft) {
+    if (
+      !preferences ||
+      !offer ||
+      !preferences.revision ||
+      preferences.muted ||
+      !alertsOn(preferences) ||
+      !mounted.current ||
+      enrolling.current
+    )
+      return;
+    enrolling.current = true;
     setBusy(true);
     setStatus('Checking notification permission…');
     try {
-      const ok = await enablePush(offer, token, draft.revision, () => mounted.current);
+      const ok = await enablePush(offer, token, preferences.revision, () => mounted.current);
+      if (!mounted.current) return;
       if (ok) {
         setFeed((f) => f && { ...f, push: { ...offer, registered: true } });
         setStatus('Alerts are on for this device (good for 28 days).');
-      } else setStatus('Turn on notifications in your device settings to get alerts.');
+      } else
+        setStatus(
+          'Preferences saved. Check your phone’s notification permission, then enable alerts here.',
+        );
     } catch {
-      setStatus('Couldn’t turn on alerts. Refresh and try again.');
+      setStatus('Preferences saved. Couldn’t enable alerts. Refresh and try again.');
     } finally {
+      enrolling.current = false;
       setBusy(false);
     }
   }
-  async function save(unsubscribe = false) {
-    if (!draft || busy) return;
+  const saving = useRef(false);
+  async function save(unsubscribe = false, enable = false) {
+    if (!draft || busy || saving.current) return;
+    saving.current = true;
     setBusy(true);
     setStatus('Saving…');
     try {
@@ -166,7 +185,7 @@ function Panel({ token, request, onOpen }: Props) {
       );
       if (!mounted.current) return;
       const off = !alertsOn(saved);
-      if (off) await forgetPush().catch(() => {});
+      if (off && !demoToken(token)) await forgetPush().catch(() => {});
       setFeed(
         (f) =>
           f && {
@@ -180,10 +199,12 @@ function Panel({ token, request, onOpen }: Props) {
           },
       );
       setDraft(saved);
-      setStatus(unsubscribe ? 'All notifications turned off.' : 'Settings saved.');
+      if (enable && !offer?.registered) await register(saved);
+      else setStatus(unsubscribe ? 'All notifications turned off.' : 'Settings saved.');
     } catch {
       setStatus('Couldn’t save your changes. Refresh to check your settings.');
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -214,6 +235,32 @@ function Panel({ token, request, onOpen }: Props) {
           {status}
         </Text>
       )}
+      {!settings && draft && offer && (
+        <View style={[s.panel, s.ready]}>
+          <Text style={s.label}>
+            {draft.muted
+              ? 'Alerts muted'
+              : offer.registered
+                ? 'Alerts active on one device'
+                : 'Catch your next turn'}
+          </Text>
+          <Text style={s.body}>
+            {offer.registered && !draft.muted
+              ? [
+                  draft.turns && 'Turns',
+                  draft.verdicts && 'Results',
+                  draft.reminders && 'Reminders',
+                  draft.digest && 'Daily recap',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : 'Choose when to hear about new cards and results. Names and cards stay private.'}
+          </Text>
+          {!offer.registered && canEnable && (
+            <Button title="Enable saved alerts here" act={() => void register()} disabled={busy} />
+          )}
+        </View>
+      )}
       {draft && (
         <InlineAction
           disabled={busy}
@@ -229,7 +276,7 @@ function Panel({ token, request, onOpen }: Props) {
           </Text>
           <Text style={s.body}>
             {offer
-              ? 'Save your choices, then enable alerts for 28 days. You’ll get up to 4 a day, with no names or cards.'
+              ? 'Choose alerts for 28 days. Up to 4 per day, with no names or cards. You can also save without enabling this device.'
               : feed?.push
                 ? 'Save your choices here. Enable alerts in a supported version of the mobile app.'
                 : 'Choose what appears in Activity. Push alerts aren’t available here yet.'}
@@ -278,7 +325,15 @@ function Panel({ token, request, onOpen }: Props) {
               ? 'Quiet hours are off.'
               : `Alerts pause until ${hourLabel(draft.quietEnd)}. Match both times to turn quiet hours off.`}
           </Text>
-          <Button disabled={busy} color={gold} title="Save settings" act={() => save()} />
+          {offer && !offer.registered && !draft.muted && alertsOn(draft) && !canEnable && (
+            <Button
+              disabled={busy}
+              color={gold}
+              title="Save & enable on this device"
+              act={() => save(false, true)}
+            />
+          )}
+          <Button disabled={busy} title="Save settings" act={() => save()} />
           {feed?.push?.registered && (
             <Text style={s.body}>
               Alerts are active on one device.{' '}
@@ -301,7 +356,7 @@ function Panel({ token, request, onOpen }: Props) {
                   )
                 }
               />
-              {!canEnable && (
+              {!canEnable && (offer.registered || draft.muted || !alertsOn(draft)) && (
                 <Text style={s.body}>
                   Turn on at least one alert (with Mute off) and hit Save before enabling this
                   device.
@@ -311,7 +366,7 @@ function Panel({ token, request, onOpen }: Props) {
                 icon="bell.badge"
                 title={offer.registered ? 'Renew on this device' : 'Enable on this device'}
                 disabled={busy || !canEnable}
-                act={register}
+                act={() => void register()}
               />
             </>
           )}
