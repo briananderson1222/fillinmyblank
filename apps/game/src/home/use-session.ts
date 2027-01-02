@@ -195,7 +195,11 @@ export function useSession(onInvite: (code: string) => void) {
           fetched = true;
           if (solo || (displayed && !('games' in displayed))) return load(token);
           if (!displayed) return loadHome(token);
-          const fresh = await homePage(token, cursor, signal);
+          const prior =
+            check && cursor === pages.current.at(-1) && checks.canReuse(displayed, check.played)
+              ? displayed
+              : undefined;
+          const fresh = await homePage(token, cursor, signal, prior);
           return check ? checks.snapshot(displayed, fresh, check.played) : fresh;
         },
         force,

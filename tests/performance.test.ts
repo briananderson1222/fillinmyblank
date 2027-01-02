@@ -10,6 +10,7 @@ import { migrate } from '../apps/api/src/migrate.ts';
 import { connect } from '../apps/api/src/pool.ts';
 import { secret } from '../apps/api/src/social/router.ts';
 import { turn } from '../apps/api/src/social/turn.ts';
+import { homeDigest } from '@fimb/contracts';
 import type { GroupInfo, HomeFeed, Inbox, ProfileRewards } from '@fimb/contracts';
 import budget from '../scripts/budgets.json' with { type: 'json' };
 
@@ -234,6 +235,21 @@ test('bound dashboard bytes and statements at maximum page size', { skip: !url }
   assert.deepEqual(linked.profile.providers, ['apple', 'email', 'google']);
   const linkedBytes = Buffer.byteLength(JSON.stringify(linked));
   assert.ok(linkedBytes <= budget.homePageBytes);
+  for (const [prior, status] of [
+    [page, 200],
+    [linked, 204],
+  ] as const) {
+    queries = 0;
+    const response = await app.request('/v1/home?limit=8', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-Home-Digest': await homeDigest(token, undefined, JSON.stringify(prior)),
+      },
+    });
+    assert.equal(queries, budget.inboxQueries);
+    assert.equal(response.status, status);
+    assert.equal(await response.text(), status === 204 ? '' : JSON.stringify(linked));
+  }
   t.diagnostic(`Three sign-ins, same groups: ${linkedBytes} bytes, ${queries} statement`);
   // Count both database replies for this 204, including protocol overhead.
   const visits = pilot(pool, {}, false, () => now);

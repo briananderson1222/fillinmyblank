@@ -11,6 +11,13 @@ import { turn } from './social/turn.ts';
 
 export function publicApi(local: boolean, webOrigin?: string, App = Hono) {
   const app = new App();
+  // Let Chrome reuse the initial Authorization preflight for a later signed
+  // Home check. Preserve the normal CORS policy for every other header set.
+  app.options('/v1/home', async (c, next) => {
+    await next();
+    if (c.res.headers.get('Access-Control-Allow-Headers')?.toLowerCase() === 'authorization')
+      c.header('Access-Control-Allow-Headers', 'authorization,x-home-digest');
+  });
   app.use(
     '*',
     cors({

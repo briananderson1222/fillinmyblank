@@ -60,7 +60,7 @@ export interface Inbox {
 export interface Session {
   token: string;
 }
-export type { GameMode, HomeFeed, HomeGame } from './home.ts';
+export { homeDigest, type GameMode, type HomeFeed, type HomeGame } from './home.ts';
 
 export {
   rewardDisplay,

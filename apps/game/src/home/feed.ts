@@ -14,12 +14,15 @@ export function createHomeChecks() {
   // Shop and Rewards overrides follow the profile object across moves. The next
   // server read must replace that object even if the server data hasn't changed.
   const overrides = new WeakSet<HomeFeed['profile']>();
+  const canReuse = (feed: HomeFeed, played: ReadonlySet<string>) =>
+    !played.size && !overrides.has(feed.profile);
   return {
+    canReuse,
     markOverride(profile: HomeFeed['profile']) {
       overrides.add(profile);
     },
     snapshot(displayed: HomeFeed, fresh: HomeFeed, played: ReadonlySet<string>) {
-      if (played.size || overrides.has(displayed.profile)) return fresh;
+      if (!canReuse(displayed, played)) return fresh;
       // Compare the entire bounded JSON page. A different key order just costs a render.
       return JSON.stringify(displayed) === JSON.stringify(fresh) ? displayed : fresh;
     },

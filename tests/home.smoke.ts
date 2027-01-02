@@ -6,6 +6,7 @@ import { readdirSync } from 'node:fs';
 import { chromium, expect, type Page, type Route } from '@playwright/test';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
+import { homeDigest } from '@fimb/contracts';
 import type { HomeFeed, HomeGame, Inbox, Move, Session } from '@fimb/contracts';
 
 const button = (page: Page, name: RegExp | string) => page.getByRole('button', { name });
@@ -77,7 +78,7 @@ async function browserFixture(
           status: 204,
           headers: {
             'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Headers': 'authorization, content-type',
+            'Access-Control-Allow-Headers': 'authorization, content-type, x-home-digest',
             'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE',
           },
         });
@@ -102,6 +103,135 @@ const reply = (route: Route, json: unknown, status = 200) =>
     status,
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
+
+const unchanged = (
+  route: Route,
+  nonce = route.request().headers()['x-home-digest'].split('.')[0],
+) =>
+  route.fulfill({
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'X-Home-Unchanged',
+      'Cache-Control': 'no-store',
+      ...(nonce && { 'X-Home-Unchanged': nonce }),
+    },
+  });
+
+test('an unexpected initial 204 fails and a dropped signed check leaves subsequent reads unsigned', async (t) => {
+  const games = ['Evening', 'Weekend', 'Book club'].map((title, i) =>
+    game(String(i), title, false),
+  );
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      const digest = route.request().headers()['x-home-digest'];
+      reads++;
+      if (reads !== 3) expect(digest).toBeUndefined();
+      else {
+        const nonce = digest.split('.')[0];
+        expect(digest).toBe(
+          await homeDigest('local', undefined, JSON.stringify({ profile, games }), nonce),
+        );
+      }
+      if (reads === 1) return unchanged(route, '');
+      if (reads === 3) return route.abort('connectionreset');
+      if (reads === 5) games[0].title = 'Updated';
+      return reply(route, { profile, games });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(page.getByRole('alert')).toContainText('Couldn’t load your games');
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(3);
+  await resumeDashboard(page);
+  await expect.poll(() => reads).toBe(4);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Bea · Updated/)).toBeVisible();
+  expect(reads).toBe(5);
+});
+
+test('a signed Home timeout does not retry or disable the next deliberate check', async (t) => {
+  const games = ['Evening', 'Weekend', 'Book club'].map((title, i) =>
+    game(String(i), title, false),
+  );
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      if (++reads === 1) return reply(route, { profile, games });
+      expect(route.request().headers()['x-home-digest']).toBeTruthy();
+      if (reads === 2) return;
+      return unchanged(route);
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect.poll(() => reads).toBe(2);
+  await page.clock.fastForward(15100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(2);
+  await resumeDashboard(page);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(reads).toBe(3);
+});
+
+test('generic and stale 204s cannot renew Home even when the browser sent a valid digest', async (t) => {
+  const games = ['Evening', 'Weekend', 'Book club'].map((title, i) =>
+    game(String(i), title, false),
+  );
+  let reads = 0;
+  let previous = '';
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      const digest = route.request().headers()['x-home-digest'];
+      reads++;
+      if (reads === 1) return reply(route, { profile, games });
+      expect(digest).toBeTruthy();
+      if (reads === 2) {
+        previous = digest.split('.')[0];
+        return unchanged(route, '');
+      }
+      // A server without the optimization can still replace the full page.
+      if (reads === 3) {
+        games[0].title = 'Updated';
+        return reply(route, { profile, games });
+      }
+      return unchanged(route, previous);
+    },
+    'local',
+    undefined,
+    true,
+  );
+  const warning = page.getByRole('alert');
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect(warning).toContainText('Can’t reach the game');
+  await resumeDashboard(page);
+  await expect(button(page, /Bea · Updated/)).toBeVisible();
+  await expect(warning).toHaveCount(0);
+  await page.clock.fastForward(5100);
+  await expect(warning).toContainText('Can’t reach the game');
+  await expect(button(page, /Bea · Updated/)).toBeVisible();
+  expect(reads).toBe(4);
+});
 
 test('a returning guest skips welcome on reload and can retry an offline Home', async (t) => {
   const calls: string[] = [];
@@ -1080,7 +1210,7 @@ test('leaving Friends still reports session expiry from the pending profile read
 test('a cached resume records a due visit without rolling back the Shop balance', async (t) => {
   const feed: HomeFeed = {
     profile,
-    games: [game('one', 'Weekend', true)],
+    games: [game('one', 'Weekend', true), game('two', 'Book club', true)],
     pilot: { matching: false },
     wallet: { balance: 5, pieces: [] },
   };
@@ -1095,6 +1225,7 @@ test('a cached resume records a due visit without rolling back the Shop balance'
     t,
     async (route, url) => {
       if (url.pathname === '/v1/home') {
+        expect(route.request().headers()['x-home-digest']).toBeUndefined();
         reads++;
         return reply(route, feed);
       }
@@ -1290,7 +1421,7 @@ test('a stalled Goals read cannot block a second read or follow a replacement gu
 test('an unchanged home check restores the server reward indicator without a wallet update', async (t) => {
   const feed: HomeFeed = {
     profile,
-    games: [game('one', 'Weekend', false)],
+    games: [game('one', 'Weekend', false), game('two', 'Book club', false)],
     pilot: { matching: false },
     rewardsReady: true,
   };
@@ -1299,6 +1430,7 @@ test('an unchanged home check restores the server reward indicator without a wal
     t,
     async (route, url) => {
       if (url.pathname === '/v1/home') {
+        expect(route.request().headers()['x-home-digest']).toBeUndefined();
         reads++;
         return reply(route, feed);
       }
@@ -1975,83 +2107,100 @@ test('a guest can save a seat after a confirmed play or continue without connect
   await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
 });
 
-test('a held automatic refresh lets another game send before the old feed arrives', async (t) => {
-  const games = [game('one', 'Evening', false), game('two', 'Weekend', false)];
-  const sent = structuredClone(games[1].inbox);
-  sent.seats[1].turn = { kind: 'sent', card };
-  let held!: Route;
-  let reads = 0;
-  const writes: string[] = [];
-  const page = await browserFixture(
-    t,
-    async (route, url) => {
-      if (url.pathname === '/v1/home') {
-        if (++reads === 2) {
+for (const status of [200, 204])
+  test(`a held automatic ${status} lets another game send before the old feed arrives`, async (t) => {
+    const games = [
+      game('one', 'Evening', false),
+      game('two', 'Weekend', false),
+      game('three', 'Other', false),
+    ];
+    const sent = structuredClone(games[1].inbox);
+    sent.seats[1].turn = { kind: 'sent', card };
+    let held!: Route;
+    let reads = 0;
+    const writes: string[] = [];
+    const page = await browserFixture(
+      t,
+      async (route, url) => {
+        if (url.pathname === '/v1/home') {
+          if (++reads === 2) {
+            held = route;
+            return;
+          }
+          return reply(route, { profile, games });
+        }
+        writes.push(url.pathname);
+        return reply(route, sent);
+      },
+      'local',
+      undefined,
+      true,
+    );
+    await expect(button(page, 'Play next')).toBeEnabled();
+    await page.clock.fastForward(5100);
+    await expect.poll(() => reads).toBe(2);
+    await button(page, 'Play next').click();
+    await button(page, 'Next turn').click();
+    await button(page, card).click();
+    await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
+    await button(page, 'Send my card').click();
+    await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
+    expect(held.request().headers()['x-home-digest']).toBeTruthy();
+    if (status === 204) await unchanged(held);
+    else await reply(held, { profile, games });
+    await button(page, 'All games').click();
+    await expect(button(page, /Bea · Weekend/)).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(writes).toEqual(['/v1/games/two/moves']);
+    expect(reads).toBe(2);
+  });
+
+for (const status of [401, 204])
+  test(`manual refresh supersedes a held ${status} and restores only the new account`, async (t) => {
+    let held!: Route;
+    const tokens: string[] = [];
+    const page = await browserFixture(
+      t,
+      async (route, url) => {
+        expect(url.pathname).toBe('/v1/home');
+        tokens.push(route.request().headers().authorization);
+        if (tokens.length === 2) {
           held = route;
           return;
         }
-        return reply(route, { profile, games });
-      }
-      writes.push(url.pathname);
-      return reply(route, sent);
-    },
-    'local',
-    undefined,
-    true,
-  );
-  await expect(button(page, 'Play next')).toBeEnabled();
-  await page.clock.fastForward(5100);
-  await expect.poll(() => reads).toBe(2);
-  await button(page, 'Play next').click();
-  await button(page, 'Next turn').click();
-  await button(page, card).click();
-  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
-  await button(page, 'Send my card').click();
-  await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
-  await reply(held, { profile, games });
-  await button(page, 'All games').click();
-  await expect(button(page, /Bea · Weekend/)).toHaveCount(0);
-  await expect(page.getByRole('alert')).toHaveCount(0);
-  expect(writes).toEqual(['/v1/games/two/moves']);
-  expect(reads).toBe(2);
-});
-
-test('manual refresh supersedes a held check and restores only the new account', async (t) => {
-  let held!: Route;
-  const tokens: string[] = [];
-  const page = await browserFixture(
-    t,
-    async (route, url) => {
-      expect(url.pathname).toBe('/v1/home');
-      tokens.push(route.request().headers().authorization);
-      if (tokens.length === 2) {
-        held = route;
-        return;
-      }
-      if (tokens.length === 3)
+        if (tokens.length === 3)
+          return reply(route, {
+            profile: { id: 'second', name: 'Bea' },
+            games: [game('two', 'Weekend', false)],
+          });
         return reply(route, {
-          profile: { id: 'second', name: 'Bea' },
-          games: [game('two', 'Weekend', false)],
+          profile,
+          games: [
+            game('one', 'Evening', false),
+            game('three', 'Older', false),
+            game('four', 'Earlier', false),
+          ],
         });
-      return reply(route, { profile, games: [game('one', 'Evening', false)] });
-    },
-    'local',
-    undefined,
-    true,
-  );
-  await expect(button(page, /Bea · Evening/)).toBeVisible();
-  await page.clock.fastForward(5100);
-  await expect.poll(() => tokens.length).toBe(2);
-  await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
-  await button(page, 'Refresh games').click();
-  await expect(button(page, /Bea · Weekend/)).toBeVisible();
-  await reply(held, {}, 401);
-  await button(page, 'Play next').click();
-  await expect(page.getByText(/Weekend · ★/)).toBeVisible();
-  await expect(page.getByRole('alert')).toHaveCount(0);
-  expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBe('replacement');
-  expect(tokens).toEqual(['Bearer local', 'Bearer local', 'Bearer replacement']);
-});
+      },
+      'local',
+      undefined,
+      true,
+    );
+    await expect(button(page, /Bea · Evening/)).toBeVisible();
+    await page.clock.fastForward(5100);
+    await expect.poll(() => tokens.length).toBe(2);
+    await page.evaluate(() => sessionStorage.setItem('fimb.guest.v1', 'replacement'));
+    await button(page, 'Refresh games').click();
+    await expect(button(page, /Bea · Weekend/)).toBeVisible();
+    expect(held.request().headers()['x-home-digest']).toBeTruthy();
+    if (status === 204) await unchanged(held);
+    else await reply(held, {}, 401);
+    await button(page, 'Play next').click();
+    await expect(page.getByText(/Weekend · ★/)).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.getItem('fimb.guest.v1'))).toBe('replacement');
+    expect(tokens).toEqual(['Bearer local', 'Bearer local', 'Bearer replacement']);
+  });
 
 const resumeDashboard = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

@@ -38,7 +38,11 @@ test('production API allows browser access from the game and excludes the landin
 test('the game can reuse preflight permission but an expired session still fails', async () => {
   const app = api(new Memory(), false, () => 1000);
   const origin = 'https://game.fillinmyblank.com';
-  for (const headers of ['authorization', 'authorization,content-type']) {
+  for (const headers of [
+    'authorization',
+    'authorization,content-type',
+    'authorization,x-home-digest',
+  ]) {
     const response = await app.request('/v1/home', {
       method: 'OPTIONS',
       headers: {
@@ -49,7 +53,10 @@ test('the game can reuse preflight permission but an expired session still fails
     });
     assert.equal(response.status, 204);
     assert.equal(response.headers.get('access-control-allow-origin'), origin);
-    assert.equal(response.headers.get('access-control-allow-headers'), headers);
+    assert.equal(
+      response.headers.get('access-control-allow-headers'),
+      headers === 'authorization' ? 'authorization,x-home-digest' : headers,
+    );
     assert.equal(response.headers.get('access-control-max-age'), '600');
   }
   const expired = await app.request('/v1/home', {
