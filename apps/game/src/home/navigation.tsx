@@ -1,5 +1,7 @@
+import { useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Platform,
   Pressable,
   StyleSheet,
@@ -16,9 +18,29 @@ import { s } from './play';
 
 const ios = Platform.OS === 'ios';
 
+// RN Web publishes a fresh window object on every visual viewport resize.
+// During pinch zoom, the layout and the wordmark size usually stay the same.
+function subscribe(notify: () => void) {
+  const subscription = Dimensions.addEventListener('change', notify);
+  return () => subscription.remove();
+}
+
+function fitsColumns(width: number, fontScale: number) {
+  return width >= 650 && fontScale <= 1.25;
+}
+
+function useWebLayout(divided: boolean) {
+  const inset = useSafeAreaInsets();
+  const getWide = () => {
+    const { width, fontScale } = Dimensions.get('window');
+    return !divided && fitsColumns(width - inset.left - inset.right, fontScale);
+  };
+  return { rail: false, wide: useSyncExternalStore(subscribe, getWide, getWide) };
+}
+
 // A folding phone can change windows, side insets and orientation in one session.
 // Keep the same content mounted as the controls move to the trailing edge.
-export function useLayout(divided: boolean) {
+function useNativeLayout(divided: boolean) {
   const bounds = useWindowDimensions();
   const inset = useSafeAreaInsets();
   const width = bounds.width - inset.left - inset.right;
@@ -30,8 +52,26 @@ export function useLayout(divided: boolean) {
     width >= 360 &&
     height >= 340 &&
     bounds.fontScale <= 1.2;
-  return { rail, wide: !divided && width - (rail ? 86 : 0) >= 650 && bounds.fontScale <= 1.25 };
+  return { rail, wide: !divided && fitsColumns(width - (rail ? 86 : 0), bounds.fontScale) };
 }
+
+export const useLayout = Platform.OS === 'web' ? useWebLayout : useNativeLayout;
+
+function wordmarkSize(width: number, reserved: number) {
+  return Math.min(23, Math.max(13, (width - reserved) / 10.5));
+}
+
+function useWebWordmarkSize(reserved?: number) {
+  const getSize = () => reserved && wordmarkSize(Dimensions.get('window').width, reserved);
+  return useSyncExternalStore(subscribe, getSize, getSize);
+}
+
+function useNativeWordmarkSize(reserved?: number) {
+  const { width } = useWindowDimensions();
+  return reserved && wordmarkSize(width, reserved);
+}
+
+const useWordmarkSize = Platform.OS === 'web' ? useWebWordmarkSize : useNativeWordmarkSize;
 
 type Props = {
   player?: {
@@ -64,7 +104,7 @@ export function Navigation({
   refreshing,
   wide,
 }: Props) {
-  const { width } = useWindowDimensions();
+  const fontSize = useWordmarkSize(title ? undefined : wallet ? 208 : 154);
   return (
     <View style={[n.bar, wide && { maxWidth: 960 }]}>
       <Pressable
@@ -95,11 +135,7 @@ export function Navigation({
           numberOfLines={2}
           adjustsFontSizeToFit
           allowFontScaling={false}
-          style={[
-            s.logo,
-            n.wordmark,
-            { fontSize: Math.min(23, Math.max(13, (width - (wallet ? 208 : 154)) / 10.5)) },
-          ]}
+          style={[s.logo, n.wordmark, { fontSize }]}
         >
           FILL <Text style={{ fontStyle: 'italic', color: mint }}>in my</Text> BLANK
         </Text>
