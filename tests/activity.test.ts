@@ -403,6 +403,31 @@ test(
 );
 
 test(
+  'notification saves require exact zone names and reject stale edits even for the same zone',
+  { skip: !connectionString },
+  async (t) => {
+    const { db, request, read, save } = await fixture(t);
+    const first = await save({ timeZone: 'America/Denver', digest: true });
+    assert.equal(first.revision, 1);
+    const query = t.mock.method(db, 'query');
+    const repeat = await request('/preferences', { ...first, quietStart: 21 });
+    assert.equal(repeat.status, 200);
+    assert.ok(query.mock.callCount() <= 2);
+    const current = { ...first, quietStart: 21, revision: 2 };
+    assert.deepEqual(await repeat.json(), current);
+    assert.equal((await request('/preferences', first)).status, 409);
+    const invalid = await request('/preferences', { ...current, timeZone: 'america/denver' });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { error: 'Check time zone' });
+    assert.deepEqual((await read()).preferences, current);
+    const changed = await save({ timeZone: 'Asia/Tokyo' });
+    assert.deepEqual(changed, { ...current, revision: 3, timeZone: 'Asia/Tokyo' });
+    assert.equal((await request('/preferences', current)).status, 409);
+    assert.deepEqual((await read()).preferences, changed);
+  },
+);
+
+test(
   'quiet hours cross midnight, missing and repeated hours, and zone changes',
   { skip: !connectionString },
   async (t) => {
