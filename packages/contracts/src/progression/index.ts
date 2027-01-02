@@ -15,6 +15,9 @@ export interface ProfileRewards {
   nextLevelXp: number;
   streak: { days: number; inGrace: boolean };
   challenges: RewardChallenge[];
+  // Additive so cached clients can still read the original challenge pair.
+  dailyBlank?: { completed: boolean; xp: number; coins: number; resetsAt: number };
+  cup?: { title: string; criterion: string; score: number; endsAt: number };
   levelTitle: string;
   recent?: { wins: number; results: number };
   stats: { answers: number; wins: number; verdicts: number; reactions: number; dailies: number };

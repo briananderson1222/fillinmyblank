@@ -73,26 +73,32 @@ const persist = `
   )
   SELECT player_id FROM receipt`;
 
-// One snapshot for both directions of accepted friendships and their live
-// names. Never reuse the anonymous aggregate: older seasons include Daily XP.
-const peers = `
+// Aggregate scores before looking up live names. When PostgreSQL overestimates
+// accepted friendships, the inner order lets it probe players in rank order
+// instead of hashing everyone. Exclude practice players before the cutoff.
+function namedBoard(scores: string) {
+  return `
   WITH peers(id) AS (
     SELECT $2::uuid
     UNION ALL SELECT high_id FROM friendships WHERE low_id=$2 AND status='friends'
     UNION ALL SELECT low_id FROM friendships WHERE high_id=$2 AND status='friends'
-  )`;
-const weekBoard = `${peers}
-  SELECT p.id::text AS player_id,p.name,sum((d.value->>$3::text)::int)::int AS score
-  FROM peers JOIN players p ON p.id=peers.id AND NOT p.practice
-  JOIN progression_weeks w ON w.player_id=p.id::text AND w.week_start=$1
-  CROSS JOIN LATERAL jsonb_each(w.days) d
-  WHERE (d.value->>$3::text)::int>0
-  GROUP BY p.id ORDER BY score DESC,p.id LIMIT 20`;
-const friendsBoard = `${peers}
-  SELECT p.id::text AS player_id,p.name,sum(s.score)::int AS score
-  FROM peers JOIN players p ON p.id=peers.id AND NOT p.practice
-  JOIN progression_scores s ON s.player_id=p.id::text AND s.season=$1 AND s.scope <> ''
-  GROUP BY p.id ORDER BY score DESC,p.id LIMIT 20`;
+  ), ranked AS (${scores}
+    GROUP BY peers.id ORDER BY score DESC,peers.id
+  )
+  SELECT ranked.id::text AS player_id,p.name,ranked.score
+  FROM ranked JOIN players p ON p.id=ranked.id AND NOT p.practice
+  ORDER BY ranked.score DESC,ranked.id LIMIT 20`;
+}
+
+const weekBoard = namedBoard(`
+    SELECT peers.id,sum((d.value->>$3::text)::int)::int AS score
+    FROM peers JOIN progression_weeks w ON w.player_id=peers.id::text AND w.week_start=$1
+    CROSS JOIN LATERAL jsonb_each(w.days) d
+    WHERE (d.value->>$3::text)::int>0`);
+// Never reuse the anonymous aggregate: older seasons include Daily XP.
+const friendsBoard = namedBoard(`
+    SELECT peers.id,sum(s.score)::int AS score
+    FROM peers JOIN progression_scores s ON s.player_id=peers.id::text AND s.season=$1 AND s.scope <> ''`);
 
 export function progression(
   pool: Pool,

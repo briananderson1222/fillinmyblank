@@ -1,4 +1,5 @@
-import { Animated, StyleSheet, View } from 'react-native';
+import { type ComponentRef, useLayoutEffect, useRef } from 'react';
+import { Animated, Platform, StyleSheet, View } from 'react-native';
 import { gold, ink, mint, paper, useEntrance } from '../card-motion';
 import type { TableStyle, ShopBadge } from '@fimb/contracts';
 import { ProfileBadge } from './badge';
@@ -99,22 +100,52 @@ export function TableLook({ look, reduce }: { look?: TableStyle; reduce: boolean
     </View>
   );
 }
-function Sidekick({ id, reduce, inset }: { id: string; reduce: boolean; inset: boolean }) {
-  const t = useEntrance(!reduce, 480);
-  const inputRange = [0, 0.32, 0.58, 0.84, 1];
+
+type SidekickProps = { id: string; reduce: boolean; inset: boolean };
+const duration = 480;
+const inputRange = [0, 0.32, 0.58, 0.84, 1];
+const translateY = [0, -7, 1, -3, 0];
+const rotate = ['0deg', '12deg', '-6deg', '3deg', '0deg'];
+const scale = 0.64;
+const Sidekick =
+  Platform.OS === 'web' &&
+  typeof Element !== 'undefined' &&
+  typeof Element.prototype.animate === 'function'
+    ? BrowserSidekick
+    : AnimatedSidekick;
+
+// Both timelines interpolate linearly between the same poses.
+const poses = inputRange.map((offset, i) => ({
+  offset,
+  transform: `translateY(${translateY[i]}px) scale(${scale}) rotate(${rotate[i]})`,
+}));
+
+function BrowserSidekick({ id, reduce, inset }: SidekickProps) {
+  const node = useRef<ComponentRef<typeof View>>(null);
+  const settled = useRef(reduce);
+  useLayoutEffect(() => {
+    if (reduce) settled.current = true;
+    if (settled.current || !(node.current instanceof Element)) return;
+    const entrance = node.current.animate(poses, duration);
+    return () => entrance.cancel();
+  }, [reduce]);
+  return (
+    <View ref={node} style={{ marginLeft: inset ? -34 : 0, transform: [{ scale }] }}>
+      <ShopAvatar id={id} />
+    </View>
+  );
+}
+
+function AnimatedSidekick({ id, reduce, inset }: SidekickProps) {
+  const t = useEntrance(!reduce, duration);
   return (
     <Animated.View
       style={{
         marginLeft: inset ? -34 : 0,
         transform: [
-          { translateY: t.interpolate({ inputRange, outputRange: [0, -7, 1, -3, 0] }) },
-          { scale: 0.64 },
-          {
-            rotate: t.interpolate({
-              inputRange,
-              outputRange: ['0deg', '12deg', '-6deg', '3deg', '0deg'],
-            }),
-          },
+          { translateY: t.interpolate({ inputRange, outputRange: translateY }) },
+          { scale },
+          { rotate: t.interpolate({ inputRange, outputRange: rotate }) },
         ],
       }}
     >
@@ -122,6 +153,7 @@ function Sidekick({ id, reduce, inset }: { id: string; reduce: boolean; inset: b
     </Animated.View>
   );
 }
+
 export function Swatch({ item }: { item: ShopBadge }) {
   if (item.slot === 'avatar') return <ShopAvatar id={item.id.slice(7)} />;
   if (item.slot === 'cardBack') return <CardBack id={item.id} />;
