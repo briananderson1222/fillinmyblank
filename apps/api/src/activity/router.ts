@@ -64,13 +64,15 @@ async function readFeed(
     [viewer.playerId, viewer.circleIds, now],
   );
   const { recap, ...preferences } = prefs.rows[0] ?? { ...defaults, recap: null };
+  // On PostgreSQL 17, singleton ANY keeps player in the sort order so the
+  // limit can use activity_player_recent and skip newer events from others.
   const feed = await db.query<Omit<ActivityItem, 'circleId'> & { circleId: string | null }>(
     `SELECT CASE WHEN kind='prompt_ready' THEN 'turn_ready' ELSE kind END AS kind, happened::float8 AS "occurredAt", circle AS "circleId"
      FROM activity_events
-     WHERE player=$1 AND (circle=ANY($2::uuid[]) OR mode='daily')
+     WHERE player=ANY(ARRAY[$1::uuid]) AND (circle=ANY($2::uuid[]) OR mode='daily')
        AND kind IN ('answered','judged','won','reaction_received','daily_completed','turn_ready','prompt_ready','verdict')
        AND happened BETWEEN $3 AND $4
-     ORDER BY happened DESC, event_key DESC LIMIT 20`,
+     ORDER BY player, happened DESC, event_key DESC LIMIT 20`,
     [viewer.playerId, viewer.circleIds, now - 14 * 86400000, now],
   );
   let push: ActivityFeed['push'];
