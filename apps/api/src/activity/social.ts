@@ -11,15 +11,19 @@ const visible = `NOT EXISTS (
   WHERE peer.circle=m.circle AND f.status IN ('blocked','mutual')
 )`;
 
+const visibleCircles = `ARRAY(
+  SELECT m.circle FROM memberships m WHERE m.player=p.id AND ${visible}
+  ORDER BY m.circle LIMIT 64
+)`;
+
 export function socialViewer(db: Pool, hash: (token: string) => Promise<string>) {
   return async (request: Request) => {
     const auth = request.headers.get('Authorization');
     if (!auth?.startsWith('Bearer ') || !auth.slice(7)) return;
+    // Only the feed needs circle access. Device and preference requests are player-scoped.
+    const feed = request.method === 'GET' || request.method === 'HEAD';
     const result = await db.query<ActivityViewer>(
-      `SELECT p.id AS "playerId", ARRAY(
-         SELECT m.circle FROM memberships m WHERE m.player=p.id AND ${visible}
-         ORDER BY m.circle LIMIT 64
-       ) AS "circleIds"
+      `SELECT p.id AS "playerId", ${feed ? visibleCircles : "'{}'::uuid[]"} AS "circleIds"
        FROM sessions s JOIN players p ON p.id=s.player
        WHERE s.digest=$1 AND NOT p.practice`,
       [await hash(auth.slice(7))],

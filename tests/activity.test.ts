@@ -529,6 +529,14 @@ test(
     const viewer = socialViewer(db, async (token) => token);
     const req = new Request('http://localhost/', { headers: { authorization: 'Bearer test' } });
     assert.deepEqual(await viewer(req), { playerId: player, circleIds: [circle] });
+    assert.deepEqual(await viewer(new Request(req, { method: 'HEAD' })), {
+      playerId: player,
+      circleIds: [circle],
+    });
+    assert.deepEqual(await viewer(new Request(req, { method: 'POST' })), {
+      playerId: player,
+      circleIds: [],
+    });
     assert.equal(await viewer(new Request('http://localhost/')), undefined);
     const check = socialCheck(db, () => start + 2 * hour);
     await save({ reminders: true, quietStart: 0, quietEnd: 0 });
@@ -563,11 +571,15 @@ test(
       () => start + 2 * hour,
     );
     assert.equal(sink.received.size, 1);
+    const app = activityRouter(db, viewer, () => start + 2 * hour);
+    const feed = async () => ((await (await app.request(req)).json()) as ActivityFeed).items;
+    assert.deepEqual(await feed(), [{ kind: 'turn_ready', occurredAt: start, circleId: circle }]);
     await db.query(
       "INSERT INTO friendships(low_id,high_id,actor,status) VALUES (least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'blocked')",
       [player, others[0]],
     );
     assert.deepEqual(await viewer(req), { playerId: player, circleIds: [] });
+    assert.deepEqual(await feed(), []);
   },
 );
 
