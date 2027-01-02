@@ -28,8 +28,8 @@ export function socialViewer(db: Pool, hash: (token: string) => Promise<string>)
   };
 }
 
-// Match against the engine's current projection, including passed, expired
-// and superseded hands. No raw game state leaves this adapter.
+// A verdict or digest can share a target with a turn or reminder. Only fetch
+// the snapshot if at least one job needs the engine's live hand projection.
 export function socialCheck(db: Pool, clock = Date.now) {
   return activityCheck(async (targets) => {
     const { rows } = await db.query<{
@@ -38,16 +38,22 @@ export function socialCheck(db: Pool, clock = Date.now) {
       state: Circle | null;
     }>(
       `WITH targets AS (
-         SELECT DISTINCT player,circle FROM jsonb_to_recordset($1::jsonb) AS t(player uuid,circle uuid)
+         SELECT player,circle,bool_or("needsHand") AS needs_hand
+         FROM jsonb_to_recordset($1::jsonb) AS t(player uuid,circle uuid,"needsHand" boolean)
+         GROUP BY player,circle
        )
-       SELECT t.player,t.circle,c.state
+       SELECT t.player,t.circle,CASE WHEN t.needs_hand THEN c.state END AS state
        FROM targets t JOIN players p ON p.id=t.player AND NOT p.practice
        LEFT JOIN memberships m ON m.player=t.player AND m.circle=t.circle
        LEFT JOIN circles c ON c.id=m.circle
-       WHERE t.circle IS NULL OR (c.id IS NOT NULL AND ${visible})`,
+       WHERE t.circle IS NULL OR (
+         c.id IS NOT NULL AND (t.needs_hand OR NOT (c.state ? 'bots')) AND ${visible}
+       )`,
       [JSON.stringify(targets)],
     );
     const now = clock();
+    // SQL checks for bots only when the snapshot is omitted, avoiding a
+    // second read of the same JSONB value for turns and reminders.
     return rows
       .filter((r) => !r.state?.bots)
       .map(({ player, circle, state }) => ({

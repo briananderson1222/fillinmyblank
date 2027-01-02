@@ -2,6 +2,7 @@ import type {
   ProfileRewards,
   RewardDisplay,
   SeasonRankings,
+  ShopProducts,
   ShopView,
   ShopCommand,
   MatchingCommand,
@@ -126,7 +127,8 @@ const filterStyles = StyleSheet.create({
 export function History({ feed, token, initialCircle }: Props) {
   const [selected, setSelected] = useState(initialCircle ?? feed.games[0]?.circleId);
   const send = useCallback(
-    (path: string, body?: HighlightAction) => request<HighlightResponse>(path, token, body),
+    (path: string, body?: HighlightAction) =>
+      request<HighlightResponse | ShopProducts>(path, token, body),
     [token],
   );
   if (!feed.games.length) return <Text style={s.light}>Join a group to see winning lines.</Text>;

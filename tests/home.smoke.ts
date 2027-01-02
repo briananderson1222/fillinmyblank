@@ -1059,6 +1059,52 @@ test('sample is reversible and offline, avatar stays local until an explicit sav
   expect(calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(2);
 });
 
+test('inbox zoom preserves focus and columns follow the usable width', async (t) => {
+  const feed: HomeFeed = {
+    profile,
+    games: [game('one', 'Book club', true)],
+    pilot: { matching: false },
+    wallet: { balance: 8, pieces: [] },
+  };
+  const calls: string[] = [];
+  const page = await browserFixture(t, async (route, url) => {
+    calls.push(url.pathname);
+    return reply(route, url.pathname === '/v1/home' ? feed : {});
+  });
+  const refresh = button(page, 'Refresh games');
+  const logo = page.getByRole('heading', { name: /fill in my blank/i });
+  const columns = async () => {
+    const hand = await button(page, /Bea · Book club/).boundingBox();
+    const group = await button(page, /Book club 3 players/).boundingBox();
+    return hand && group && hand.x + hand.width < group.x;
+  };
+  await refresh.focus();
+  await expect(logo).toHaveCSS('font-size', '13px');
+  await page.setViewportSize({ width: 397, height: 740 });
+  await expect(logo).toHaveCSS('font-size', '18px');
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await expect.poll(() => page.evaluate(() => visualViewport?.scale)).toBe(2);
+  await page.setViewportSize({ width: 650, height: 480 });
+  await expect(logo).toHaveCSS('font-size', '23px');
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 1 } });
+  await expect.poll(columns).toBe(false);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 0 } });
+  await expect.poll(columns).toBe(true);
+  await page.setViewportSize({ width: 649, height: 740 });
+  await expect.poll(columns).toBe(false);
+  await page.setViewportSize({ width: 650, height: 740 });
+  await expect.poll(columns).toBe(true);
+  await expect(refresh).toBeFocused();
+  expect(calls).toEqual(['/v1/home', '/v1/activity/visit']);
+});
+
 test('one-handed navigation preserves drafts and never submits, even across matching seat ids', async (t) => {
   const a = game('one', 'Book club', true);
   const b = game('two', 'Weekend', false);
@@ -1791,6 +1837,104 @@ test('linked photo is cropped locally, reversible, absent from ballots and remov
   await button(page, 'Confirm sign out').click();
   await expect.poll(stored).toBeNull();
   expect(requests.join(' ')).not.toMatch(/private-file|private-comment|data:image|\/9j\//);
+});
+
+test('web crops keep the rotated photo framing and release every bitmap on cancel', async (t) => {
+  const feed: HomeFeed = {
+    profile: { ...profile, provider: 'email' },
+    pilot: { matching: false },
+    games: [],
+  };
+  const page = await browserFixture(t, async (route, url) =>
+    reply(route, url.pathname === '/v1/home' ? feed : { providers: [] }),
+  );
+  await button(page, /Profile & invites/).click();
+  const jpg = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3601;
+    canvas.height = 1800;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Expected a canvas');
+    ctx.fillStyle = 'blue';
+    ctx.fillRect(0, 0, 1800, 1800);
+    ctx.fillStyle = 'red';
+    ctx.fillRect(1800, 0, 1801, 1800);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  const pixels = Buffer.from(jpg, 'base64');
+  // EXIF orientation 6 turns the blue left half into the top half.
+  const buffer = Buffer.concat([
+    pixels.subarray(0, 2),
+    Buffer.from('ffe1002245786966000049492a0008000000010012010300010000000600000000000000', 'hex'),
+    pixels.subarray(2),
+  ]);
+  const crop = page.getByLabel('Photo crop preview').locator('img');
+  const colors = () =>
+    crop.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const ctx = document.createElement('canvas').getContext('2d');
+      if (!ctx) throw new Error('Expected a canvas');
+      ctx.drawImage(img, 0, 0, 2, 2);
+      return [0, 1].map((y) => {
+        const [red, , blue] = ctx.getImageData(0, y, 1, 1).data;
+        return red > blue ? 'red' : 'blue';
+      });
+    });
+  const native = await page.evaluateHandle(() => ({ createImageBitmap, ImageDecoder }));
+  for (const mode of ['resize', 'ignore', 'reject', 'unsupported']) {
+    const resources = await page.evaluateHandle(
+      ({ native, mode }) => {
+        const images: ImageBitmap[] = [];
+        const frames: VideoFrame[] = [];
+        window.createImageBitmap = new Proxy(native.createImageBitmap, {
+          async apply(target, receiver, args) {
+            const image = await Reflect.apply(target, receiver, args);
+            images.push(image);
+            return image;
+          },
+        });
+        if (mode === 'unsupported') Reflect.deleteProperty(window, 'ImageDecoder');
+        else
+          window.ImageDecoder = class extends native.ImageDecoder {
+            constructor(options: ImageDecoderInit) {
+              if (mode === 'ignore') {
+                delete options.desiredWidth;
+                delete options.desiredHeight;
+              }
+              super(options);
+            }
+            async decode() {
+              if (mode === 'reject') throw new Error('Resize failed');
+              const result = await super.decode();
+              frames.push(result.image);
+              return result;
+            }
+          };
+        return { images, frames };
+      },
+      { native, mode },
+    );
+    const chooser = page.waitForEvent('filechooser');
+    await button(page, 'Choose photo').click();
+    await (await chooser).setFiles({ name: 'rotated.jpg', mimeType: 'image/jpeg', buffer });
+    await expect(crop).toBeVisible();
+    const live = () =>
+      resources.evaluate(({ images }) =>
+        images.filter((b) => b.width).map((b) => [b.width, b.height]),
+      );
+    expect(
+      await resources.evaluate(({ frames }) => frames.map((frame) => frame.displayWidth)),
+    ).toEqual(mode === 'resize' || mode === 'ignore' ? [0] : []);
+    expect(await live()).toEqual(mode === 'resize' ? [[675, 1351]] : [[1800, 3601]]);
+    expect(await colors()).toEqual(['blue', 'red']);
+    const zoom = button(page, 'Zoom in');
+    for (let i = 0; i < 4; i++) await zoom.click();
+    await expect(zoom).toBeDisabled();
+    await button(page, 'Move crop up').click();
+    await expect.poll(colors).toEqual(['blue', 'blue']);
+    await button(page, 'Cancel crop').click();
+    expect(await live()).toEqual([]);
+  }
 });
 
 test('portrait cache rejects a different owner or external URL and clears on verified deletion', async (t) => {
