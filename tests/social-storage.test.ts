@@ -2,15 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { Socket } from 'node:net';
 import { Pool } from 'pg';
 import { empty, join, startPractice } from '@fimb/engine';
 import { api } from '../apps/api/src/http.ts';
 import { migrate } from '../apps/api/src/migrate.ts';
 import { postgres } from '../apps/api/src/postgres.ts';
 import { Memory, type Store } from '../apps/api/src/store.ts';
-import { random } from '../apps/api/src/social/model.ts';
+import { type GroupAction, random } from '../apps/api/src/social/model.ts';
 import { hash, secret } from '../apps/api/src/social/router.ts';
 import { turn } from '../apps/api/src/social/turn.ts';
+import { pilotDatabase } from './pilot-fixture.ts';
 import budget from '../scripts/budgets.json' with { type: 'json' };
 
 const connectionString = process.env.TEST_DATABASE_URL;
@@ -78,6 +80,112 @@ async function membership(store: Store) {
 }
 test('invite expiry, recovery replacement and concurrent capacity in memory', () =>
   membership(new Memory()));
+
+test('fresh guests and practice each commit in one statement or leave no rows', pg, async (t) => {
+  const pool = await pilotDatabase(t);
+  let queries = 0;
+  const store = postgres(pool, () => queries++);
+  const clock = () => 1000;
+  const session = await hash(secret());
+  const entry = { session, guest: { name: 'Host' }, title: 'Game night' };
+  const results = await Promise.allSettled([store.enter(entry, clock), store.enter(entry, clock)]);
+  assert.equal(queries, 2);
+  const created = results.find((r) => r.status === 'fulfilled');
+  assert.ok(created);
+  assert.equal(results.find((r) => r.status === 'rejected')?.reason.code, '23505');
+  const group = created.value;
+  assert.equal(group.owner, true);
+  assert.equal(group.title, entry.title);
+  assert.equal(group.expiresAt, 604801000);
+  assert.ok(group.invite);
+  assert.deepEqual(await store.group(session, group.circleId, 'read', clock), group);
+
+  const practice = await hash(secret());
+  queries = 0;
+  const solo = await store.enter(
+    { session: practice, guest: { name: 'Player', practice: true, botCount: 7 } },
+    clock,
+  );
+  assert.equal(queries, 1);
+  assert.equal(solo.owner, true);
+  assert.equal(solo.invite, '');
+  assert.equal(solo.expiresAt, undefined);
+  assert.equal((await store.get(practice)).circle.bots?.length, 7);
+  // The losing digest must leave neither a spare profile nor an orphaned game.
+  const { rows } = await pool.query(`SELECT
+    (SELECT count(*)::int FROM circles) AS circles,
+    (SELECT count(*)::int FROM players) AS players,
+    (SELECT count(*)::int FROM sessions) AS sessions,
+    (SELECT count(*)::int FROM memberships) AS memberships`);
+  assert.deepEqual(rows, [{ circles: 2, players: 2, sessions: 2, memberships: 2 }]);
+});
+
+test('group settings and invite retries keep dealt hands in Postgres', pg, async (t) => {
+  const pool = new Pool({ connectionString, max: 1 });
+  t.after(() => pool.end());
+  await migrate(pool);
+  const client = await pool.connect();
+  const socket = client.connection.stream;
+  client.release();
+  assert.ok(socket instanceof Socket);
+  const transferred = () => socket.bytesRead + socket.bytesWritten;
+  let queries = 0;
+  const store = postgres(pool, () => queries++);
+  for (const size of [3, 8]) {
+    const session = secret();
+    const { circleId, invite } = await store.enter({ session, guest: { name: 'Owner' } }, Date.now);
+    const members = Array.from({ length: size - 1 }, secret);
+    for (const [i, guest] of members.entries())
+      await store.enter({ session: guest, guest: { name: `Peer ${i}` }, invite }, Date.now);
+    const { seats } = (await store.get(session)).circle;
+    for (const [i, player] of [session, ...members].entries())
+      await store.get(player, (row) =>
+        turn(row, { kind: 'post', seat: seats[i].id, index: 0 }, 100),
+      );
+    const expected = (await store.get(session)).circle;
+    async function request(action: Exclude<GroupAction, 'leave'>, actor = session) {
+      queries = 0;
+      const start = transferred();
+      const result = await store.group(actor, circleId, action, Date.now);
+      const bytes = transferred() - start;
+      assert.equal(queries, action === 'read' ? 1 : 4);
+      const limit = action === 'read' || action === 'rotate' || action === 'revoke' ? 2048 : 3072;
+      assert.ok(
+        bytes > 0 && bytes <= limit,
+        `${size} players, ${action} transferred ${bytes} bytes`,
+      );
+      return result;
+    }
+    assert.equal((await request('read')).invite, invite);
+    const lost = await request('rotate');
+    const retry = await request('rotate');
+    assert.notEqual(retry.invite, lost.invite);
+    assert.deepEqual(await request('read'), retry);
+    const peer = await request('read', members[0]);
+    assert.deepEqual(peer, {
+      circleId,
+      title: 'Friends',
+      owner: false,
+      invite: '',
+      expiresAt: undefined,
+    });
+    const revoked = await request('revoke');
+    assert.equal(revoked.invite, '');
+    assert.deepEqual(await request('revoke'), revoked);
+    assert.deepEqual((await store.get(session)).circle, expected);
+    await request('showStyle', members[0]);
+    await request('allowLines', members[1]);
+    expected.players[1].shareStyle = true;
+    expected.players[2].shareLines = true;
+    assert.deepEqual((await store.get(session)).circle, expected);
+    await request('hideStyle', members[0]);
+    await request('hideLines', members[1]);
+    delete expected.players[1].shareStyle;
+    expected.players[2].shareLines = false;
+    assert.deepEqual((await store.get(session)).circle, expected);
+    assert.deepEqual(await request('read'), revoked);
+  }
+});
 
 test('upgrade from 001 preserves human and practice bearers and legacy invite', pg, async (t) => {
   const schema = `social_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -171,9 +279,20 @@ test('Postgres capacity, query budgets and atomic game event handoff', pg, async
   await assert.rejects(failing.get(session, edit, group.circleId), /Outbox unavailable/);
   assert.equal((await store.get(session)).circle.seats[0].prompt, undefined);
   queries = 0;
-  await store.get(session, edit, group.circleId);
+  const posted = await store.get(session, edit, group.circleId);
   assert.equal(queries, budget.moveQueries);
   t.diagnostic(
     `Eight games ${Buffer.byteLength(JSON.stringify(home))} bytes, one SELECT, ${queries} statements for scoped post`,
   );
+  const [rotated] = await Promise.all([
+    store.group(session, group.circleId, 'rotate', Date.now),
+    store.group(session, group.circleId, 'showStyle', Date.now),
+    store.group(session, group.circleId, 'allowLines', Date.now),
+  ]);
+  const saved = await store.get(session);
+  assert.equal(saved.invite, rotated.invite);
+  assert.equal(saved.expires, rotated.expiresAt);
+  posted.circle.players[0].shareStyle = true;
+  posted.circle.players[0].shareLines = true;
+  assert.deepEqual(saved.circle, posted.circle);
 });
