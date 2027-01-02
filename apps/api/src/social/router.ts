@@ -5,6 +5,7 @@ import {
   friendEdit,
   groupCreate,
   groupJoin,
+  homeDigest,
   identifier,
   page,
   lineSharing,
@@ -22,11 +23,14 @@ export async function hash(token: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
   return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('');
 }
-export function sessionDigest(c: Context) {
+function bearer(c: Context) {
   const auth = c.req.header('Authorization');
   if (!auth?.startsWith('Bearer ') || !auth.slice(7))
     throw new SocialError(401, 'Session not found');
-  return hash(auth.slice(7));
+  return auth.slice(7);
+}
+export function sessionDigest(c: Context) {
+  return hash(bearer(c));
 }
 export const json = (c: Context) => c.req.json().catch(() => null);
 const invalid = (c: Context) =>
@@ -37,14 +41,22 @@ export function social(store: Store, clock: Clock, invited?: readonly string[], 
   app.get('/home', async (c) => {
     const input = page.safeParse(c.req.query());
     if (!input.success) return invalid(c);
-    const home = await store.home(await sessionDigest(c), input.data, clock);
+    const token = bearer(c);
+    const home = await store.home(await hash(token), input.data, clock);
     if (invited) {
       const wildcard = invited.includes('*');
       const matching = wildcard || invited.includes(home.profile.id);
       home.pilot = { matching, ...(matching && botsOnly && { bots: true as const }) };
       if (wildcard && !botsOnly && !home.profile.provider) home.quickPlayRequiresLink = true;
     }
-    return c.json(home);
+    // Compare only the complete, authorized response, including time-dependent turns.
+    const digest = c.req.header('X-Home-Digest');
+    const nonce = digest?.match(/^([a-f0-9-]{36})\.[A-Za-z0-9+/]{43}=$/)?.[1];
+    if (!nonce) return c.json(home);
+    const body = JSON.stringify(home);
+    if (digest === (await homeDigest(token, input.data.cursor, body, nonce)))
+      return c.body(null, 204);
+    return c.body(body, 200, { 'Content-Type': 'application/json' });
   });
   app.get('/profile', async (c) => c.json(await store.profile(await sessionDigest(c))));
   app.patch('/profile', async (c) => {

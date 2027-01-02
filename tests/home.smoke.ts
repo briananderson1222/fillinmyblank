@@ -6,6 +6,7 @@ import { readdirSync } from 'node:fs';
 import { chromium, expect, type Page, type Route } from '@playwright/test';
 import { api } from '../apps/api/src/http.ts';
 import { Memory } from '../apps/api/src/store.ts';
+import { homeDigest } from '@fimb/contracts';
 import type { HomeFeed, HomeGame, Inbox, Move, Session } from '@fimb/contracts';
 
 const button = (page: Page, name: RegExp | string) => page.getByRole('button', { name });
@@ -77,7 +78,7 @@ async function browserFixture(
           status: 204,
           headers: {
             'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Headers': 'authorization, content-type',
+            'Access-Control-Allow-Headers': 'authorization, content-type, x-home-digest',
             'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE',
           },
         });
@@ -102,6 +103,53 @@ const reply = (route: Route, json: unknown, status = 200) =>
     status,
     headers: { 'Access-Control-Allow-Origin': '*' },
   });
+
+const unchanged = (route: Route) =>
+  route.fulfill({
+    status: 204,
+    headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' },
+  });
+
+test('only an exact Home check can use a bodyless reply, even after a dropped connection', async (t) => {
+  const games = ['Evening', 'Weekend', 'Book club'].map((title, i) =>
+    game(String(i), title, false),
+  );
+  let reads = 0;
+  const page = await browserFixture(
+    t,
+    async (route, url) => {
+      expect(url.pathname).toBe('/v1/home');
+      const digest = route.request().headers()['x-home-digest'];
+      reads++;
+      if (reads <= 2 || reads === 5) expect(digest).toBe('-');
+      else {
+        const nonce = digest.split('.')[0];
+        expect(digest).toBe(
+          await homeDigest('local', undefined, JSON.stringify({ profile, games }), nonce),
+        );
+      }
+      if (reads === 1 || reads === 4) return unchanged(route);
+      if (reads === 3) return route.abort('connectionreset');
+      if (reads === 5) games[0].title = 'Updated';
+      return reply(route, { profile, games });
+    },
+    'local',
+    undefined,
+    true,
+  );
+  await expect(page.getByRole('alert')).toContainText('Couldn’t load your games');
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect(page.getByRole('alert')).toContainText('Can’t reach the game');
+  await resumeDashboard(page);
+  await expect.poll(() => reads).toBe(4);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(button(page, /Bea · Evening/)).toBeVisible();
+  await button(page, 'Refresh games').click();
+  await expect(button(page, /Bea · Updated/)).toBeVisible();
+  expect(reads).toBe(5);
+});
 
 test('a returning guest skips welcome on reload and can retry an offline Home', async (t) => {
   const calls: string[] = [];
@@ -967,7 +1015,7 @@ test('leaving Friends still reports session expiry from the pending profile read
 test('a cached resume records a due visit without rolling back the Shop balance', async (t) => {
   const feed: HomeFeed = {
     profile,
-    games: [game('one', 'Weekend', true)],
+    games: [game('one', 'Weekend', true), game('two', 'Book club', true)],
     pilot: { matching: false },
     wallet: { balance: 5, pieces: [] },
   };
@@ -982,6 +1030,7 @@ test('a cached resume records a due visit without rolling back the Shop balance'
     t,
     async (route, url) => {
       if (url.pathname === '/v1/home') {
+        expect(route.request().headers()['x-home-digest']).toBe('-');
         reads++;
         return reply(route, feed);
       }
@@ -1026,7 +1075,7 @@ test('a cached resume records a due visit without rolling back the Shop balance'
 test('an unchanged home check restores the server reward indicator without a wallet update', async (t) => {
   const feed: HomeFeed = {
     profile,
-    games: [game('one', 'Weekend', false)],
+    games: [game('one', 'Weekend', false), game('two', 'Book club', false)],
     pilot: { matching: false },
     rewardsReady: true,
   };
@@ -1035,6 +1084,7 @@ test('an unchanged home check restores the server reward indicator without a wal
     t,
     async (route, url) => {
       if (url.pathname === '/v1/home') {
+        expect(route.request().headers()['x-home-digest']).toBe('-');
         reads++;
         return reply(route, feed);
       }
@@ -1674,46 +1724,53 @@ test('a guest can save a seat after a confirmed play or continue without connect
   await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
 });
 
-test('a held automatic refresh lets another game send before the old feed arrives', async (t) => {
-  const games = [game('one', 'Evening', false), game('two', 'Weekend', false)];
-  const sent = structuredClone(games[1].inbox);
-  sent.seats[1].turn = { kind: 'sent', card };
-  let held!: Route;
-  let reads = 0;
-  const writes: string[] = [];
-  const page = await browserFixture(
-    t,
-    async (route, url) => {
-      if (url.pathname === '/v1/home') {
-        if (++reads === 2) {
-          held = route;
-          return;
+for (const status of [200, 204])
+  test(`a held automatic ${status} lets another game send before the old feed arrives`, async (t) => {
+    const games = [
+      game('one', 'Evening', false),
+      game('two', 'Weekend', false),
+      game('three', 'Other', false),
+    ];
+    const sent = structuredClone(games[1].inbox);
+    sent.seats[1].turn = { kind: 'sent', card };
+    let held!: Route;
+    let reads = 0;
+    const writes: string[] = [];
+    const page = await browserFixture(
+      t,
+      async (route, url) => {
+        if (url.pathname === '/v1/home') {
+          if (++reads === 2) {
+            held = route;
+            return;
+          }
+          return reply(route, { profile, games });
         }
-        return reply(route, { profile, games });
-      }
-      writes.push(url.pathname);
-      return reply(route, sent);
-    },
-    'local',
-    undefined,
-    true,
-  );
-  await expect(button(page, 'Play next')).toBeEnabled();
-  await page.clock.fastForward(5100);
-  await expect.poll(() => reads).toBe(2);
-  await button(page, 'Play next').click();
-  await button(page, 'Next turn').click();
-  await button(page, card).click();
-  await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
-  await button(page, 'Send my card').click();
-  await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
-  await reply(held, { profile, games });
-  await button(page, 'All games').click();
-  await expect(button(page, /Bea · Weekend/)).toHaveCount(0);
-  await expect(page.getByRole('alert')).toHaveCount(0);
-  expect(writes).toEqual(['/v1/games/two/moves']);
-  expect(reads).toBe(2);
-});
+        writes.push(url.pathname);
+        return reply(route, sent);
+      },
+      'local',
+      undefined,
+      true,
+    );
+    await expect(button(page, 'Play next')).toBeEnabled();
+    await page.clock.fastForward(5100);
+    await expect.poll(() => reads).toBe(2);
+    await button(page, 'Play next').click();
+    await button(page, 'Next turn').click();
+    await button(page, card).click();
+    await expect(button(page, card)).toHaveAttribute('aria-pressed', 'true');
+    await button(page, 'Send my card').click();
+    await expect(page.getByText(/Waiting on the judge/)).toBeVisible();
+    expect(held.request().headers()['x-home-digest']).not.toBe('-');
+    if (status === 204) await unchanged(held);
+    else await reply(held, { profile, games });
+    await button(page, 'All games').click();
+    await expect(button(page, /Bea · Weekend/)).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(writes).toEqual(['/v1/games/two/moves']);
+    expect(reads).toBe(2);
+  });
 
 test('manual refresh supersedes a held check and restores only the new account', async (t) => {
   let held!: Route;

@@ -20,7 +20,7 @@ test('Worker preflight skips pilot setup and follows the same CORS policy', asyn
         headers: {
           origin,
           'access-control-request-method': 'GET',
-          'access-control-request-headers': 'authorization, content-type',
+          'access-control-request-headers': 'authorization, x-home-digest',
         },
       });
       const response = await worker.fetch(request, {

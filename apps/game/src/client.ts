@@ -1,5 +1,6 @@
 import { demoGuest, demoPlayer, demoRoute, demoToken, saveDemo } from './review';
 import type { HomeFeed, Inbox, Move, Session } from '@fimb/contracts';
+import { homeDigest } from '@fimb/contracts/home';
 import { feedback } from './feedback';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
@@ -46,6 +47,7 @@ export async function request<T>(
   payload?: unknown,
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = payload === undefined ? 'GET' : 'POST',
   signal?: AbortSignal,
+  digest?: string,
 ): Promise<T> {
   // A lost response can follow a committed move. Never retry writes automatically.
   const controller = new AbortController();
@@ -60,6 +62,7 @@ export async function request<T>(
     );
   try {
     const route = demoRoute(path, token);
+    if (signal?.aborted) throw unavailable();
     const response = await fetch(`${origin}/v1/${route.path}`, {
       method,
       ...(route.path.startsWith('review/') ||
@@ -72,8 +75,10 @@ export async function request<T>(
             redirect: 'error' as const,
           }
         : {}),
+      ...(digest && { redirect: 'error' as const }),
       signal: controller.signal,
       headers: {
+        ...(digest && { 'X-Home-Digest': digest }),
         ...(route.token ? { Authorization: `Bearer ${route.token}` } : {}),
         ...(payload ? { 'Content-Type': 'application/json' } : {}),
       },
@@ -105,7 +110,10 @@ export async function request<T>(
       if (response.status === 404 || response.status === 405) throw new MissingRoute(message);
       throw new Error(message);
     }
-    if (response.status === 204) return undefined as T;
+    if (response.status === 204) {
+      if (digest && response.headers.get('Cache-Control') !== 'no-store') throw unavailable();
+      return undefined as T;
+    }
     if (route.path === 'review/account') throw unavailable();
     if (route.path === 'review/start' || route.path === 'review/sessions') {
       const value = await response.json();
@@ -127,14 +135,34 @@ export const joinGroup = (token: string, invite: string) =>
 export const practice = (botCount: number) =>
   request<Session>('sessions', demoPlayer(), { name: 'Player', practice: true, botCount });
 export const load = (token: string) => request<Inbox>('inbox', token);
-export const homePage = (token: string, cursor?: string, signal?: AbortSignal) =>
-  request<HomeFeed>(
+export async function homePage(
+  token: string,
+  cursor?: string,
+  signal?: AbortSignal,
+  previous?: HomeFeed,
+) {
+  // Keep the header names identical on initial and repeat GETs for preflight reuse.
+  const web = Platform.OS === 'web' && !demoToken(token);
+  const json = web && previous ? JSON.stringify(previous) : undefined;
+  // On small pages the extra upload and signing cost bought no time in Chrome.
+  const digest =
+    json && json.length >= 1024
+      ? await homeDigest(token, cursor, json).catch(() => undefined)
+      : undefined;
+  const fresh = await request<HomeFeed | undefined>(
     cursor ? `home?cursor=${encodeURIComponent(cursor)}` : 'home',
     token,
     undefined,
     'GET',
     signal,
+    web ? (digest ?? '-') : undefined,
   );
+  if (fresh) return fresh;
+  // Recreate the confirmed bytes so a move or local override during the GET
+  // still goes through the same profile replacement and merge as a full read.
+  if (fresh === undefined && digest && json) return JSON.parse(json) as HomeFeed;
+  throw new Error('Couldn’t load your games. Try refreshing.');
+}
 
 export async function loadHome(token: string) {
   try {

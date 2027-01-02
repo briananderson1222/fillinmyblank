@@ -5,7 +5,8 @@
   "version": "0.1.0",
   "exports": {
     ".": "./src/index.ts",
-    "./bots": "./src/bots.ts"
+    "./bots": "./src/bots.ts",
+    "./home": "./src/home.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

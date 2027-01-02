@@ -5,7 +5,7 @@ import ts from 'typescript';
 const workspaceRules = {
   'packages/engine': ['@fimb/contracts'],
   'packages/contracts': ['zod'],
-  'apps/game': ['@fimb/contracts', '@fimb/contracts/bots'],
+  'apps/game': ['@fimb/contracts', '@fimb/contracts/bots', '@fimb/contracts/home'],
   'apps/api': ['@fimb/engine', '@fimb/contracts'],
 };
 for (const [root, allowed] of Object.entries(workspaceRules)) {
