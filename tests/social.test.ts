@@ -62,6 +62,12 @@ async function journey(dispatch: Dispatch) {
     assert.equal(result.headers.get('cache-control'), 'no-store');
     assert.equal(result.headers.get('etag'), null);
     assert.equal(result.headers.get('x-home-digest'), null);
+    assert.equal(
+      result.headers.get('x-home-unchanged'),
+      result.status === 204 ? digest.split('.')[0] : null,
+    );
+    if (result.status === 204)
+      assert.equal(result.headers.get('access-control-expose-headers'), 'X-Home-Unchanged');
     return result;
   };
   const json = JSON.stringify(first);

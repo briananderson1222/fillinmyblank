@@ -54,8 +54,12 @@ export function social(store: Store, clock: Clock, invited?: readonly string[], 
     const nonce = digest?.match(/^([a-f0-9-]{36})\.[A-Za-z0-9+/]{43}=$/)?.[1];
     if (!nonce) return c.json(home);
     const body = JSON.stringify(home);
-    if (digest === (await homeDigest(token, input.data.cursor, body, nonce)))
+    if (digest === (await homeDigest(token, input.data.cursor, body, nonce))) {
+      // Acknowledge only this request's random nonce. Never echo the signed digest.
+      c.header('X-Home-Unchanged', nonce);
+      c.header('Access-Control-Expose-Headers', 'X-Home-Unchanged');
       return c.body(null, 204);
+    }
     return c.body(body, 200, { 'Content-Type': 'application/json' });
   });
   app.get('/profile', async (c) => c.json(await store.profile(await sessionDigest(c))));

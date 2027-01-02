@@ -111,7 +111,13 @@ export async function request<T>(
       throw new Error(message);
     }
     if (response.status === 204) {
-      if (digest && response.headers.get('Cache-Control') !== 'no-store') throw unavailable();
+      // A generic 204 or an acknowledgement from a different GET proves nothing.
+      if (
+        digest &&
+        (response.headers.get('Cache-Control') !== 'no-store' ||
+          response.headers.get('X-Home-Unchanged') !== digest.split('.')[0])
+      )
+        throw unavailable();
       return undefined as T;
     }
     if (route.path === 'review/account') throw unavailable();

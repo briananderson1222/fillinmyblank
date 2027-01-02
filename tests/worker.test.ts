@@ -31,6 +31,7 @@ test('Worker preflight skips pilot setup and follows the same CORS policy', asyn
         },
       });
       assert.equal(response.status, 204);
+      assert.equal(response.headers.get('X-Home-Unchanged'), null);
       assert.deepEqual([...response.headers], [...(await app.fetch(request)).headers]);
     }
   }
