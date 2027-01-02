@@ -50,7 +50,7 @@ async function fixture(t: TestContext) {
       assert.ok(Buffer.byteLength(data) <= budgets.inboxBytes);
       assert.doesNotMatch(
         data,
-        /"(ticket|lastAssigned|lastAudience|lastWinner|postedAt|ballotAt|secret)":|Guest[0-9a-f]{8}/,
+        /"(ticket|lastAssigned|lastAudience|lastWinner|postedAt|ballotAt|cleanupAt|secret)":|Guest[0-9a-f]{8}/,
       );
     }
     return (data && status !== 404 ? JSON.parse(data) : undefined) as T;
@@ -376,11 +376,68 @@ test(
     assert.equal(view.nextQuick, undefined);
     for (const player of players) assert.ok(!JSON.stringify(view).includes(player.id));
     tick(2 * day);
+    query.mock.resetCalls();
     const next = await match(reader.token);
+    assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(games[0].circleId));
     assert.notEqual(next.games[0].inbox.seats[0].id, games[0].inbox.seats[0].id);
     query.mock.resetCalls();
     assert.deepEqual(await match(reader.token), next);
     assert.equal(query.mock.callCount(), 1);
+  },
+);
+
+test('pending expiry skips the preview and a failed cleanup can be retried', pg, async (t) => {
+  const { pool, create, match, enable, tick } = await fixture(t);
+  enable(members);
+  const { token } = await create();
+  const { circleId, inbox } = (await match(token, join)).games[0];
+  const seat = inbox.seats[0].id;
+  const pending = await match(token, move(circleId, seat));
+  tick(day - 1);
+  const query = t.mock.method(Client.prototype, 'query');
+  assert.deepEqual(await match(token), pending);
+  assert.equal(query.mock.callCount(), 1);
+  tick(1);
+  await pool.query(
+    "ALTER TABLE matching_queue ADD CONSTRAINT keep_pending CHECK (ticket ? 'pending')",
+  );
+  await match(token, undefined, 500);
+  await pool.query('ALTER TABLE matching_queue DROP CONSTRAINT keep_pending');
+  query.mock.resetCalls();
+  const next = await match(token);
+  assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(circleId));
+  assert.notEqual(next.games[0].inbox.seats[0].id, seat);
+  query.mock.resetCalls();
+  assert.deepEqual(await match(token), next);
+  assert.equal(query.mock.callCount(), 1);
+});
+
+test(
+  'missing or stale cleanup hints cannot change the lifetime of a waiting post',
+  pg,
+  async (t) => {
+    const { pool, create, match, enable, tick } = await fixture(t);
+    enable(members);
+    const { token, id } = await create();
+    const { circleId, inbox } = (await match(token, join)).games[0];
+    let seat = inbox.seats[0].id;
+    for (const hint of [null, 7 * day]) {
+      const pending = await match(token, move(circleId, seat));
+      const setHint = (at: number | null) =>
+        pool.query(
+          `UPDATE matching_queue SET ticket=CASE WHEN $2::bigint IS NULL THEN ticket - 'cleanupAt'
+        ELSE jsonb_set(ticket,'{cleanupAt}',to_jsonb($2::bigint)) END WHERE player=$1`,
+          [id, at],
+        );
+      await setHint(0);
+      assert.deepEqual(await match(token), pending);
+      await setHint(hint);
+      tick(day);
+      const next = await match(token);
+      assert.notEqual(next.games[0].inbox.seats[0].id, seat);
+      assert.deepEqual(await match(token), next);
+      seat = next.games[0].inbox.seats[0].id;
+    }
   },
 );
 
@@ -692,9 +749,13 @@ test(
     assert.equal(ballot.answers.length, 2);
     await match(c.token, move(circleId, seat, 'play'), 409);
     tick(2 * day - 1);
+    const query = t.mock.method(Client.prototype, 'query');
     assert.equal((await match(a.token)).games[1].inbox.seats[0].turn.kind, 'sent');
+    assert.equal(query.mock.callCount(), 1);
     tick(1);
+    query.mock.resetCalls();
     assert.equal((await match(a.token)).games.length, 1);
+    assert.ok(!JSON.stringify(await query.mock.calls[0].result).includes(circleId));
     const replacement = (await match(judge.token)).games[0].inbox.seats[0];
     assert.notEqual(replacement.id, seat);
     assert.equal(replacement.turn.kind, 'choose');

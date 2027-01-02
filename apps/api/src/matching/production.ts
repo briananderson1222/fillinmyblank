@@ -37,8 +37,8 @@ const memberSession = `SELECT p.id,p.practice,EXISTS(SELECT FROM identities WHER
 // An active read takes compatible share locks on the caller only. A writer
 // holding any of them sends us through normal locked reauthorization. Read
 // the bucket and its exclusions from the same statement snapshot.
-// A ticket missing from the eligible roster needs locked cleanup, so
-// avoid transferring any ticket payload in that case.
+// A due cleanup hint or ineligible ticket skips the bucket transfer.
+// Old snapshots may lack the hint. The engine checks expiry either way.
 // COUNT uses the matching_members GIN index where EXISTS can scan every party.
 const memberVisit = `WITH viewer AS MATERIALIZED (${memberSession}),
   tickets AS MATERIALIZED (
@@ -51,7 +51,7 @@ const memberVisit = `WITH viewer AS MATERIALIZED (${memberSession}),
       AND NOT EXISTS (SELECT FROM matching_exclusions WHERE player=v.id)
       AND (SELECT count(*) FROM matching_parties WHERE party->'refs' ? v.id::text)=0
       AND (NOT EXISTS (SELECT FROM tickets) OR (
-        NOT EXISTS (SELECT FROM tickets WHERE expires<=$2)
+        NOT EXISTS (SELECT FROM tickets WHERE expires<=$2 OR ticket->'cleanupAt'<=to_jsonb($2::bigint))
         AND (SELECT count(*) FROM tickets)=(SELECT count(*) FROM access WHERE b IS NULL)
         AND EXISTS (SELECT FROM players p JOIN sessions s ON s.player=p.id
           JOIN matching_queue q ON q.player=p.id
@@ -61,7 +61,7 @@ const memberVisit = `WITH viewer AS MATERIALIZED (${memberSession}),
       'career',(SELECT career FROM matching_bots WHERE player=v.id),
       'blocks',ARRAY(SELECT block_ref FROM friendships WHERE anonymous_block=v.id
         AND block_ref>'00000000-0000-0000-0000-000000000000' ORDER BY block_ref LIMIT 5),
-      'quick',(SELECT json_agg(ticket ORDER BY slot) FROM tickets),
+      'quick',(SELECT json_agg(ticket - 'cleanupAt' ORDER BY slot) FROM tickets),
       'access',CASE WHEN EXISTS (SELECT FROM tickets) THEN
         (SELECT json_agg(e) FROM access e) END
     ) END AS visit

@@ -1,5 +1,11 @@
 import type { MatchingCommand } from '@fimb/contracts';
-import { emptyMatching, eraseMatching, type MatchingState, RuleError } from '@fimb/engine';
+import {
+  emptyMatching,
+  eraseMatching,
+  type MatchingState,
+  quickCleanupAt,
+  RuleError,
+} from '@fimb/engine';
 import type { PoolClient } from 'pg';
 import { random } from '../social/model.ts';
 
@@ -67,7 +73,11 @@ function loaded(slots: Slot[], parties: Row[]) {
       const row =
         slots.find((x) => x.ticket?.id === ticket.id) ?? free.splice(Math.max(0, prior), 1)[0];
       if (!row) throw new RuleError('This queue is full. Try again later.');
-      return { bucket: row.bucket, slot: row.slot, ticket };
+      return {
+        bucket: row.bucket,
+        slot: row.slot,
+        ticket: { ...ticket, cleanupAt: quickCleanupAt(ticket) },
+      };
     });
     const edits = [
       ...updates,
